@@ -30,8 +30,8 @@ def main() -> None:
     baseline = os.path.abspath("exports/validate_baseline.wcad")
     os.makedirs(os.path.dirname(baseline), exist_ok=True)
 
-    with Wright.spawn() as cad:
-        doc = cad.create_document("validate demo")["doc"]
+    with Wright.open() as cad:
+        doc = cad.document("validate demo", reset=True)
         cad.set_parameter(doc, "plate", 20.0, "plate side [mm]")
         cad.set_parameter(doc, "thickness", 4.0, "plate thickness [mm]")
 

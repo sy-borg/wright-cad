@@ -105,8 +105,8 @@ def main() -> None:
     rounded_stl = os.path.abspath(os.path.join(OUT_DIR, "cross_block_rounded.stl"))
     rounded_mf = os.path.abspath(os.path.join(OUT_DIR, "cross_block_rounded.3mf"))
 
-    cad = Wright.spawn()
-    doc = cad.create_document("cross_block")["doc"]
+    cad = Wright.open()
+    doc = cad.document("cross_block", reset=True)
 
     for name, value, desc in [
         ("span", SPAN, "overall width of the cross"),

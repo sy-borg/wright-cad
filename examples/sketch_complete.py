@@ -36,8 +36,8 @@ def whole(element: int) -> dict:
 def main() -> None:
     out = sys.argv[1] if len(sys.argv) > 1 else "exports/sketch_complete.png"
 
-    cad = Wright.spawn()
-    doc = cad.create_document("rounded plate")["doc"]
+    cad = Wright.open()
+    doc = cad.document("rounded plate", reset=True)
     for name, value, desc in [
         ("width", 64.0, "overall width"),
         ("height", 40.0, "overall height"),

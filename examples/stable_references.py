@@ -29,8 +29,8 @@ from wright import Wright  # noqa: E402
 
 
 def main() -> None:
-    with Wright.spawn() as cad:
-        doc = cad.create_document("stable references")["doc"]
+    with Wright.open() as cad:
+        doc = cad.document("stable references", reset=True)
         cad.set_parameter(doc, "width", 30.0, "block width [mm]")
         cad.set_parameter(doc, "height", 20.0, "block height [mm]")
         block = cad.add_box(

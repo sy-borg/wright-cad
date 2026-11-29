@@ -25,9 +25,9 @@ BRANCHES = 6
 
 
 def main() -> None:
-    with Wright.spawn() as cad:
+    with Wright.open() as cad:
         cad.initialize()
-        doc = cad.create_document("incremental")["doc"]
+        doc = cad.document("incremental", reset=True)
 
         # Six independent boxes, each with its own fillet radius. They share
         # nothing, so changing one radius must leave the other five alone.

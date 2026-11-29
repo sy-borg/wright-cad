@@ -271,8 +271,8 @@ def _jewel(cad, doc, name, x, y, z, radius):
 def main():
     os.makedirs(OUT, exist_ok=True)
 
-    cad = Wright.spawn()
-    doc = cad.create_document("skeleton_watch")["doc"]
+    cad = Wright.open()
+    doc = cad.document("skeleton_watch", reset=True)
     cad.set_parameter(doc, "train_deg", 0.0,
                       "barrel rotation; the whole going train follows")
 

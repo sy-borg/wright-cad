@@ -41,8 +41,8 @@ def main() -> None:
     stl = os.path.abspath("exports/face_sketch.stl")
     os.makedirs(os.path.dirname(stl), exist_ok=True)
 
-    cad = Wright.spawn()
-    doc = cad.create_document("face sketch")["doc"]
+    cad = Wright.open()
+    doc = cad.document("face_sketch", reset=True)
 
     for name, value, desc in [
         ("length", 80.0, "block length along X"),

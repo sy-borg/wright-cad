@@ -26,9 +26,9 @@ def bbox_z(mesh: dict) -> float:
 
 
 def main() -> None:
-    with Wright.spawn() as cad:
+    with Wright.open() as cad:
         cad.initialize()
-        doc = cad.create_document("parametric-bracket")["doc"]
+        doc = cad.document("parametric-bracket", reset=True)
 
         # --- the agent authors the parametric program ----------------------
         cad.set_parameter(doc, "wall", 2.0, description="plate thickness [mm]")

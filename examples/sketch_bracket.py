@@ -22,8 +22,8 @@ from wright import Wright  # noqa: E402
 def main() -> None:
     out = sys.argv[1] if len(sys.argv) > 1 else "exports/sketch_bracket.png"
 
-    cad = Wright.spawn()
-    doc = cad.create_document("bracket profile")["doc"]
+    cad = Wright.open()
+    doc = cad.document("bracket profile", reset=True)
 
     for name, value, desc in [
         ("width", 80.0, "overall width"),

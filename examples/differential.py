@@ -192,8 +192,8 @@ def _shaft_x(cad, doc, name, center_x, length, radius):
 def main() -> None:
     os.makedirs(OUT, exist_ok=True)
 
-    cad = Wright.spawn()
-    doc = cad.create_document("open_differential")["doc"]
+    cad = Wright.open()
+    doc = cad.document("open_differential", reset=True)
 
     # --- bevel gear set ------------------------------------------------------
     side_l = _x_gear(
