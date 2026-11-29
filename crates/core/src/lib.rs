@@ -112,26 +112,38 @@ pub struct Param {
 
 pub type ParamMap = BTreeMap<String, Param>;
 
-/// All state that gets restored by undo — one atomic unit.
-#[derive(Debug, Clone)]
-struct Snapshot {
+/// All document state that undo restores — one atomic unit.
+///
+/// This is exactly what a checkpoint clones and a rollback assigns. Transient
+/// fields (the replay flag, the current step, the geometry cache) live on
+/// [`Document`] instead, so they can never be captured by history by accident.
+#[derive(Debug, Clone, Default)]
+struct DocState {
     next_entity: EntityId,
     next_instance: u64,
     entities: BTreeMap<EntityId, Entity>,
+    /// Embedded part definitions, keyed by part name. Rebuilt by replaying
+    /// `AddPart` program steps; derived from the program, never saved
+    /// separately.
     parts: BTreeMap<String, assembly::Part>,
+    /// Placed parts and their connectors. Also derived from the program.
     instances: BTreeMap<u64, assembly::Instance>,
+    /// Raw modeling commands in execution order — the parametric function.
     program: Vec<Command>,
+    /// Program steps that replay skips, by index. Suppression is durable
+    /// document state (saved with the program), not a program command, so it
+    /// can be toggled for an A/B variant without rewriting the steps.
+    suppressed: std::collections::BTreeSet<usize>,
     params: ParamMap,
     /// Print materials by entity id, rebuilt by replaying `set_material`
     /// steps. Derived from the program, never saved separately.
     materials: BTreeMap<EntityId, MaterialSpec>,
-    /// Steps that replay skips.
-    suppressed: std::collections::BTreeSet<usize>,
-    /// Provenance script, so clearing a document is fully undoable.
+    /// Provenance only: the script that produced this program, if any.
+    /// Saved back out with the document; never executed on open.
     source: Option<SourceDoc>,
     /// Id span (next_entity before, after) of each program step in the last
     /// replay. Used to remap numeric references when an edit changes how many
-    /// entities a step allocates. Derived, but snapshot it with the state it
+    /// entities a step allocates. Derived, but stored with the state it
     /// describes so undo keeps the mapping honest.
     step_entity_ranges: Vec<(EntityId, EntityId)>,
     step_instance_ranges: Vec<(u64, u64)>,
@@ -139,6 +151,15 @@ struct Snapshot {
     /// step ran. Derived from the program + geometry, but kept in undo
     /// snapshots so `validate` can report references without a replay.
     reference_bindings: BTreeMap<usize, ReferenceReport>,
+}
+
+impl DocState {
+    /// Empty state for a new or cleared document. Id counters start at 1;
+    /// every other field starts at its `Default`, so a new field only needs
+    /// to appear here if its empty value is not the default.
+    fn fresh() -> Self {
+        Self { next_entity: 1, next_instance: 1, ..Self::default() }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -315,28 +336,9 @@ fn world_bbox(mesh: &Mesh, transform: &Mat4) -> Bbox {
 pub struct Document {
     pub id: DocId,
     pub name: String,
-    next_entity: EntityId,
-    entities: BTreeMap<EntityId, Entity>,
-    /// Embedded part definitions, keyed by part name. Rebuilt by replaying
-    /// `AddPart` program steps; derived from the program, never saved
-    /// separately.
-    parts: BTreeMap<String, assembly::Part>,
-    /// Placed parts and their connectors. Also derived from the program.
-    instances: BTreeMap<u64, assembly::Instance>,
-    next_instance: u64,
-    /// Raw modeling commands in execution order — the parametric function.
-    program: Vec<Command>,
-    /// Program steps replay skips, by index. Suppression is durable document
-    /// state (saved with the program), not a program command, so it can be
-    /// toggled for an A/B variant without rewriting the steps.
-    suppressed: std::collections::BTreeSet<usize>,
-    params: ParamMap,
-    /// Print materials by entity id, rebuilt by replaying `set_material`
-    /// steps. Derived from the program, never saved separately.
-    materials: BTreeMap<EntityId, MaterialSpec>,
-    /// Provenance only: the script that produced this program, if any.
-    /// Saved back out with the document; never executed on open.
-    source: Option<SourceDoc>,
+    /// All durable, undoable state. A checkpoint is one clone; a rollback is
+    /// one assignment.
+    state: DocState,
     /// True while `replay` is running the program. Dependent rebuilds take
     /// the cheap path then, because the program's own later commands (e.g.
     /// a fillet on an extrude) will redo the work in order.
@@ -348,18 +350,8 @@ pub struct Document {
     /// Per-feature geometry memo, keyed by content. Derived state: not saved,
     /// not part of undo snapshots, safe to clear at any time.
     cache: rebuild::GeometryCache,
-    /// Id span of each program step from the last replay (next_entity before,
-    /// next_entity after; next_instance likewise). Derived, but kept across
-    /// replays so a structural edit can remap numeric references by feature
-    /// identity instead of by luck.
-    step_entity_ranges: Vec<(EntityId, EntityId)>,
-    step_instance_ranges: Vec<(u64, u64)>,
-    /// How each selector-carrying program step resolved when it last ran.
-    /// Derived from the program and geometry; used by `validate`/`diff_scene`
-    /// to report references without re-resolving them against a later state.
-    reference_bindings: BTreeMap<usize, ReferenceReport>,
-    undo_stack: Vec<Snapshot>,
-    redo_stack: Vec<Snapshot>,
+    undo_stack: Vec<DocState>,
+    redo_stack: Vec<DocState>,
 }
 
 impl Document {
@@ -367,22 +359,10 @@ impl Document {
         Self {
             id,
             name: name.into(),
-            next_entity: 1,
-            entities: BTreeMap::new(),
-            parts: BTreeMap::new(),
-            instances: BTreeMap::new(),
-            next_instance: 1,
-            program: Vec::new(),
-            suppressed: std::collections::BTreeSet::new(),
-            params: BTreeMap::new(),
-            materials: BTreeMap::new(),
-            source: None,
+            state: DocState::fresh(),
             replaying: false,
             step: None,
             cache: rebuild::GeometryCache::default(),
-            step_entity_ranges: Vec::new(),
-            step_instance_ranges: Vec::new(),
-            reference_bindings: BTreeMap::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -392,33 +372,21 @@ impl Document {
     /// name. Undo history is preserved: `clear_document` checkpoints first,
     /// so `undo` restores the scene it replaced.
     fn clear(&mut self) {
-        self.next_entity = 1;
-        self.entities.clear();
-        self.parts.clear();
-        self.instances.clear();
-        self.next_instance = 1;
-        self.program.clear();
-        self.suppressed.clear();
-        self.params.clear();
-        self.materials.clear();
-        self.source = None;
+        self.state = DocState::fresh();
         self.replaying = false;
         self.step = None;
         self.cache = rebuild::GeometryCache::default();
-        self.step_entity_ranges.clear();
-        self.step_instance_ranges.clear();
-        self.reference_bindings.clear();
     }
 
     pub(crate) fn next_entity(&mut self) -> EntityId {
-        let id = self.next_entity;
-        self.next_entity += 1;
+        let id = self.state.next_entity;
+        self.state.next_entity += 1;
         id
     }
 
     pub(crate) fn next_instance(&mut self) -> u64 {
-        let id = self.next_instance;
-        self.next_instance += 1;
+        let id = self.state.next_instance;
+        self.state.next_instance += 1;
         id
     }
 
@@ -426,55 +394,41 @@ impl Document {
     // state private to the engine while still allowing focused modules to
     // work on it.
     pub(crate) fn entities(&self) -> &BTreeMap<EntityId, Entity> {
-        &self.entities
+        &self.state.entities
     }
 
     pub(crate) fn entities_mut(&mut self) -> &mut BTreeMap<EntityId, Entity> {
-        &mut self.entities
+        &mut self.state.entities
     }
 
     pub(crate) fn parts(&self) -> &BTreeMap<String, assembly::Part> {
-        &self.parts
+        &self.state.parts
     }
 
     pub(crate) fn parts_mut(&mut self) -> &mut BTreeMap<String, assembly::Part> {
-        &mut self.parts
+        &mut self.state.parts
     }
 
     pub(crate) fn instances(&self) -> &BTreeMap<u64, assembly::Instance> {
-        &self.instances
+        &self.state.instances
     }
 
     pub(crate) fn instances_mut(&mut self) -> &mut BTreeMap<u64, assembly::Instance> {
-        &mut self.instances
+        &mut self.state.instances
     }
 
     pub(crate) fn materials(&self) -> &BTreeMap<EntityId, MaterialSpec> {
-        &self.materials
+        &self.state.materials
     }
 
     pub(crate) fn materials_mut(&mut self) -> &mut BTreeMap<EntityId, MaterialSpec> {
-        &mut self.materials
+        &mut self.state.materials
     }
 
     /// Capture state before a mutation; clears the redo stack (standard
     /// linear-history semantics).
     fn checkpoint(&mut self) {
-        self.undo_stack.push(Snapshot {
-            next_entity: self.next_entity,
-            next_instance: self.next_instance,
-            entities: self.entities.clone(),
-            parts: self.parts.clone(),
-            instances: self.instances.clone(),
-            program: self.program.clone(),
-            suppressed: self.suppressed.clone(),
-            source: self.source.clone(),
-            params: self.params.clone(),
-            materials: self.materials.clone(),
-            step_entity_ranges: self.step_entity_ranges.clone(),
-            step_instance_ranges: self.step_instance_ranges.clone(),
-            reference_bindings: self.reference_bindings.clone(),
-        });
+        self.undo_stack.push(self.state.clone());
         if self.undo_stack.len() > MAX_HISTORY {
             self.undo_stack.remove(0);
         }
@@ -486,32 +440,20 @@ impl Document {
     /// inconsistent.
     fn rollback(&mut self) {
         if let Some(snap) = self.undo_stack.pop() {
-            self.next_entity = snap.next_entity;
-            self.next_instance = snap.next_instance;
-            self.entities = snap.entities;
-            self.parts = snap.parts;
-            self.instances = snap.instances;
-            self.program = snap.program;
-            self.suppressed = snap.suppressed;
-            self.source = snap.source;
-            self.params = snap.params;
-            self.materials = snap.materials;
-            self.step_entity_ranges = snap.step_entity_ranges;
-            self.step_instance_ranges = snap.step_instance_ranges;
-            self.reference_bindings = snap.reference_bindings;
+            self.state = snap;
         }
         self.redo_stack.clear();
     }
 
     fn entity_mut(&mut self, id: EntityId) -> Result<&mut Entity> {
         let doc = self.id;
-        self.entities.get_mut(&id).ok_or(Error::UnknownEntity { doc, entity: id })
+        self.state.entities.get_mut(&id).ok_or(Error::UnknownEntity { doc, entity: id })
     }
 
     pub(crate) fn resolve(&self, s: &Scalar) -> Result<f64> {
         match s {
             Scalar::Number(v) => Ok(*v),
-            Scalar::Expression(e) => expr::eval(e, &self.params).map_err(Error::Invalid),
+            Scalar::Expression(e) => expr::eval(e, &self.state.params).map_err(Error::Invalid),
         }
     }
 
@@ -540,10 +482,10 @@ impl Document {
 
     fn replay_with_report(&mut self) -> Result<ReplayReport> {
         let plan = ReplayPlan {
-            program: self.program.clone(),
-            origins: (0..self.program.len()).map(Some).collect(),
-            suppressed: (0..self.program.len())
-                .map(|step| self.suppressed.contains(&step))
+            program: self.state.program.clone(),
+            origins: (0..self.state.program.len()).map(Some).collect(),
+            suppressed: (0..self.state.program.len())
+                .map(|step| self.state.suppressed.contains(&step))
                 .collect(),
         };
         self.replay_plan(plan)
@@ -554,28 +496,28 @@ impl Document {
     /// step it came from (`None` for an inserted step), which is how a
     /// reordered or patched program still maps its entities by feature.
     fn replay_plan(&mut self, plan: ReplayPlan) -> Result<ReplayReport> {
-        let previous_entity_ranges = std::mem::take(&mut self.step_entity_ranges);
-        let previous_instance_ranges = std::mem::take(&mut self.step_instance_ranges);
+        let previous_entity_ranges = std::mem::take(&mut self.state.step_entity_ranges);
+        let previous_instance_ranges = std::mem::take(&mut self.state.step_instance_ranges);
         // A cold replay (new document, open, part snapshot) starts with no
         // previous id allocation; the program's numeric references already
         // address the ids this replay will hand out, so nothing is remapped.
         let remap_enabled = !previous_entity_ranges.is_empty();
         let old_ids: std::collections::BTreeSet<EntityId> =
-            self.entities.keys().copied().collect();
+            self.state.entities.keys().copied().collect();
         let old_names: BTreeMap<EntityId, String> = self
-            .entities
+            .state.entities
             .iter()
             .map(|(id, e)| (*id, e.name.clone()))
             .collect();
 
-        self.entities.clear();
-        self.parts.clear();
-        self.instances.clear();
-        self.materials.clear();
-        self.next_entity = 1;
-        self.next_instance = 1;
+        self.state.entities.clear();
+        self.state.parts.clear();
+        self.state.instances.clear();
+        self.state.materials.clear();
+        self.state.next_entity = 1;
+        self.state.next_instance = 1;
         self.replaying = true;
-        self.reference_bindings.clear();
+        self.state.reference_bindings.clear();
         self.cache.begin();
 
         let mut program = Vec::with_capacity(plan.program.len());
@@ -595,8 +537,8 @@ impl Document {
             .enumerate()
         {
             self.step = Some(step);
-            let before_entity = self.next_entity;
-            let before_instance = self.next_instance;
+            let before_entity = self.state.next_entity;
+            let before_instance = self.state.next_instance;
             if suppressed {
                 // Keep the step's own references current so it is usable if
                 // it is switched back on; unresolved ids are left alone (the
@@ -622,8 +564,8 @@ impl Document {
                     break;
                 }
             }
-            entity_ranges[step] = (before_entity, self.next_entity);
-            instance_ranges[step] = (before_instance, self.next_instance);
+            entity_ranges[step] = (before_entity, self.state.next_entity);
+            instance_ranges[step] = (before_instance, self.state.next_instance);
             program.push(command);
 
             if let Some(origin) = origin {
@@ -645,23 +587,23 @@ impl Document {
 
         self.step = None;
         self.replaying = false;
-        self.program = program;
-        self.suppressed = plan
+        self.state.program = program;
+        self.state.suppressed = plan
             .suppressed
             .iter()
             .enumerate()
             .filter(|(_, suppressed)| **suppressed)
             .map(|(step, _)| step)
             .collect();
-        self.step_entity_ranges = entity_ranges;
-        self.step_instance_ranges = instance_ranges;
+        self.state.step_entity_ranges = entity_ranges;
+        self.state.step_instance_ranges = instance_ranges;
         result?;
 
         let mut report = ReplayReport::default();
         let mut surviving = 0usize;
         for old in old_ids {
             match old_to_new.get(&old).copied() {
-                Some(new) if self.entities.contains_key(&new) => {
+                Some(new) if self.state.entities.contains_key(&new) => {
                     surviving += 1;
                     report.surviving_map.insert(old, new);
                     if new != old {
@@ -669,7 +611,7 @@ impl Document {
                             from: old,
                             to: new,
                             name: self
-                                .entities
+                                .state.entities
                                 .get(&new)
                                 .map(|e| e.name.clone())
                                 .or_else(|| old_names.get(&old).cloned())
@@ -682,7 +624,7 @@ impl Document {
         }
         report.surviving = surviving;
         report.created = self
-            .entities
+            .state.entities
             .keys()
             .copied()
             .filter(|id| !new_to_old.contains_key(id))
@@ -695,7 +637,7 @@ impl Document {
     /// `diff_scene` read it instead of re-resolving against a later state.
     pub(crate) fn record_reference(&mut self, report: &ReferenceReport) {
         if let Some(step) = self.step {
-            self.reference_bindings.insert(step, report.clone());
+            self.state.reference_bindings.insert(step, report.clone());
         }
     }
 
@@ -728,7 +670,7 @@ impl Document {
     /// The durable state: name, parameter values and the program. Derived
     /// geometry is deliberately not included — opening replays the program.
     fn snapshot(&self, source: Option<SourceDoc>) -> DocumentSnapshot {
-        let mut program = self.program.clone();
+        let mut program = self.state.program.clone();
         // Normalize the doc id: the file is a standalone artifact, and a
         // constant id makes save -> open -> save a byte-identical round trip.
         for cmd in &mut program {
@@ -740,15 +682,15 @@ impl Document {
             protocol: PROTOCOL_VERSION,
             name: self.name.clone(),
             parameters: self
-                .params
+                .state.params
                 .iter()
                 .map(|(name, p)| {
                     (name.clone(), SavedParameter { value: p.value, description: p.description.clone() })
                 })
                 .collect(),
             program,
-            suppressed: self.suppressed.iter().copied().collect(),
-            source: source.or_else(|| self.source.clone()),
+            suppressed: self.state.suppressed.iter().copied().collect(),
+            source: source.or_else(|| self.state.source.clone()),
         }
     }
 
@@ -759,17 +701,17 @@ impl Document {
     /// the document into the engine).
     pub(crate) fn from_snapshot(snapshot: DocumentSnapshot, id: DocId, name: String) -> Result<Self> {
         let mut d = Document::new(id, name);
-        d.params = snapshot
+        d.state.params = snapshot
             .parameters
             .iter()
             .map(|(k, p)| {
                 (k.clone(), Param { value: p.value, description: p.description.clone() })
             })
             .collect();
-        d.source = snapshot.source;
-        d.program = snapshot.program;
-        d.suppressed = snapshot.suppressed;
-        for cmd in &mut d.program {
+        d.state.source = snapshot.source;
+        d.state.program = snapshot.program;
+        d.state.suppressed = snapshot.suppressed;
+        for cmd in &mut d.state.program {
             cmd.set_doc(id);
         }
         d.replay()?;
@@ -900,11 +842,11 @@ fn apply_program_ops(
     ops: &[ProgramOp],
 ) -> Result<Vec<(Command, Option<usize>, bool)>> {
     let mut entries: Vec<(Command, Option<usize>, bool)> = d
-        .program
+        .state.program
         .iter()
         .cloned()
         .enumerate()
-        .map(|(step, command)| (command, Some(step), d.suppressed.contains(&step)))
+        .map(|(step, command)| (command, Some(step), d.state.suppressed.contains(&step)))
         .collect();
     for op in ops {
         match op {
@@ -980,13 +922,13 @@ fn apply_program_ops(
 /// instead of `unbound`. Expectations only affect reporting, so this needs no
 /// second replay.
 fn bind_missing_expectations(d: &mut Document) {
-    let bindings = d.reference_bindings.clone();
+    let bindings = d.state.reference_bindings.clone();
     for (step, report) in bindings {
-        if check_reference(d, step, &d.program[step]).is_none() {
+        if check_reference(d, step, &d.state.program[step]).is_none() {
             continue;
         }
         let Some(expect) = refs::expect_of(&report) else { continue };
-        match d.program.get_mut(step) {
+        match d.state.program.get_mut(step) {
             Some(Command::Fillet { edges: Some(filter), .. })
             | Some(Command::Chamfer { edges: Some(filter), .. }) => {
                 if filter.expect.is_none() {
@@ -1028,8 +970,8 @@ fn patch_program(d: &mut Document, ops: &[ProgramOp], dry_run: bool) -> Result<C
         return Ok(CommandResult::ProgramPatched {
             doc: d.id,
             dry_run: true,
-            steps: scratch.program.len(),
-            suppressed: d.suppressed.iter().copied().collect(),
+            steps: scratch.state.program.len(),
+            suppressed: d.state.suppressed.iter().copied().collect(),
             surviving: report.surviving,
             renumbered: report.renumbered,
             removed: report.removed,
@@ -1045,8 +987,8 @@ fn patch_program(d: &mut Document, ops: &[ProgramOp], dry_run: bool) -> Result<C
             Ok(CommandResult::ProgramPatched {
                 doc: d.id,
                 dry_run: false,
-                steps: d.program.len(),
-                suppressed: d.suppressed.iter().copied().collect(),
+                steps: d.state.program.len(),
+                suppressed: d.state.suppressed.iter().copied().collect(),
                 surviving: report.surviving,
                 renumbered: report.renumbered,
                 removed: report.removed,
@@ -1139,7 +1081,7 @@ impl Engine {
                     .map(|d| DocInfo {
                         doc: d.id,
                         name: d.name.clone(),
-                        entity_count: d.entities.len(),
+                        entity_count: d.state.entities.len(),
                     })
                     .collect(),
             }),
@@ -1310,7 +1252,7 @@ impl Engine {
                     CommandResult::PartDefined { solids, parameters, .. } => {
                         let description = self
                             .doc(*doc)?
-                            .parts
+                            .parts()
                             .get(&part_name)
                             .map(|p| p.description.clone())
                             .unwrap_or_default();
@@ -1346,7 +1288,7 @@ impl Engine {
                 let d = self.doc_mut(*doc)?;
                 // The value may reference other parameters, but not itself.
                 let without_self: ParamMap = d
-                    .params
+                    .state.params
                     .iter()
                     .filter(|(k, _)| *k != name)
                     .map(|(k, p)| (k.clone(), p.clone()))
@@ -1362,8 +1304,8 @@ impl Engine {
                 // omits a description, keep the existing one.
                 let description = description
                     .clone()
-                    .or_else(|| d.params.get(name).and_then(|p| p.description.clone()));
-                d.params.insert(name.clone(), Param { value: resolved, description });
+                    .or_else(|| d.state.params.get(name).and_then(|p| p.description.clone()));
+                d.state.params.insert(name.clone(), Param { value: resolved, description });
                 match d.replay_with_report() {
                     Ok(report) => {
                         let references_drifted = reference_checks(d)
@@ -1376,7 +1318,7 @@ impl Engine {
                             value: resolved,
                             rebuilt: d.cache.rebuilt,
                             reused: d.cache.reused,
-                            steps: d.program.len(),
+                            steps: d.state.program.len(),
                             references_drifted,
                             renumbered: report.renumbered,
                             created: report.created,
@@ -1393,7 +1335,7 @@ impl Engine {
             Command::RemoveParameter { doc, name } => {
                 let d = self.doc_mut(*doc)?;
                 d.checkpoint();
-                d.params.remove(name);
+                d.state.params.remove(name);
                 match d.replay() {
                     Ok(()) => Ok(CommandResult::ParameterRemoved { doc: *doc, name: name.clone() }),
                     Err(e) => {
@@ -1408,7 +1350,7 @@ impl Engine {
                 Ok(CommandResult::Parameters {
                     doc: *doc,
                     params: d
-                        .params
+                        .state.params
                         .iter()
                         .map(|(name, p)| ParamInfo {
                             name: name.clone(),
@@ -1422,68 +1364,14 @@ impl Engine {
             Command::Undo { doc } => {
                 let d = self.doc_mut(*doc)?;
                 let snap = d.undo_stack.pop().ok_or(Error::NothingToUndo(*doc))?;
-                d.redo_stack.push(Snapshot {
-                    next_entity: d.next_entity,
-                    next_instance: d.next_instance,
-                    entities: std::mem::take(&mut d.entities),
-                    parts: std::mem::take(&mut d.parts),
-                    instances: std::mem::take(&mut d.instances),
-                    program: std::mem::take(&mut d.program),
-                    source: std::mem::take(&mut d.source),
-                    params: std::mem::take(&mut d.params),
-                    materials: std::mem::take(&mut d.materials),
-                    suppressed: std::mem::take(&mut d.suppressed),
-                    step_entity_ranges: std::mem::take(&mut d.step_entity_ranges),
-                    step_instance_ranges: std::mem::take(&mut d.step_instance_ranges),
-                    reference_bindings: std::mem::take(&mut d.reference_bindings),
-                });
-                d.next_entity = snap.next_entity;
-                d.next_instance = snap.next_instance;
-                d.entities = snap.entities;
-                d.parts = snap.parts;
-                d.instances = snap.instances;
-                d.program = snap.program;
-                d.source = snap.source;
-                d.params = snap.params;
-                d.materials = snap.materials;
-                d.suppressed = snap.suppressed;
-                d.step_entity_ranges = snap.step_entity_ranges;
-                d.step_instance_ranges = snap.step_instance_ranges;
-                d.reference_bindings = snap.reference_bindings;
+                d.redo_stack.push(std::mem::replace(&mut d.state, snap));
                 Ok(CommandResult::Undone { doc: *doc })
             },
 
             Command::Redo { doc } => {
                 let d = self.doc_mut(*doc)?;
                 let snap = d.redo_stack.pop().ok_or(Error::NothingToRedo(*doc))?;
-                d.undo_stack.push(Snapshot {
-                    next_entity: d.next_entity,
-                    next_instance: d.next_instance,
-                    entities: std::mem::take(&mut d.entities),
-                    parts: std::mem::take(&mut d.parts),
-                    instances: std::mem::take(&mut d.instances),
-                    program: std::mem::take(&mut d.program),
-                    source: std::mem::take(&mut d.source),
-                    params: std::mem::take(&mut d.params),
-                    materials: std::mem::take(&mut d.materials),
-                    suppressed: std::mem::take(&mut d.suppressed),
-                    step_entity_ranges: std::mem::take(&mut d.step_entity_ranges),
-                    step_instance_ranges: std::mem::take(&mut d.step_instance_ranges),
-                    reference_bindings: std::mem::take(&mut d.reference_bindings),
-                });
-                d.next_entity = snap.next_entity;
-                d.next_instance = snap.next_instance;
-                d.entities = snap.entities;
-                d.parts = snap.parts;
-                d.instances = snap.instances;
-                d.program = snap.program;
-                d.source = snap.source;
-                d.params = snap.params;
-                d.materials = snap.materials;
-                d.suppressed = snap.suppressed;
-                d.step_entity_ranges = snap.step_entity_ranges;
-                d.step_instance_ranges = snap.step_instance_ranges;
-                d.reference_bindings = snap.reference_bindings;
+                d.undo_stack.push(std::mem::replace(&mut d.state, snap));
                 Ok(CommandResult::Redone { doc: *doc })
             },
 
@@ -1491,7 +1379,7 @@ impl Engine {
                 let d = self.doc(*doc)?;
                 Ok(CommandResult::Scene {
                     doc: *doc,
-                    entities: d.entities.values().map(|e| e.snapshot()).collect(),
+                    entities: d.state.entities.values().map(|e| e.snapshot()).collect(),
                 })
             },
 
@@ -1554,13 +1442,13 @@ impl Engine {
 
             Command::Pick { doc, ray, tolerance } => {
                 let d = self.doc(*doc)?;
-                let hit = pick::pick(&d.entities, ray, *tolerance)?;
+                let hit = pick::pick(&d.state.entities, ray, *tolerance)?;
                 Ok(CommandResult::Picked { doc: *doc, hit })
             },
 
             Command::Faces { doc, entity } => {
                 let d = self.doc(*doc)?;
-                let e = d.entities.get(entity).ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
+                let e = d.state.entities.get(entity).ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
                 ensure_solid(e, "faces")?;
                 let world = transform_mesh(&e.mesh, &e.transform());
                 let topology = refs::topology(&world, *entity, 30.0)?;
@@ -1574,7 +1462,7 @@ impl Engine {
 
             Command::Edges { doc, entity, min_angle_deg } => {
                 let d = self.doc(*doc)?;
-                let e = d.entities.get(entity).ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
+                let e = d.state.entities.get(entity).ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
                 ensure_solid(e, "edges")?;
                 let min_angle = min_angle_deg.unwrap_or(30.0);
                 if !(min_angle > 0.0 && min_angle < 180.0) {
@@ -1597,7 +1485,7 @@ impl Engine {
             Command::Primitives { doc, entity } => {
                 let d = self.doc(*doc)?;
                 let e = d
-                    .entities
+                    .state.entities
                     .get(entity)
                     .ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
                 ensure_solid(e, "primitives")?;
@@ -1665,13 +1553,13 @@ impl Engine {
                 let d = self.doc(*doc)?;
                 let ids: Vec<EntityId> = match entities {
                     Some(ids) => ids.clone(),
-                    None => d.entities.keys().copied().collect(),
+                    None => d.state.entities.keys().copied().collect(),
                 };
                 let mut solids = Vec::new();
                 let mut sketches = Vec::new();
                 let mut warnings = Vec::new();
                 for id in ids {
-                    let e = d.entities.get(&id).ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
+                    let e = d.state.entities.get(&id).ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
                     if matches!(e.shape, Shape::Sketch { .. }) {
                         let report = sketch_validation(e);
                         if !report.solved {
@@ -1899,7 +1787,7 @@ impl Engine {
                 let mut warnings = Vec::new();
                 for id in ids {
                     let e = d
-                        .entities
+                        .state.entities
                         .get(&id)
                         .ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
                     if matches!(e.shape, Shape::PartMember { .. }) {
@@ -2126,16 +2014,16 @@ impl Engine {
                 let d = self.doc(*doc)?;
                 let ids: Vec<EntityId> = match entities {
                     Some(ids) => ids.clone(),
-                    None => d.entities.keys().copied().collect(),
+                    None => d.state.entities.keys().copied().collect(),
                 };
                 // Sketches are drawings, not printable geometry — skip them.
                 let entries = ids
                     .iter()
                     .filter(|&&id| {
-                        d.entities.get(&id).map_or(false, |e| !matches!(e.shape, Shape::Sketch { .. }))
+                        d.state.entities.get(&id).map_or(false, |e| !matches!(e.shape, Shape::Sketch { .. }))
                     })
                     .map(|&id| {
-                        let e = d.entities.get(&id).ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
+                        let e = d.state.entities.get(&id).ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
                         Ok((e.mesh.clone(), e.transform()))
                     })
                     .collect::<Result<Vec<_>>>()?;
@@ -2157,12 +2045,12 @@ impl Engine {
                 let d = self.doc(*doc)?;
                 let ids: Vec<EntityId> = match entities {
                     Some(ids) => ids.clone(),
-                    None => d.entities.keys().copied().collect(),
+                    None => d.state.entities.keys().copied().collect(),
                 };
                 let mut parts = Vec::new();
                 for id in ids {
                     let e = d
-                        .entities
+                        .state.entities
                         .get(&id)
                         .ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
                     // Sketches are display-only, and empty solids would become
@@ -2222,12 +2110,12 @@ impl Engine {
                 let d = self.doc(*doc)?;
                 let ids: Vec<EntityId> = match entities {
                     Some(ids) => ids.clone(),
-                    None => d.entities.keys().copied().collect(),
+                    None => d.state.entities.keys().copied().collect(),
                 };
                 let mut parts = Vec::new();
                 for id in ids {
                     let e = d
-                        .entities
+                        .state.entities
                         .get(&id)
                         .ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
                     // Sketches are display-only; empty solids would produce
@@ -2264,7 +2152,7 @@ impl Engine {
                 // Remember the recipe so `get_program` reflects what a
                 // reopen would recover. This is metadata, not model state.
                 if let Some(source) = source {
-                    d.source = Some(source.clone());
+                    d.state.source = Some(source.clone());
                 }
                 let snapshot = d.snapshot(None);
                 // Pretty + sorted keys + trailing newline: stable bytes, so
@@ -2315,9 +2203,9 @@ impl Engine {
                 let result = CommandResult::DocumentOpened {
                     doc,
                     name: d.name.clone(),
-                    commands: d.program.len(),
-                    params: d.params.len(),
-                    entities: d.entities.len(),
+                    commands: d.state.program.len(),
+                    params: d.state.params.len(),
+                    entities: d.state.entities.len(),
                 };
                 self.next_doc += 1;
                 self.docs.insert(doc, d);
@@ -2330,7 +2218,7 @@ impl Engine {
                     doc: *doc,
                     name: d.name.clone(),
                     params: d
-                        .params
+                        .state.params
                         .iter()
                         .map(|(name, p)| ParamInfo {
                             name: name.clone(),
@@ -2338,9 +2226,9 @@ impl Engine {
                             description: p.description.clone(),
                         })
                         .collect(),
-                    program: d.program.clone(),
-                    suppressed: d.suppressed.iter().copied().collect(),
-                    source: d.source.clone(),
+                    program: d.state.program.clone(),
+                    suppressed: d.state.suppressed.iter().copied().collect(),
+                    source: d.state.source.clone(),
                 })
             },
 
@@ -2388,16 +2276,16 @@ impl Engine {
                     ));
                 }
                 for step in steps {
-                    if *step >= d.program.len() {
+                    if *step >= d.state.program.len() {
                         return Err(Error::Invalid(format!(
                             "program step {step} does not exist (0..{}; hint: get_program lists \
                              the current steps)",
-                            d.program.len()
+                            d.state.program.len()
                         )));
                     }
                 }
                 d.checkpoint();
-                let original_ids: Vec<EntityId> = d.entities.keys().copied().collect();
+                let original_ids: Vec<EntityId> = d.state.entities.keys().copied().collect();
                 let mut current: BTreeMap<EntityId, EntityId> =
                     original_ids.iter().map(|id| (*id, *id)).collect();
                 let mut order: Vec<usize> = steps.iter().copied().collect();
@@ -2412,9 +2300,9 @@ impl Engine {
                 }
                 for step in order {
                     if *suppress {
-                        d.suppressed.insert(step);
+                        d.state.suppressed.insert(step);
                     } else {
-                        d.suppressed.remove(&step);
+                        d.state.suppressed.remove(&step);
                     }
                     match d.replay_with_report() {
                         Ok(report) => {
@@ -2443,7 +2331,7 @@ impl Engine {
                     }
                 }
                 let final_ids: std::collections::BTreeSet<EntityId> =
-                    d.entities.keys().copied().collect();
+                    d.state.entities.keys().copied().collect();
                 let mapped: std::collections::BTreeSet<EntityId> =
                     current.values().copied().collect();
                 let mut renumbered = Vec::new();
@@ -2452,7 +2340,7 @@ impl Engine {
                         renumbered.push(IdChange {
                             from: *from,
                             to: *to,
-                            name: d.entities.get(to).map(|e| e.name.clone()).unwrap_or_default(),
+                            name: d.state.entities.get(to).map(|e| e.name.clone()).unwrap_or_default(),
                         });
                     }
                 }
@@ -2465,8 +2353,8 @@ impl Engine {
                     final_ids.iter().copied().filter(|id| !mapped.contains(id)).collect();
                 Ok(CommandResult::SuppressionChanged {
                     doc: *doc,
-                    suppressed: d.suppressed.iter().copied().collect(),
-                    steps: d.program.len(),
+                    suppressed: d.state.suppressed.iter().copied().collect(),
+                    steps: d.state.program.len(),
                     removed,
                     renumbered,
                     created,
@@ -2482,7 +2370,7 @@ impl Engine {
                 let bg = background.unwrap_or([0.92, 0.93, 0.96, 1.0]);
 
                 let items: Vec<render::RenderItem<'_>> = d
-                    .entities
+                    .state.entities
                     .values()
                     .map(|e| render::RenderItem { mesh: &e.mesh, model: e.transform(), color: e.color })
                     .collect();
@@ -2610,7 +2498,7 @@ impl Engine {
             } => {
                 let d = self.doc(*doc)?;
                 let items: Vec<render::RenderItem<'_>> = d
-                    .entities
+                    .state.entities
                     .values()
                     .map(|e| render::RenderItem {
                         mesh: &e.mesh,
@@ -2662,18 +2550,18 @@ fn execute_modeling(d: &mut Document, command: &Command) -> Result<CommandResult
 /// Append and run one modeling command against the current checkpoint.
 /// The caller owns the checkpoint so several steps can undo as one action.
 fn append_modeling(d: &mut Document, command: &Command) -> Result<CommandResult> {
-    let step = d.program.len();
-    d.program.push(command.clone());
-    d.suppressed.remove(&step);
-    d.step_entity_ranges.resize(step + 1, (0, 0));
-    d.step_instance_ranges.resize(step + 1, (0, 0));
-    let before_entity = d.next_entity;
-    let before_instance = d.next_instance;
+    let step = d.state.program.len();
+    d.state.program.push(command.clone());
+    d.state.suppressed.remove(&step);
+    d.state.step_entity_ranges.resize(step + 1, (0, 0));
+    d.state.step_instance_ranges.resize(step + 1, (0, 0));
+    let before_entity = d.state.next_entity;
+    let before_instance = d.state.next_instance;
     d.step = Some(step);
     let result = exec(d, command);
     d.step = None;
-    d.step_entity_ranges[step] = (before_entity, d.next_entity);
-    d.step_instance_ranges[step] = (before_instance, d.next_instance);
+    d.state.step_entity_ranges[step] = (before_entity, d.state.next_entity);
+    d.state.step_instance_ranges[step] = (before_instance, d.state.next_instance);
     match result {
         Ok(result) => Ok(result),
         Err(e) => {
@@ -2760,7 +2648,7 @@ fn selected_solids(
     let ids: Vec<EntityId> = match entities {
         Some(ids) => ids.to_vec(),
         None => d
-            .entities
+            .state.entities
             .iter()
             .filter(|(_, e)| !matches!(e.shape, Shape::Sketch { .. }))
             .map(|(id, _)| *id)
@@ -2768,7 +2656,7 @@ fn selected_solids(
     };
     for id in &ids {
         let e = d
-            .entities
+            .state.entities
             .get(id)
             .ok_or(Error::UnknownEntity { doc, entity: *id })?;
         if matches!(e.shape, Shape::Sketch { .. }) {
@@ -2922,7 +2810,7 @@ fn arrange_plans(
     let mut items: Vec<(EntityId, String, Bbox)> = Vec::with_capacity(ids.len());
     for id in ids {
         let e = d
-            .entities
+            .state.entities
             .get(&id)
             .ok_or(Error::UnknownEntity { doc, entity: id })?;
         items.push((
@@ -3049,7 +2937,7 @@ fn sketch_validation(entity: &Entity) -> SketchValidation {
 /// expectation, so it is read-only and never writes expectations back.
 fn reference_checks(d: &Document) -> Vec<ReferenceCheck> {
     let mut out = Vec::new();
-    for (step, command) in d.program.iter().enumerate() {
+    for (step, command) in d.state.program.iter().enumerate() {
         if let Some(check) = check_reference(d, step, command) {
             out.push(check);
         }
@@ -3058,7 +2946,7 @@ fn reference_checks(d: &Document) -> Vec<ReferenceCheck> {
 }
 
 fn check_reference(d: &Document, step: usize, command: &Command) -> Option<ReferenceCheck> {
-    if d.suppressed.contains(&step) {
+    if d.state.suppressed.contains(&step) {
         return None;
     }
     let (entity, method, expect, bindable) = match command {
@@ -3084,7 +2972,7 @@ fn check_reference(d: &Document, step: usize, command: &Command) -> Option<Refer
     // The binding was captured when the step actually ran, so a later
     // fillet/boolean that reshapes the same entity cannot make an earlier
     // selector look drifted.
-    let report = d.reference_bindings.get(&step)?.clone();
+    let report = d.state.reference_bindings.get(&step)?.clone();
     let entity = if method == "mirror" || method == "mate" { None } else { Some(entity) };
     let status = if report.matched == 0 {
         "missing"
@@ -3203,16 +3091,16 @@ fn diff_documents(
 ) -> SceneDiffReport {
     use std::collections::BTreeSet;
 
-    let current_signature = validate::scene_signature(&current.entities);
-    let baseline_signature = validate::scene_signature(&baseline.entities);
+    let current_signature = validate::scene_signature(&current.state.entities);
+    let baseline_signature = validate::scene_signature(&baseline.state.entities);
 
     let mut added = Vec::new();
     let mut removed = Vec::new();
     let mut modified = Vec::new();
     let mut unchanged = 0usize;
 
-    for (id, e) in &current.entities {
-        let Some(b) = baseline.entities.get(id) else {
+    for (id, e) in &current.state.entities {
+        let Some(b) = baseline.state.entities.get(id) else {
             added.push(entity_summary(e));
             continue;
         };
@@ -3270,25 +3158,25 @@ fn diff_documents(
             to: entity_summary(e),
         });
     }
-    for (id, b) in &baseline.entities {
-        if !current.entities.contains_key(id) {
+    for (id, b) in &baseline.state.entities {
+        if !current.state.entities.contains_key(id) {
             removed.push(entity_summary(b));
         }
     }
 
-    let names: BTreeSet<&String> = current.params.keys().chain(baseline.params.keys()).collect();
+    let names: BTreeSet<&String> = current.state.params.keys().chain(baseline.state.params.keys()).collect();
     let mut parameters = Vec::new();
     for name in names {
-        let from = baseline.params.get(name).map(|p| p.value);
-        let to = current.params.get(name).map(|p| p.value);
+        let from = baseline.state.params.get(name).map(|p| p.value);
+        let to = current.state.params.get(name).map(|p| p.value);
         if from != to {
             parameters.push(ParameterChange { name: name.clone(), from, to });
         }
     }
 
-    let commands_from = baseline.program.len();
-    let commands_to = current.program.len();
-    let program_changed = canonical_program(&baseline.program) != canonical_program(&current.program);
+    let commands_from = baseline.state.program.len();
+    let commands_to = current.state.program.len();
+    let program_changed = canonical_program(&baseline.state.program) != canonical_program(&current.state.program);
     let references = reference_changes(current, baseline);
     let changed = !added.is_empty()
         || !removed.is_empty()
@@ -3320,8 +3208,8 @@ fn diff_documents(
 /// index and method; a reordered program simply stops comparing there.
 fn reference_changes(current: &Document, baseline: &Document) -> Vec<ReferenceChange> {
     let mut out = Vec::new();
-    for (step, command) in current.program.iter().enumerate() {
-        let Some(before_command) = baseline.program.get(step) else { continue };
+    for (step, command) in current.state.program.iter().enumerate() {
+        let Some(before_command) = baseline.state.program.get(step) else { continue };
         if method_name(command) != method_name(before_command) {
             continue;
         }
@@ -3481,7 +3369,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
                 geom_key: key,
             };
             let mesh = entity.mesh.clone();
-            d.entities.insert(id, entity);
+            d.state.entities.insert(id, entity);
             Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None })
         },
 
@@ -3522,12 +3410,12 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             let spec = print::resolve_material(material, *density_g_cm3, *cost_per_kg)?;
             {
                 let e = d
-                    .entities
+                    .state.entities
                     .get(entity)
                     .ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
                 ensure_solid(e, "set_material")?;
             }
-            d.materials.insert(*entity, spec.clone());
+            d.state.materials.insert(*entity, spec.clone());
             Ok(CommandResult::MaterialSet {
                 doc: *doc,
                 entity: *entity,
@@ -3550,7 +3438,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
                 .iter()
                 .map(|&eid| {
                     let e = d
-                        .entities
+                        .state.entities
                         .get(&eid)
                         .ok_or(Error::UnknownEntity { doc: *doc, entity: eid })?;
                     Ok((e.geom_key, e.translation, e.rotation_deg, e.scale))
@@ -3563,12 +3451,12 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             // first operand unless overridden.
             let source_color = entities
                 .iter()
-                .find_map(|eid| d.entities.get(eid).map(|e| e.color));
+                .find_map(|eid| d.state.entities.get(eid).map(|e| e.color));
             let cached = d.cached_geometry(key, |d| {
                 let mut world: Vec<Mesh> = Vec::with_capacity(entities.len());
                 for &eid in entities {
                     let e = d
-                        .entities
+                        .state.entities
                         .get(&eid)
                         .ok_or(Error::UnknownEntity { doc: *doc, entity: eid })?;
                     world.push(transform_mesh(&e.mesh, &e.transform()));
@@ -3600,7 +3488,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
                 geom_key: key,
             };
             let mesh = entity.mesh.clone();
-            d.entities.insert(id, entity);
+            d.state.entities.insert(id, entity);
             Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None })
         },
 
@@ -3655,7 +3543,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
                 geom_key: rebuild::sketch_key(&[]),
             };
             let mesh = entity.mesh.clone();
-            d.entities.insert(id, entity);
+            d.state.entities.insert(id, entity);
             if let Some(report) = &reference {
                 bind_face_expect(d, report);
             }
@@ -3787,7 +3675,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
         Command::Section { doc, entity, name, plane } => {
             let (entity_name, world) = {
                 let e = d
-                    .entities
+                    .state.entities
                     .get(entity)
                     .ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
                 ensure_solid(e, "section")?;
@@ -3826,7 +3714,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
         Command::Project { doc, entity, name, plane, min_angle_deg } => {
             let (entity_name, world) = {
                 let e = d
-                    .entities
+                    .state.entities
                     .get(entity)
                     .ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
                 ensure_solid(e, "project")?;
@@ -4039,7 +3927,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             let volume = cached.volume.unwrap_or(0.0);
             let tris = cached.mesh.indices.len() / 3;
             let id = d.next_entity();
-            d.entities.insert(
+            d.state.entities.insert(
                 id,
                 Entity {
                     id,
@@ -4082,7 +3970,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             let volume = cached.volume.unwrap_or(0.0);
             let tris = cached.mesh.indices.len() / 3;
             let id = d.next_entity();
-            d.entities.insert(
+            d.state.entities.insert(
                 id,
                 Entity {
                     id,
@@ -4116,7 +4004,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             let dir = normalize3(direction);
             let mut created = Vec::new();
             for &source in entities {
-                let e = d.entities.get(&source).ok_or(Error::UnknownEntity { doc: *doc, entity: source })?;
+                let e = d.state.entities.get(&source).ok_or(Error::UnknownEntity { doc: *doc, entity: source })?;
                 ensure_solid(e, "linear_pattern")?;
                 for i in 1..count {
                     let kind = pattern::CopyKind::Linear { direction: dir, spacing, index: i };
@@ -4151,7 +4039,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             let step = angle / count as f64;
             let mut created = Vec::new();
             for &source in entities {
-                let e = d.entities.get(&source).ok_or(Error::UnknownEntity { doc: *doc, entity: source })?;
+                let e = d.state.entities.get(&source).ok_or(Error::UnknownEntity { doc: *doc, entity: source })?;
                 ensure_solid(e, "circular_pattern")?;
                 for i in 1..count {
                     let kind = pattern::CopyKind::Circular { center, axis, step_deg: step, index: i };
@@ -4166,7 +4054,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             let (origin, normal) = resolve_mirror_plane(d, plane)?;
             let mut created = Vec::new();
             for &source in entities {
-                let e = d.entities.get(&source).ok_or(Error::UnknownEntity { doc: *doc, entity: source })?;
+                let e = d.state.entities.get(&source).ok_or(Error::UnknownEntity { doc: *doc, entity: source })?;
                 ensure_solid(e, "mirror")?;
                 let kind = pattern::CopyKind::Mirror { origin, normal };
                 let id = create_copy(d, *doc, source, kind, name.clone(), *color)?;
@@ -4223,7 +4111,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
         } => {
             let (mesh, transform) = {
                 let e = d
-                    .entities
+                    .state.entities
                     .get(entity)
                     .ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
                 if matches!(e.shape, Shape::Sketch { .. }) {
@@ -4259,7 +4147,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
                 entity: *entity,
                 volume,
                 tris,
-                mesh: d.entities[entity].mesh.clone(),
+                mesh: d.state.entities[entity].mesh.clone(),
                 report,
             })
         },
@@ -4291,7 +4179,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             let volume = cached.volume.unwrap_or(0.0);
             let tris = cached.mesh.indices.len() / 3;
             let id = d.next_entity();
-            d.entities.insert(
+            d.state.entities.insert(
                 id,
                 Entity {
                     id,
@@ -4356,7 +4244,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             let volume = cached.volume.unwrap_or(0.0);
             let tris = cached.mesh.indices.len() / 3;
             let id = d.next_entity();
-            d.entities.insert(
+            d.state.entities.insert(
                 id,
                 Entity {
                     id,
@@ -4429,7 +4317,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             let volume = cached.volume.unwrap_or(0.0);
             let tris = cached.mesh.indices.len() / 3;
             let id = d.next_entity();
-            d.entities.insert(
+            d.state.entities.insert(
                 id,
                 Entity {
                     id,
@@ -4495,15 +4383,15 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
         },
 
         Command::Delete { doc, entity } => {
-            if d.entities.remove(entity).is_none() {
+            if d.state.entities.remove(entity).is_none() {
                 return Err(Error::UnknownEntity { doc: *doc, entity: *entity });
             }
-            d.materials.remove(entity);
+            d.state.materials.remove(entity);
             // Deleting a sketch also removes the solids built from it, and
             // deleting a solid removes its pattern/mirror copies — otherwise
             // replay would hit a dangling reference.
             let dependents: Vec<EntityId> = d
-                .entities
+                .state.entities
                 .iter()
                 .filter(|(_, e)| match &e.shape {
                     Shape::Extrude { sketch, .. }
@@ -4516,8 +4404,8 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
                 .map(|(id, _)| *id)
                 .collect();
             for id in dependents {
-                d.entities.remove(&id);
-                d.materials.remove(&id);
+                d.state.entities.remove(&id);
+                d.state.materials.remove(&id);
             }
             Ok(CommandResult::Deleted { doc: *doc, entity: *entity })
         },
@@ -4549,7 +4437,7 @@ fn resolve_sketch_plane(
         SketchPlane::Face { entity, near, normal, angle_tol_deg, expect } => {
             let near = near.as_ref().map(|v| d.resolve3(v)).transpose()?;
             let e = d
-                .entities
+                .state.entities
                 .get(entity)
                 .ok_or(Error::UnknownEntity { doc, entity: *entity })?;
             if matches!(e.shape, Shape::Sketch { .. }) {
@@ -4623,7 +4511,7 @@ fn new_sketch_entity(
         color: [0.15, 0.55, 0.85, 1.0],
         geom_key: rebuild::sketch_key(&[]),
     };
-    d.entities.insert(id, entity);
+    d.state.entities.insert(id, entity);
     id
 }
 
@@ -4664,7 +4552,7 @@ fn fill_sketch(
         *nc = next_constraint;
     }
     let report = refresh_sketch(d, doc, sketch)?;
-    let solved = match d.entities.get(&sketch).map(|e| &e.shape) {
+    let solved = match d.state.entities.get(&sketch).map(|e| &e.shape) {
         Some(Shape::Sketch { elements, .. }) => elements.clone(),
         _ => elements,
     };
@@ -4754,7 +4642,7 @@ fn collect_drawing(
     let ids: Vec<EntityId> = match entities {
         Some(ids) => ids.to_vec(),
         None => d
-            .entities
+            .state.entities
             .iter()
             .filter(|(_, e)| matches!(e.shape, Shape::Sketch { .. }))
             .map(|(id, _)| *id)
@@ -4765,7 +4653,7 @@ fn collect_drawing(
     let mut sources = 0usize;
 
     for id in ids {
-        let e = d.entities.get(&id).ok_or(Error::UnknownEntity { doc, entity: id })?;
+        let e = d.state.entities.get(&id).ok_or(Error::UnknownEntity { doc, entity: id })?;
         match &e.shape {
             Shape::Sketch { elements, .. } => {
                 add_sketch_curves(&mut out, &e.name, id, elements, mode)?;
@@ -4917,7 +4805,7 @@ fn add_source_profiles(
 
     let layer = out.layer(&format!("{name}_{id}_profile"), Role::Profile);
     for &sketch_id in sketches {
-        let e = d.entities.get(&sketch_id).ok_or(Error::UnknownEntity { doc, entity: sketch_id })?;
+        let e = d.state.entities.get(&sketch_id).ok_or(Error::UnknownEntity { doc, entity: sketch_id })?;
         let Shape::Sketch { elements, .. } = &e.shape else {
             return Err(Error::Invalid(format!(
                 "entity {id} ('{name}') references entity {sketch_id}, which is not a sketch"
@@ -4947,7 +4835,7 @@ fn sketch_profile(
     doc: DocId,
     sketch: EntityId,
 ) -> Result<(Vec<Vec<[f64; 2]>>, (Vec3, Vec3, Vec3))> {
-    let e = d.entities.get(&sketch).ok_or(Error::UnknownEntity { doc, entity: sketch })?;
+    let e = d.state.entities.get(&sketch).ok_or(Error::UnknownEntity { doc, entity: sketch })?;
     match &e.shape {
         Shape::Sketch { elements, .. } => Ok((
             sketch::profile_loops(elements).map_err(Error::Invalid)?,
@@ -4976,7 +4864,7 @@ fn reshape(
 ) -> Result<CommandResult> {
     let min_angle_deg = min_angle_deg.unwrap_or(30.0);
     let (input_key, placement, transform) = {
-        let e = d.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
+        let e = d.state.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
         if matches!(e.shape, Shape::Sketch { .. }) {
             return Err(Error::Invalid(format!(
                 "entity {entity} is a sketch (hint: fillet/chamfer apply to printable solids; \
@@ -4999,7 +4887,7 @@ fn reshape(
     // are about *which* edge this command addresses.
     let reference = match edges {
         Some(_) => {
-            let e = d.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
+            let e = d.state.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
             let world = transform_mesh(&e.mesh, &transform);
             let topology = refs::topology(&world, entity, min_angle_deg)?;
             Some(refs::match_edges(&topology, filter))
@@ -5011,7 +4899,7 @@ fn reshape(
     }
 
     let cached = d.cached_geometry(key, |d| {
-        let e = d.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
+        let e = d.state.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
         let world = transform_mesh(&e.mesh, &transform);
         let (world, edges) = fillet::apply(&world, kind, filter, min_angle_deg)?;
         let volume = fillet::signed_volume(&world);
@@ -5062,7 +4950,7 @@ fn bind_edge_expect(d: &mut Document, report: &ReferenceReport) {
     if let Some(
         Command::Fillet { edges: Some(filter), .. }
         | Command::Chamfer { edges: Some(filter), .. },
-    ) = d.program.get_mut(step)
+    ) = d.state.program.get_mut(step)
     {
         if filter.expect.is_none() {
             filter.expect = Some(expect);
@@ -5077,7 +4965,7 @@ fn bind_face_expect(d: &mut Document, report: &ReferenceReport) {
     }
     let Some(step) = d.step else { return };
     let Some(expect) = refs::expect_of(report) else { return };
-    match d.program.get_mut(step) {
+    match d.state.program.get_mut(step) {
         Some(Command::AddSketch { plane: Some(SketchPlane::Face { expect: slot, .. }), .. })
         | Some(Command::AddSketchCurves {
             plane: Some(SketchPlane::Face { expect: slot, .. }),
@@ -5095,9 +4983,9 @@ fn bind_face_expect(d: &mut Document, report: &ReferenceReport) {
 /// sketch edits immediately — not only on the next full replay. The sketch's
 /// placement is copied too, so moving/rotating a sketch carries its solids.
 fn rebuild_dependents(d: &mut Document, doc: DocId, sketch: EntityId) -> Result<()> {
-    let ids: Vec<EntityId> = d.entities.keys().copied().collect();
+    let ids: Vec<EntityId> = d.state.entities.keys().copied().collect();
     for id in ids {
-        let kind = match d.entities.get(&id) {
+        let kind = match d.state.entities.get(&id) {
             Some(e) => match e.shape {
                 Shape::Extrude { sketch: s, distance } if s == sketch => Some(ExtrudeKind::Extrude(distance)),
                 Shape::Revolve { sketch: s, angle_deg, axis, segments } if s == sketch => {
@@ -5247,7 +5135,7 @@ fn pattern_result(
 ) -> CommandResult {
     let tris = created
         .iter()
-        .filter_map(|id| d.entities.get(id))
+        .filter_map(|id| d.state.entities.get(id))
         .map(|e| e.mesh.indices.len() / 3)
         .sum();
     CommandResult::EntitiesCreated { doc, entities: created, tris, reference }
@@ -5319,7 +5207,7 @@ fn create_copy(
     color: Option<Rgba>,
 ) -> Result<EntityId> {
     let (geometry, key, source_name, source_color) = {
-        let e = d.entities.get(&source).ok_or(Error::UnknownEntity { doc, entity: source })?;
+        let e = d.state.entities.get(&source).ok_or(Error::UnknownEntity { doc, entity: source })?;
         let geometry = pattern::build(e, &kind)?;
         let key = rebuild::copy_key(
             e.geom_key,
@@ -5339,7 +5227,7 @@ fn create_copy(
         None => format!("{source_name} {}", kind.label()),
     };
     let id = d.next_entity();
-    d.entities.insert(
+    d.state.entities.insert(
         id,
         Entity {
             id,
@@ -5385,7 +5273,7 @@ fn shell_solid(
     let open: Vec<Vec3> = open.to_vec();
     let key = rebuild::shell_key(input_key, placement, thickness, &open, angle_tol_deg);
     let cached = d.cached_geometry(key, |d| {
-        let e = d.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
+        let e = d.state.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
         let world = transform_mesh(&e.mesh, &transform);
         let shaped = shell::shell(&world, thickness, &open, angle_tol_deg)?;
         let volume = fillet::signed_volume(&shaped);
@@ -5417,7 +5305,7 @@ fn hole_solid(
     let (input_key, placement, transform) = editable_solid(d, doc, entity, "hole")?;
     let key = rebuild::hole_key(input_key, placement, &spec);
     let reference = {
-        let e = d.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
+        let e = d.state.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
         let world = transform_mesh(&e.mesh, &transform);
         let topology = refs::topology(&world, entity, 30.0)?;
         Some(refs::match_entry_face(&topology, spec.center, spec.normal, None))
@@ -5426,7 +5314,7 @@ fn hole_solid(
         d.record_reference(report);
     }
     let cached = d.cached_geometry(key, |d| {
-        let e = d.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
+        let e = d.state.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
         let world = transform_mesh(&e.mesh, &transform);
         let shaped = hole::drill(&world, &spec)?;
         let volume = fillet::signed_volume(&shaped);
@@ -5456,7 +5344,7 @@ fn editable_solid(
     entity: EntityId,
     what: &str,
 ) -> Result<(rebuild::GeomKey, (Vec3, Vec3, Vec3), Mat4)> {
-    let e = d.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
+    let e = d.state.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
     if matches!(e.shape, Shape::Sketch { .. }) {
         return Err(Error::Invalid(format!(
             "entity {entity} is a sketch; {what} applies to printable solids (hint: extrude the \
@@ -5588,7 +5476,7 @@ fn add_entity(
         geom_key,
     };
     let mesh = entity.mesh.clone();
-    d.entities.insert(id, entity);
+    d.state.entities.insert(id, entity);
     Ok(CommandResult::EntityCreated { doc, entity: id, mesh, reference: None })
 }
 
@@ -10086,11 +9974,11 @@ mod tests {
     }
 
     fn scene_sig(e: &Engine) -> String {
-        validate::scene_signature(&e.docs[&1].entities)
+        validate::scene_signature(e.docs[&1].entities())
     }
 
     fn scene_meshes(e: &Engine) -> Vec<(EntityId, Mesh)> {
-        e.docs[&1].entities.iter().map(|(id, x)| (*id, x.mesh.clone())).collect()
+        e.docs[&1].entities().iter().map(|(id, x)| (*id, x.mesh.clone())).collect()
     }
 
     /// Drop the memo and replay cold: the correctness oracle for the cache.
@@ -11011,11 +10899,11 @@ mod tests {
         // The binding is stored in the program, not just the live result.
         let doc = e.doc_for_test(1);
         let step = doc
-            .program
+            .state.program
             .iter()
             .position(|c| matches!(c, Command::Fillet { .. }))
             .unwrap();
-        match &doc.program[step] {
+        match &doc.state.program[step] {
             Command::Fillet { edges: Some(filter), .. } => {
                 assert!(filter.expect.is_some(), "the live command binds");
             },
@@ -11070,8 +10958,8 @@ mod tests {
         // geometry: change the expectation, then replay.
         {
             let d = e.doc_mut(1).unwrap();
-            let step = d.program.iter().position(|c| matches!(c, Command::Fillet { .. })).unwrap();
-            if let Command::Fillet { edges: Some(filter), .. } = &mut d.program[step] {
+            let step = d.state.program.iter().position(|c| matches!(c, Command::Fillet { .. })).unwrap();
+            if let Command::Fillet { edges: Some(filter), .. } = &mut d.state.program[step] {
                 filter.expect.as_mut().unwrap().fingerprint = "0".repeat(16);
             }
             d.replay().unwrap();
