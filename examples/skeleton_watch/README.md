@@ -6,6 +6,10 @@ This is a model of a working mechanical watch. It was created with as little ins
 
 The used model was DeepSeek V4.1 Flash and cost $0.20.
 
+<video controls>
+  <source src="video.mp4" type="video/mp4">
+</video>
+
 ## Report
 
 Done — built a 66 mm openworked skeleton watch movement with the going train, escapement, balance and hands all visible.
