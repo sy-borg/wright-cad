@@ -7,7 +7,7 @@ This is a model of a working mechanical watch. It was created with as little ins
 The used model was DeepSeek V4.1 Flash and cost $0.20.
 
 <video controls>
-  <source src="video.mp4" type="video/mp4">
+  <source src="skeleton_watch.mp4" type="video/mp4">
 </video>
 
 ## Report
