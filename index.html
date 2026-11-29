@@ -502,17 +502,12 @@ footer{padding:0 0 48px}
       </div>
       <div>
         <h3>Watch the agent draw</h3>
-<pre><span class="c"># 1. shared backend</span>
-./target/debug/wright --tcp 7860
-
-<span class="c"># 2. point the MCP server at it</span>
-WRIGHT_CONNECT=127.0.0.1:7860 wright-mcp
-
-<span class="c"># 3. the viewer refreshes on every change</span>
-./target/debug/wright-view --port 7860
-<span class="c"># labels: name #id · Tab/[ ]/1-9: switch
+<pre><span class="c"># shared engine + viewer, one command</span>
+./target/debug/wright up
+<span class="c"># viewer refreshes on every change
+# labels: name #id · Tab/[ ]/1-9: switch
 # document · click: pick · C: copy selector</span></pre>
-        <p>The TCP server shares one document space and broadcasts <code>scene_changed</code> after every mutation; each notification names the affected document (including the new id for create/open). Without <code>WRIGHT_CONNECT</code>, the MCP server runs a private engine. Scripts use <code>Wright.open()</code> to join the same engine when one is running and <code>cad.document(name, reset=True)</code> to rerun in place; the viewer shows one document at a time, follows the latest activity until you pin a document, and lets several viewers watch different documents on one engine. A click sends a ray through <code>pick</code>; the HUD shows the exact <code>{entity,normal,near}</code> face or <code>{direction,near,near_radius}</code> edge selector to hand to the agent, who passes it straight to <code>add_sketch</code>, <code>fillet</code> or <code>chamfer</code>.</p>
+        <p><code>wright up</code> starts the shared engine, publishes the project's session descriptor, and spawns the viewer; closing the viewer stops both. The MCP server uses <code>Wright.open()</code>, so it joins that engine automatically and live preview needs no extra configuration (<code>WRIGHT_PRIVATE=1</code> forces an isolated engine). The TCP server shares one document space and broadcasts <code>scene_changed</code> after every mutation; each notification names the affected document (including the new id for create/open). Scripts use <code>Wright.open()</code> to join the same engine when one is running and <code>cad.document(name, reset=True)</code> to rerun in place; the viewer shows one document at a time, follows the latest activity until you pin a document, and lets several viewers watch different documents on one engine. A click sends a ray through <code>pick</code>; the HUD shows the exact <code>{entity,normal,near}</code> face or <code>{direction,near,near_radius}</code> edge selector to hand to the agent, who passes it straight to <code>add_sketch</code>, <code>fillet</code> or <code>chamfer</code>.</p>
         <p>Restarts self-heal: the client reconnects (retrying briefly) and the viewer's watcher reconnects and re-fetches by itself. The MCP result then carries <code>reconnected</code> with the documents that survived; a restarted engine is empty, so the agent replays its script.</p>
       </div>
     </div>
@@ -533,10 +528,10 @@ python3 -m venv .venv
       </div>
       <div>
         <h3>Add the human seat</h3>
-<pre>./target/debug/wright --tcp 7860 &amp;
-./target/debug/wright-view --port 7860
+<pre>./target/debug/wright up
 
-<span class="c"># MMB drag = orbit, Shift+MMB drag = pan,
+<span class="c"># shared engine + viewer, one command
+# MMB drag = orbit, Shift+MMB drag = pan,
 # wheel = zoom, L = labels,
 # Tab = switch document, click = pick,
 # R = refresh</span></pre>

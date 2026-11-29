@@ -808,19 +808,25 @@ notification names the affected document, so a viewer can ignore unrelated
 documents and refresh only the one it shows.
 
 ```sh
-# 1. the shared backend
-./target/debug/wright --tcp 7860
-
-# 2. point the MCP server at it
-WRIGHT_CONNECT=127.0.0.1:7860 .venv/bin/wright-mcp
-
-# 3. the viewer — auto-refreshes; Tab/[ ] switches documents, --doc ID pins one
-./target/debug/wright-view --port 7860
+# shared engine + viewer, one command
+./target/debug/wright up
 ```
 
-Then ask the agent to draw; what it builds through MCP appears in the viewer
-immediately. Without `WRIGHT_CONNECT`, the MCP server spawns a private engine
-(isolated, invisible to viewers) — attach mode is opt-in.
+`up` starts the shared engine, publishes this project's session descriptor, and
+spawns the viewer. The viewer auto-refreshes; Tab/[ ] switches documents and
+`--doc ID` pins one at startup. Closing the viewer (or Ctrl-C) stops both.
+Then start OpenCode and ask the agent to draw: `wright-mcp` attaches to the
+running engine by default, so what it builds appears in the viewer immediately.
+
+```sh
+./target/debug/wright up --no-view       # engine only (headless or remote)
+./target/debug/wright up --port 9000     # non-default bus port
+```
+
+`Wright.open()` and `wright-mcp` find the engine through the session descriptor,
+then `127.0.0.1:7860`. `WRIGHT_CONNECT=host:port` pins a specific backend and
+fails loudly instead of falling back; `WRIGHT_PRIVATE=1` forces an isolated
+private engine even when a shared one is running.
 
 ### Scripts stay live too
 
@@ -844,7 +850,8 @@ Resolution order: `private=True`; explicit `host`/`port`; then
 `WRIGHT_PRIVATE=1` forces a private engine; then `WRIGHT_CONNECT=host:port`;
 then the project session descriptor written by the TCP server (and refreshed
 by explicit TCP clients); then `127.0.0.1:7860`; finally `spawn()`. An
-explicit endpoint fails rather than silently going private.
+explicit endpoint fails rather than silently going private. The MCP server uses
+the same resolution, which is why live preview is the default there too.
 
 `cad.document(name, reset=True)` reuses a document by name and clears it in
 place (`clear_document`), keeping its id and name. A rerun therefore shows up in
@@ -857,10 +864,9 @@ The session descriptor lives under the OS temp directory, keyed by the project
 directory (with parent-directory lookup), so custom ports work without
 hardcoding them. The TCP server writes it on startup; explicit TCP clients
 refresh it. `WRIGHT_SESSION_DIR` overrides the location on both sides, and the
-path key is normalized the same way on Unix and Windows. It is opt-in
-convenience, not a daemon: a stale descriptor is dropped on the next failed
-attach. `Wright.spawn()` remains the explicit isolation mode and is never
-published.
+path key is normalized the same way on Unix and Windows. It is a convenience,
+not a daemon: a stale descriptor is dropped on the next failed attach.
+`Wright.spawn()` remains the explicit isolation mode and is never published.
 
 Restarts are handled without restarting anyone:
 
@@ -939,8 +945,11 @@ or in `opencode.json(c)`:
 }
 ```
 
-Add `"environment": { "WRIGHT_CONNECT": "127.0.0.1:7860" }` to attach to a
-shared backend and let the viewer follow along. Tools appear as
+`wright-mcp` joins a running shared backend automatically (through this
+project's session descriptor or `127.0.0.1:7860`), so live preview needs no
+extra configuration. Add `"environment": { "WRIGHT_CONNECT": "127.0.0.1:9000" }`
+only to pin a non-default port or a backend outside this project, and
+`"WRIGHT_PRIVATE": "1"` to force an isolated engine. Tools appear as
 `wright_wright_execute` (direct) or `tools.wright.wright_execute(...)` in Code
 Mode. The engine lives in the server process, so documents persist across tool
 calls within a session; a server restart empties them, and the next call
@@ -961,9 +970,10 @@ cargo build
 python3 -m venv .venv && .venv/bin/pip install -e ./python
 .venv/bin/python examples/hello_wright.py
 
-# Human seat: viewer (needs a server with an open document)
-./target/debug/wright --tcp 7860 &
-./target/debug/wright-view --port 7860     # drag = orbit, Shift+MMB drag = pan, wheel = zoom, L = labels, Tab = switch document, click = pick, R = refresh
+# Human seat: shared engine + viewer, one command
+./target/debug/wright up
+# viewer: drag = orbit, Shift+MMB drag = pan, wheel = zoom, L = labels,
+#         Tab = switch document, click = pick, R = refresh
 ```
 
 Minimal agent session:
@@ -980,9 +990,9 @@ with Wright.open() as cad:              # shared viewer if one is running
 ```
 
 `Wright.open()` falls back to a private engine when nothing is listening. For
-the human/agent loop, start `wright --tcp 7860` plus
-`wright-view --port 7860`; for a guaranteed private session (CI, benchmarks),
-use `Wright.spawn()`.
+the human/agent loop, `wright up` starts the shared engine and viewer in one
+command; for a guaranteed private session (CI, benchmarks), use
+`Wright.spawn()`.
 
 ## Roadmap
 

@@ -19,11 +19,13 @@ Keep the `README.md` and `index.html` in synch with the code.
   (`python3 -m venv .venv && .venv/bin/pip install -e ./python`). Run examples
   with `.venv/bin/python examples/<name>.py`. Server lookup order is
   `$WRIGHT_SERVER`, then `wright` in `PATH`, then `target/{debug,release}/wright`.
-- MCP: `.venv/bin/wright-mcp` (or `python -m wright.mcp_server`). With
-  `WRIGHT_CONNECT=host:port` it attaches to a shared backend for live preview;
-  otherwise it spawns a private engine. A running MCP process keeps its old
-  Python code and binary — restart it after changes. Restarting the backend
-  wipes its in-memory documents.
+- MCP: `.venv/bin/wright-mcp` (or `python -m wright.mcp_server`). It uses
+  `Wright.open()`, so it attaches to a running shared backend (session
+  descriptor, `WRIGHT_CONNECT`, or `127.0.0.1:7860`) for live preview and only
+  spawns a private engine when none is reachable; `WRIGHT_PRIVATE=1` forces
+  isolation. `wright up` starts the shared engine plus the viewer in one
+  command. A running MCP process keeps its old Python code and binary — restart
+  it after changes. Restarting the backend wipes its in-memory documents.
 - Showcase: `.venv/bin/python examples/cross_block.py` (ImageMagick is needed
   for `compare.png`).
 - Do not run `cargo fmt` repo-wide: the tree is not rustfmt-clean and it would

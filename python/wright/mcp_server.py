@@ -17,7 +17,6 @@ Design rules:
 from __future__ import annotations
 
 import json
-import os
 import sys
 from typing import Any
 
@@ -564,22 +563,21 @@ class McpServer:
 
     @property
     def cad(self) -> Wright:
-        # Spawn the engine lazily so `tools/list` works even without a binary.
+        # Attach lazily so `tools/list` works even without a binary.
+        #
+        # `Wright.open()` makes live preview the default: it joins a running
+        # shared backend (WRIGHT_CONNECT, this project's session descriptor,
+        # or 127.0.0.1:7860) and only spawns a private engine when none is
+        # reachable. `WRIGHT_PRIVATE=1` forces isolation; an explicit
+        # WRIGHT_CONNECT still fails loudly instead of falling back.
         if self._cad is None:
-            attach = os.environ.get("WRIGHT_CONNECT")
-            if attach:
-                # Live mode: draw into a shared backend (e.g. the one a
-                # viewer is watching) instead of a private engine.
-                host, sep, port = attach.rpartition(":")
-                if not sep:
-                    host, port = "127.0.0.1", attach
-                self._cad = Wright.connect(host, int(port))
-                print(f"wright-mcp: attached to shared backend {host}:{port} (live preview)", file=sys.stderr)
+            self._cad = Wright.open()
+            if self._cad.shared:
+                print("wright-mcp: attached to the shared engine (live preview)", file=sys.stderr)
             else:
-                self._cad = Wright.spawn()
                 print(
-                    "wright-mcp: spawned a private engine (set WRIGHT_CONNECT=host:port "
-                    "to draw into a shared backend a viewer can watch)",
+                    "wright-mcp: no shared engine found; spawned a private one "
+                    "(run `wright up` for live preview, or set WRIGHT_PRIVATE=1 to make this explicit)",
                     file=sys.stderr,
                 )
         return self._cad

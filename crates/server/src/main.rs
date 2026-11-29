@@ -1,8 +1,9 @@
 //! `wright` — the headless server.
 //!
 //! Speaks line-delimited JSON-RPC 2.0 on **stdio** (default) or **TCP**
-//! (`wright --tcp 7860`). Banner and diagnostics go to stderr, so stdout
-//! stays a clean protocol channel — pipe-friendly for agents.
+//! (`wright --tcp 7860`). `wright up` starts the shared TCP engine and the
+//! viewer together for the human/agent loop. Banner and diagnostics go to
+//! stderr, so stdout stays a clean protocol channel — pipe-friendly for agents.
 //!
 //! Engine sharing:
 //! - stdio: one engine for the single client (isolated, private).
@@ -14,7 +15,8 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::ExitCode;
+use std::path::PathBuf;
+use std::process::{Command as Process, ExitCode};
 use std::sync::{Arc, Mutex, mpsc};
 
 use wright_core::Engine;
@@ -24,19 +26,26 @@ use serde_json::{Map, Value, json};
 mod session;
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("up") {
+        return up(&args[1..]);
+    }
+
     let mut tcp_port: Option<u16> = None;
-    let mut args = std::env::args().skip(1);
+    let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--tcp" => match args.next().and_then(|v| v.parse::<u16>().ok()) {
                 Some(port) => tcp_port = Some(port),
                 None => {
-                    eprintln!("usage: wright [--tcp PORT]");
+                    eprintln!("usage: wright [--tcp PORT] | wright up [--port PORT] [--no-view]");
                     return ExitCode::from(2);
                 },
             },
             "--help" | "-h" => {
-                eprintln!("usage: wright [--tcp PORT]");
+                eprintln!(
+                    "usage: wright [--tcp PORT] | wright up [--port PORT] [--no-view] [--view PATH]"
+                );
                 return ExitCode::SUCCESS;
             },
             other => {
@@ -50,6 +59,141 @@ fn main() -> ExitCode {
         Some(port) => serve_tcp(port),
         None => serve_stdio(),
     }
+}
+
+// --- `wright up`: one command for the human/agent loop -------------------------
+
+struct UpOptions {
+    port: u16,
+    view: bool,
+    view_bin: Option<PathBuf>,
+}
+
+fn parse_up(args: &[String]) -> Result<UpOptions, String> {
+    let mut opts = UpOptions { port: 7860, view: true, view_bin: None };
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--port" | "-p" => {
+                let value = args.get(i + 1).ok_or("--port needs a value")?;
+                opts.port =
+                    value.parse::<u16>().map_err(|_| format!("invalid port: {value}"))?;
+                i += 2;
+            },
+            "--no-view" => {
+                opts.view = false;
+                i += 1;
+            },
+            "--view" => {
+                let value = args.get(i + 1).ok_or("--view needs a path")?;
+                opts.view_bin = Some(PathBuf::from(value));
+                i += 2;
+            },
+            other => return Err(format!("unknown argument: {other}")),
+        }
+    }
+    Ok(opts)
+}
+
+fn print_up_usage() {
+    eprintln!(
+        "usage: wright up [--port PORT] [--no-view] [--view PATH]\n\
+         \n\
+         Start the shared engine and (by default) the native viewer in one command.\n\
+         The engine publishes this project's session descriptor, so Wright.open()\n\
+         and wright-mcp attach to it automatically.\n\
+         \n\
+         --port PORT   command-bus port (default 7860; 0 picks a free port)\n\
+         --no-view     start only the engine (headless or remote)\n\
+         --view PATH   viewer binary (default: wright-view next to this binary)"
+    );
+}
+
+fn up(args: &[String]) -> ExitCode {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print_up_usage();
+        return ExitCode::SUCCESS;
+    }
+    let opts = match parse_up(args) {
+        Ok(opts) => opts,
+        Err(err) => {
+            eprintln!("wright up: {err}");
+            print_up_usage();
+            return ExitCode::from(2);
+        },
+    };
+
+    let (listener, port) = match bind_tcp(opts.port) {
+        Ok(bound) => bound,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::FAILURE;
+        },
+    };
+    announce_tcp(port);
+    eprintln!("agent: start OpenCode; wright-mcp now attaches to this engine automatically");
+    if port != 7860 {
+        eprintln!(
+            "       non-default port: WRIGHT_CONNECT=127.0.0.1:{port} for clients outside this project"
+        );
+    }
+
+    // The engine runs on a thread; returning from `up` exits the process and
+    // tears it down, which is the supervisor's shutdown path. Ctrl-C reaches
+    // the viewer too because both stay in the terminal's process group.
+    let engine = std::thread::spawn(move || serve_listener(listener));
+
+    if !opts.view {
+        eprintln!("viewer: skipped (--no-view)");
+        let _ = engine.join();
+        return ExitCode::SUCCESS;
+    }
+
+    let viewer = match opts.view_bin.clone().or_else(default_viewer_bin) {
+        Some(path) => path,
+        None => {
+            eprintln!(
+                "viewer: wright-view not found (build it with `cargo build`, pass --view PATH, or use --no-view)"
+            );
+            return ExitCode::FAILURE;
+        },
+    };
+    eprintln!("viewer: {} --port {port}", viewer.display());
+    let mut child = match Process::new(&viewer).arg("--port").arg(port.to_string()).spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            eprintln!("viewer: cannot start {}: {err}", viewer.display());
+            return ExitCode::FAILURE;
+        },
+    };
+    match child.wait() {
+        Ok(status) if status.success() => eprintln!("viewer closed; stopping engine"),
+        Ok(status) => eprintln!("viewer exited with {status}; stopping engine"),
+        Err(err) => eprintln!("viewer: wait failed: {err}; stopping engine"),
+    }
+    ExitCode::SUCCESS
+}
+
+fn default_viewer_bin() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("WRIGHT_VIEW") {
+        return Some(PathBuf::from(path));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let sibling = exe.with_file_name(viewer_name());
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    find_in_path(viewer_name())
+}
+
+fn viewer_name() -> &'static str {
+    if cfg!(windows) { "wright-view.exe" } else { "wright-view" }
+}
+
+fn find_in_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|candidate| candidate.is_file())
 }
 
 // --- notification fan-out ------------------------------------------------------
@@ -138,16 +282,15 @@ fn serve_stdio() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn serve_tcp(port: u16) -> ExitCode {
-    let listener = match TcpListener::bind(("127.0.0.1", port)) {
-        Ok(l) => l,
-        Err(err) => {
-            eprintln!("cannot bind 127.0.0.1:{port}: {err}");
-            return ExitCode::FAILURE;
-        },
-    };
-    // `--tcp 0` asks the OS for a free port; publish the real one.
+fn bind_tcp(port: u16) -> Result<(TcpListener, u16), String> {
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|err| format!("cannot bind 127.0.0.1:{port}: {err}"))?;
+    // `--tcp 0` asks the OS for a free port; report the real one.
     let port = listener.local_addr().map(|addr| addr.port()).unwrap_or(port);
+    Ok((listener, port))
+}
+
+fn announce_tcp(port: u16) {
     eprintln!(
         "Wright CAD v{} | protocol: tcp | listening on 127.0.0.1:{port}",
         env!("CARGO_PKG_VERSION")
@@ -156,7 +299,21 @@ fn serve_tcp(port: u16) -> ExitCode {
     if let Some(path) = session::publish(port) {
         eprintln!("session: {} (Wright.open() discovers this server)", path.display());
     }
+}
 
+fn serve_tcp(port: u16) -> ExitCode {
+    let (listener, port) = match bind_tcp(port) {
+        Ok(bound) => bound,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::FAILURE;
+        },
+    };
+    announce_tcp(port);
+    serve_listener(listener)
+}
+
+fn serve_listener(listener: TcpListener) -> ExitCode {
     let engine = Arc::new(Mutex::new(Engine::new()));
     let bus = Arc::new(Broadcaster::new());
 
@@ -326,5 +483,34 @@ mod tests {
         assert_eq!(clear.doc(), Some(3));
         let notified = scene_changed(&clear, &CommandResult::Cleared { doc: 3 });
         assert_eq!(notified_doc(&notified), Some(3));
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn up_defaults_to_the_conventional_port_and_viewer() {
+        let opts = parse_up(&[]).unwrap();
+        assert_eq!(opts.port, 7860);
+        assert!(opts.view);
+        assert!(opts.view_bin.is_none());
+    }
+
+    #[test]
+    fn up_parses_port_and_viewer_flags() {
+        let opts = parse_up(&strings(&["--port", "0", "--no-view", "--view", "/tmp/wright-view"]))
+            .unwrap();
+        assert_eq!(opts.port, 0);
+        assert!(!opts.view);
+        assert_eq!(opts.view_bin.as_deref(), Some(std::path::Path::new("/tmp/wright-view")));
+    }
+
+    #[test]
+    fn up_rejects_missing_or_invalid_values() {
+        assert!(parse_up(&strings(&["--port"])).is_err());
+        assert!(parse_up(&strings(&["--port", "not-a-port"])).is_err());
+        assert!(parse_up(&strings(&["--view"])).is_err());
+        assert!(parse_up(&strings(&["--bogus"])).is_err());
     }
 }
