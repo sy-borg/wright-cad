@@ -732,7 +732,7 @@ impl Document {
         // Normalize the doc id: the file is a standalone artifact, and a
         // constant id makes save -> open -> save a byte-identical round trip.
         for cmd in &mut program {
-            set_doc(cmd, 1);
+            cmd.set_doc(1);
         }
         DocumentSnapshot {
             format: DOCUMENT_FORMAT.to_string(),
@@ -770,7 +770,7 @@ impl Document {
         d.program = snapshot.program;
         d.suppressed = snapshot.suppressed;
         for cmd in &mut d.program {
-            set_doc(cmd, id);
+            cmd.set_doc(id);
         }
         d.replay()?;
         Ok(d)
@@ -918,12 +918,12 @@ fn apply_program_ops(
                     )));
                 }
                 let mut command = command.clone();
-                set_doc(&mut command, d.id);
-                if !is_modeling_command(&command) {
+                command.set_doc(d.id);
+                if !command.is_modeling() {
                     return Err(Error::Invalid(format!(
                         "patch_program can only insert modeling commands, not `{}` (hint: \
                          session commands such as save_document never belong in the program)",
-                        command_tag(&command)
+                        command.tag()
                     )));
                 }
                 entries.insert(*at, (command, None, false));
@@ -947,12 +947,12 @@ fn apply_program_ops(
                     )));
                 }
                 let mut command = command.clone();
-                set_doc(&mut command, d.id);
-                if !is_modeling_command(&command) {
+                command.set_doc(d.id);
+                if !command.is_modeling() {
                     return Err(Error::Invalid(format!(
                         "patch_program can only replace a step with a modeling command, not \
                          `{}`",
-                        command_tag(&command)
+                        command.tag()
                     )));
                 }
                 let origin = entries[*at].1;
@@ -973,56 +973,6 @@ fn apply_program_ops(
         }
     }
     Ok(entries)
-}
-
-/// True for commands that produce or reshape model state and therefore
-/// belong in a program. Session commands (I/O, queries, undo, batch) do not.
-fn is_modeling_command(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::AddBox { .. }
-            | Command::AddSphere { .. }
-            | Command::AddCylinder { .. }
-            | Command::AddMesh { .. }
-            | Command::Transform { .. }
-            | Command::SetColor { .. }
-            | Command::SetMaterial { .. }
-            | Command::Delete { .. }
-            | Command::Fillet { .. }
-            | Command::Chamfer { .. }
-            | Command::Boolean { .. }
-            | Command::AddSketch { .. }
-            | Command::AddSketchCurves { .. }
-            | Command::Section { .. }
-            | Command::Project { .. }
-            | Command::RepairMesh { .. }
-            | Command::AddSketchLine { .. }
-            | Command::AddSketchCircle { .. }
-            | Command::AddSketchArc { .. }
-            | Command::AddSketchSpline { .. }
-            | Command::TrimSketch { .. }
-            | Command::ExtendSketch { .. }
-            | Command::OffsetSketch { .. }
-            | Command::Constrain { .. }
-            | Command::RemoveConstraint { .. }
-            | Command::MoveSketchPoint { .. }
-            | Command::DeleteSketchElement { .. }
-            | Command::Extrude { .. }
-            | Command::Revolve { .. }
-            | Command::LinearPattern { .. }
-            | Command::CircularPattern { .. }
-            | Command::Mirror { .. }
-            | Command::Shell { .. }
-            | Command::Hole { .. }
-            | Command::Sweep { .. }
-            | Command::Loft { .. }
-            | Command::Thread { .. }
-            | Command::AddPart { .. }
-            | Command::AddInstance { .. }
-            | Command::AddConnector { .. }
-            | Command::MoveInstance { .. }
-            | Command::Mate { .. }
-    )
 }
 
 /// Give a selector that first ran during a patch replay the same stored
@@ -1140,104 +1090,6 @@ fn read_snapshot(path: &str) -> Result<DocumentSnapshot> {
         )));
     }
     Ok(snap)
-}
-
-/// Rebind every `doc` field of a command. Programs are per-document, so
-/// loading a file into a new document id rewrites them in one pass.
-fn set_doc(command: &mut Command, doc: DocId) {
-    match command {
-        Command::AddBox { doc: d, .. }
-        | Command::AddSphere { doc: d, .. }
-        | Command::AddCylinder { doc: d, .. }
-        | Command::ImportMesh { doc: d, .. }
-        | Command::ImportDxf { doc: d, .. }
-        | Command::ImportSvg { doc: d, .. }
-        | Command::AddMesh { doc: d, .. }
-        | Command::Transform { doc: d, .. }
-        | Command::SetColor { doc: d, .. }
-        | Command::SetMaterial { doc: d, .. }
-        | Command::Delete { doc: d, .. }
-        | Command::Fillet { doc: d, .. }
-        | Command::Chamfer { doc: d, .. }
-        | Command::Boolean { doc: d, .. }
-        | Command::AddSketch { doc: d, .. }
-        | Command::AddSketchCurves { doc: d, .. }
-        | Command::Section { doc: d, .. }
-        | Command::Project { doc: d, .. }
-        | Command::RepairMesh { doc: d, .. }
-        | Command::AddSketchLine { doc: d, .. }
-        | Command::AddSketchCircle { doc: d, .. }
-        | Command::AddSketchArc { doc: d, .. }
-        | Command::AddSketchSpline { doc: d, .. }
-        | Command::TrimSketch { doc: d, .. }
-        | Command::ExtendSketch { doc: d, .. }
-        | Command::OffsetSketch { doc: d, .. }
-        | Command::Constrain { doc: d, .. }
-        | Command::RemoveConstraint { doc: d, .. }
-        | Command::MoveSketchPoint { doc: d, .. }
-        | Command::DeleteSketchElement { doc: d, .. }
-        | Command::Extrude { doc: d, .. }
-        | Command::Revolve { doc: d, .. }
-        | Command::LinearPattern { doc: d, .. }
-        | Command::CircularPattern { doc: d, .. }
-        | Command::Mirror { doc: d, .. }
-        | Command::Shell { doc: d, .. }
-        | Command::Hole { doc: d, .. }
-        | Command::Sweep { doc: d, .. }
-        | Command::Loft { doc: d, .. }
-        | Command::Thread { doc: d, .. }
-        | Command::ImportPart { doc: d, .. }
-        | Command::AddPart { doc: d, .. }
-        | Command::AddInstance { doc: d, .. }
-        | Command::AddConnector { doc: d, .. }
-        | Command::MoveInstance { doc: d, .. }
-        | Command::Mate { doc: d, .. }
-        | Command::PatchProgram { doc: d, .. }
-        | Command::Suppress { doc: d, .. }
-        | Command::BillOfMaterials { doc: d }
-        | Command::CheckInterference { doc: d, .. }
-        | Command::ExportDrawing { doc: d, .. }
-        | Command::SetParameter { doc: d, .. }
-        | Command::RemoveParameter { doc: d, .. }
-        | Command::GetParameters { doc: d }
-        | Command::Undo { doc: d }
-        | Command::Redo { doc: d }
-        | Command::GetScene { doc: d }
-        | Command::Pick { doc: d, .. }
-        | Command::Faces { doc: d, .. }
-        | Command::Edges { doc: d, .. }
-        | Command::Primitives { doc: d, .. }
-        | Command::Validate { doc: d, .. }
-        | Command::SuggestOrientation { doc: d, .. }
-        | Command::Arrange { doc: d, .. }
-        | Command::Fit { doc: d, .. }
-        | Command::Measure { doc: d, .. }
-        | Command::MassProperties { doc: d, .. }
-        | Command::Clearance { doc: d, .. }
-        | Command::DiffScene { doc: d, .. }
-        | Command::GetProgram { doc: d }
-        | Command::ExportStl { doc: d, .. }
-        | Command::Export3mf { doc: d, .. }
-        | Command::ExportDxf { doc: d, .. }
-        | Command::ExportSvg { doc: d, .. }
-        | Command::ExportStep { doc: d, .. }
-        | Command::SaveDocument { doc: d, .. }
-        | Command::RenderOffscreen { doc: d, .. }
-        | Command::SetCalibration { doc: d, .. }
-        | Command::CompareRender { doc: d, .. }
-        | Command::CloseDocument { doc: d }
-        | Command::ClearDocument { doc: d } => *d = doc,
-        Command::Initialize
-        | Command::ListDocuments
-        | Command::ListMaterials
-        | Command::CreateDocument { .. }
-        | Command::OpenDocument { .. } => {},
-        Command::Batch { commands, .. } => {
-            for command in commands {
-                set_doc(command, doc);
-            }
-        },
-    }
 }
 
 /// The engine. Deterministic: identical command sequences produce
@@ -1481,49 +1333,10 @@ impl Engine {
             },
 
             // --- modeling: record into the program, then execute --------
-            Command::AddBox { .. }
-            | Command::AddSphere { .. }
-            | Command::AddCylinder { .. }
-            | Command::AddMesh { .. }
-            | Command::Transform { .. }
-            | Command::SetColor { .. }
-            | Command::SetMaterial { .. }
-            | Command::Delete { .. }
-            | Command::Fillet { .. }
-            | Command::Chamfer { .. }
-            | Command::Boolean { .. }
-            | Command::AddSketch { .. }
-            | Command::AddSketchCurves { .. }
-            | Command::Section { .. }
-            | Command::Project { .. }
-            | Command::RepairMesh { .. }
-            | Command::AddSketchLine { .. }
-            | Command::AddSketchCircle { .. }
-            | Command::AddSketchArc { .. }
-            | Command::AddSketchSpline { .. }
-            | Command::TrimSketch { .. }
-            | Command::ExtendSketch { .. }
-            | Command::OffsetSketch { .. }
-            | Command::Constrain { .. }
-            | Command::RemoveConstraint { .. }
-            | Command::MoveSketchPoint { .. }
-            | Command::DeleteSketchElement { .. }
-            | Command::Extrude { .. }
-            | Command::Revolve { .. }
-            | Command::LinearPattern { .. }
-            | Command::CircularPattern { .. }
-            | Command::Mirror { .. }
-            | Command::Shell { .. }
-            | Command::Hole { .. }
-            | Command::Sweep { .. }
-            | Command::Loft { .. }
-            | Command::Thread { .. }
-            | Command::AddPart { .. }
-            | Command::AddInstance { .. }
-            | Command::AddConnector { .. }
-            | Command::MoveInstance { .. }
-            | Command::Mate { .. } => {
-                let doc = doc_of(&command).expect("modeling commands always carry a doc");
+            // The class lives on `Command`, so this group cannot drift from
+            // `doc()` or from the program bookkeeping.
+            _ if command.is_modeling() => {
+                let doc = command.doc().expect("modeling commands always carry a doc");
                 let d = self.doc_mut(doc)?;
                 execute_modeling(d, &command)
             },
@@ -2541,8 +2354,7 @@ impl Engine {
                             if let Some(backup) = backup {
                                 *self = backup;
                             }
-                            let name = command_tag(nested);
-                            let label = if name.is_empty() { "command".to_string() } else { format!("`{name}`") };
+                            let label = format!("`{}`", nested.tag());
                             return Err(Error::Invalid(format!(
                                 "batch stopped at {label} (index {index}): {e}{}",
                                 if *atomic {
@@ -2832,6 +2644,10 @@ impl Engine {
                     volumes: report.volumes,
                 })
             },
+            // Every non-modeling variant has an explicit arm above and the
+            // guard covers the modeling group, so this is unreachable; it
+            // only satisfies the compiler's guard analysis.
+            _ => unreachable!("unclassified command: {}", command.tag()),
         }
     }
 }
@@ -3544,14 +3360,6 @@ fn method_name(command: &Command) -> &'static str {
     }
 }
 
-/// The wire tag of a command, for error messages that name what failed.
-fn command_tag(command: &Command) -> String {
-    serde_json::to_value(command)
-        .ok()
-        .and_then(|value| value.get("method").and_then(|m| m.as_str()).map(str::to_string))
-        .unwrap_or_default()
-}
-
 /// Mesh equality for diffing: positions and indices, bit for bit. Normals
 /// are derived from those and are intentionally ignored.
 fn mesh_eq(a: &Mesh, b: &Mesh) -> bool {
@@ -3589,91 +3397,9 @@ fn sketch_eq(a: &Shape, b: &Shape) -> bool {
 fn canonical_program(program: &[Command]) -> String {
     let mut normalized = program.to_vec();
     for cmd in &mut normalized {
-        set_doc(cmd, 1);
+        cmd.set_doc(1);
     }
     serde_json::to_string(&normalized).unwrap_or_default()
-}
-
-fn doc_of(command: &Command) -> Option<DocId> {
-    match command {
-        Command::AddBox { doc, .. }
-        | Command::AddSphere { doc, .. }
-        | Command::AddCylinder { doc, .. }
-        | Command::ImportMesh { doc, .. }
-        | Command::ImportDxf { doc, .. }
-        | Command::ImportSvg { doc, .. }
-        | Command::AddMesh { doc, .. }
-        | Command::Transform { doc, .. }
-        | Command::SetColor { doc, .. }
-        | Command::SetMaterial { doc, .. }
-        | Command::Delete { doc, .. }
-        | Command::Fillet { doc, .. }
-        | Command::Chamfer { doc, .. }
-        | Command::Boolean { doc, .. }
-        | Command::AddSketch { doc, .. }
-        | Command::AddSketchCurves { doc, .. }
-        | Command::Section { doc, .. }
-        | Command::Project { doc, .. }
-        | Command::RepairMesh { doc, .. }
-        | Command::AddSketchLine { doc, .. }
-        | Command::AddSketchCircle { doc, .. }
-        | Command::AddSketchArc { doc, .. }
-        | Command::AddSketchSpline { doc, .. }
-        | Command::TrimSketch { doc, .. }
-        | Command::ExtendSketch { doc, .. }
-        | Command::OffsetSketch { doc, .. }
-        | Command::Constrain { doc, .. }
-        | Command::RemoveConstraint { doc, .. }
-        | Command::MoveSketchPoint { doc, .. }
-        | Command::DeleteSketchElement { doc, .. }
-        | Command::Extrude { doc, .. }
-        | Command::Revolve { doc, .. }
-        | Command::LinearPattern { doc, .. }
-        | Command::CircularPattern { doc, .. }
-        | Command::Mirror { doc, .. }
-        | Command::Shell { doc, .. }
-        | Command::Hole { doc, .. }
-        | Command::Sweep { doc, .. }
-        | Command::Loft { doc, .. }
-        | Command::Thread { doc, .. }
-        | Command::AddPart { doc, .. }
-        | Command::AddInstance { doc, .. }
-        | Command::AddConnector { doc, .. }
-        | Command::MoveInstance { doc, .. }
-        | Command::Mate { doc, .. }
-        | Command::PatchProgram { doc, .. }
-        | Command::Suppress { doc, .. }
-        | Command::SetParameter { doc, .. }
-        | Command::RemoveParameter { doc, .. }
-        | Command::GetParameters { doc }
-        | Command::Undo { doc }
-        | Command::Redo { doc }
-        | Command::GetScene { doc }
-        | Command::Pick { doc, .. }
-        | Command::Faces { doc, .. }
-        | Command::Edges { doc, .. }
-        | Command::Primitives { doc, .. }
-        | Command::Validate { doc, .. }
-        | Command::SuggestOrientation { doc, .. }
-        | Command::Arrange { doc, .. }
-        | Command::Fit { doc, .. }
-        | Command::Measure { doc, .. }
-        | Command::MassProperties { doc, .. }
-        | Command::Clearance { doc, .. }
-        | Command::DiffScene { doc, .. }
-        | Command::ExportStl { doc, .. }
-        | Command::Export3mf { doc, .. }
-        | Command::ExportDxf { doc, .. }
-        | Command::ExportSvg { doc, .. }
-        | Command::ExportStep { doc, .. }
-        | Command::RenderOffscreen { doc, .. }
-        | Command::SetCalibration { doc, .. }
-        | Command::CompareRender { doc, .. }
-        | Command::CloseDocument { doc }
-        | Command::ClearDocument { doc } => Some(*doc),
-        Command::Batch { commands, .. } => commands.iter().find_map(doc_of),
-        _ => None,
-    }
 }
 
 /// Execute one *modeling* command against a document. Used by the live
@@ -12286,7 +12012,7 @@ mod tests {
         let methods: Vec<String> = program_of(&mut e)
             .0
             .iter()
-            .map(|c| command_tag(c))
+            .map(|c| c.tag().to_string())
             .collect();
         assert_eq!(methods, vec!["add_box", "section", "extrude"], "{methods:?}");
     }

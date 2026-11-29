@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, mpsc};
 
 use wright_core::Engine;
-use wright_protocol::{Command, CommandResult, DocId, RpcError, RpcRequest, RpcResponse};
+use wright_protocol::{Command, CommandResult, RpcError, RpcRequest, RpcResponse};
 use serde_json::{Map, Value, json};
 
 mod session;
@@ -89,164 +89,10 @@ impl Broadcaster {
     }
 }
 
-fn is_mutating(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::AddBox { .. }
-            | Command::AddSphere { .. }
-            | Command::AddCylinder { .. }
-            | Command::ImportMesh { .. }
-            | Command::ImportDxf { .. }
-            | Command::ImportSvg { .. }
-            | Command::AddMesh { .. }
-            | Command::Transform { .. }
-            | Command::SetColor { .. }
-            | Command::Delete { .. }
-            | Command::Fillet { .. }
-            | Command::Chamfer { .. }
-            | Command::Boolean { .. }
-            | Command::AddSketch { .. }
-            | Command::AddSketchCurves { .. }
-            | Command::Section { .. }
-            | Command::Project { .. }
-            | Command::RepairMesh { .. }
-            | Command::AddSketchLine { .. }
-            | Command::AddSketchCircle { .. }
-            | Command::AddSketchArc { .. }
-            | Command::AddSketchSpline { .. }
-            | Command::TrimSketch { .. }
-            | Command::ExtendSketch { .. }
-            | Command::OffsetSketch { .. }
-            | Command::Constrain { .. }
-            | Command::RemoveConstraint { .. }
-            | Command::MoveSketchPoint { .. }
-            | Command::DeleteSketchElement { .. }
-            | Command::Extrude { .. }
-            | Command::Revolve { .. }
-            | Command::LinearPattern { .. }
-            | Command::CircularPattern { .. }
-            | Command::Mirror { .. }
-            | Command::Shell { .. }
-            | Command::Hole { .. }
-            | Command::Sweep { .. }
-            | Command::Loft { .. }
-            | Command::Thread { .. }
-            | Command::ImportPart { .. }
-            | Command::AddPart { .. }
-            | Command::AddInstance { .. }
-            | Command::AddConnector { .. }
-            | Command::MoveInstance { .. }
-            | Command::Mate { .. }
-            | Command::SetParameter { .. }
-            | Command::RemoveParameter { .. }
-            | Command::CreateDocument { .. }
-            | Command::OpenDocument { .. }
-            | Command::CloseDocument { .. }
-            | Command::ClearDocument { .. }
-            | Command::Undo { .. }
-            | Command::Redo { .. }
-            | Command::PatchProgram { .. }
-            | Command::Suppress { .. }
-            | Command::Batch { .. }
-    )
-}
-
-fn doc_of(command: &Command) -> Option<DocId> {
-    match command {
-        Command::AddBox { doc, .. }
-        | Command::AddSphere { doc, .. }
-        | Command::AddCylinder { doc, .. }
-        | Command::ImportMesh { doc, .. }
-        | Command::ImportDxf { doc, .. }
-        | Command::ImportSvg { doc, .. }
-        | Command::AddMesh { doc, .. }
-        | Command::Transform { doc, .. }
-        | Command::SetColor { doc, .. }
-        | Command::SetMaterial { doc, .. }
-        | Command::Delete { doc, .. }
-        | Command::Fillet { doc, .. }
-        | Command::Chamfer { doc, .. }
-        | Command::Boolean { doc, .. }
-        | Command::AddSketch { doc, .. }
-        | Command::AddSketchCurves { doc, .. }
-        | Command::Section { doc, .. }
-        | Command::Project { doc, .. }
-        | Command::RepairMesh { doc, .. }
-        | Command::AddSketchLine { doc, .. }
-        | Command::AddSketchCircle { doc, .. }
-        | Command::AddSketchArc { doc, .. }
-        | Command::AddSketchSpline { doc, .. }
-        | Command::TrimSketch { doc, .. }
-        | Command::ExtendSketch { doc, .. }
-        | Command::OffsetSketch { doc, .. }
-        | Command::Constrain { doc, .. }
-        | Command::RemoveConstraint { doc, .. }
-        | Command::MoveSketchPoint { doc, .. }
-        | Command::DeleteSketchElement { doc, .. }
-        | Command::Extrude { doc, .. }
-        | Command::Revolve { doc, .. }
-        | Command::LinearPattern { doc, .. }
-        | Command::CircularPattern { doc, .. }
-        | Command::Mirror { doc, .. }
-        | Command::Shell { doc, .. }
-        | Command::Hole { doc, .. }
-        | Command::Sweep { doc, .. }
-        | Command::Loft { doc, .. }
-        | Command::Thread { doc, .. }
-        | Command::ImportPart { doc, .. }
-        | Command::AddPart { doc, .. }
-        | Command::AddInstance { doc, .. }
-        | Command::AddConnector { doc, .. }
-        | Command::MoveInstance { doc, .. }
-        | Command::Mate { doc, .. }
-        | Command::BillOfMaterials { doc }
-        | Command::CheckInterference { doc, .. }
-        | Command::ExportDrawing { doc, .. }
-        | Command::SetParameter { doc, .. }
-        | Command::RemoveParameter { doc, .. }
-        | Command::Undo { doc }
-        | Command::Redo { doc }
-        | Command::GetScene { doc }
-        | Command::Pick { doc, .. }
-        | Command::Faces { doc, .. }
-        | Command::Edges { doc, .. }
-        | Command::Primitives { doc, .. }
-        | Command::Validate { doc, .. }
-        | Command::SuggestOrientation { doc, .. }
-        | Command::Arrange { doc, .. }
-        | Command::Fit { doc, .. }
-        | Command::Measure { doc, .. }
-        | Command::MassProperties { doc, .. }
-        | Command::Clearance { doc, .. }
-        | Command::DiffScene { doc, .. }
-        | Command::GetParameters { doc }
-        | Command::ExportStl { doc, .. }
-        | Command::Export3mf { doc, .. }
-        | Command::ExportDxf { doc, .. }
-        | Command::ExportSvg { doc, .. }
-        | Command::ExportStep { doc, .. }
-        | Command::SaveDocument { doc, .. }
-        | Command::GetProgram { doc }
-        | Command::RenderOffscreen { doc, .. }
-        | Command::SetCalibration { doc, .. }
-        | Command::CompareRender { doc, .. }
-        | Command::PatchProgram { doc, .. }
-        | Command::Suppress { doc, .. }
-        | Command::CloseDocument { doc }
-        | Command::ClearDocument { doc } => Some(*doc),
-        Command::Batch { commands, .. } => commands.iter().find_map(doc_of),
-        Command::CreateDocument { .. }
-        | Command::OpenDocument { .. }
-        | Command::ListDocuments
-        | Command::ListMaterials
-        | Command::Initialize => None,
-    }
-}
-
 fn scene_changed(command: &Command, result: &CommandResult) -> String {
     // Create/open have no doc in their params; the result names the new
     // document, so viewers can react to it without re-listing blindly.
-    let doc = doc_of(command).or_else(|| match result {
+    let doc = command.doc().or_else(|| match result {
         CommandResult::DocumentCreated { doc }
         | CommandResult::DocumentOpened { doc, .. } => Some(*doc),
         _ => None,
@@ -406,7 +252,7 @@ fn handle_line(
             // Create/open know their document only after they run, so keep a
             // copy of mutating commands and build the notification from the
             // result rather than from the request params.
-            let notify_for = is_mutating(&command).then(|| command.clone());
+            let notify_for = command.is_mutating().then(|| command.clone());
             match engine.lock().unwrap().execute(command) {
                 Ok(result) => {
                     let notify = notify_for
@@ -476,8 +322,8 @@ mod tests {
     #[test]
     fn clear_document_is_a_document_scoped_mutation() {
         let clear = Command::ClearDocument { doc: 3 };
-        assert!(is_mutating(&clear));
-        assert_eq!(doc_of(&clear), Some(3));
+        assert!(clear.is_mutating());
+        assert_eq!(clear.doc(), Some(3));
         let notified = scene_changed(&clear, &CommandResult::Cleared { doc: 3 });
         assert_eq!(notified_doc(&notified), Some(3));
     }

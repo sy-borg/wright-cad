@@ -1600,6 +1600,311 @@ pub enum Command {
     },
 }
 
+/// What a command does to the scene and the document program.
+///
+/// This is the single classification the engine and server share; neither
+/// keeps its own list. See [`Command::meta`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandClass {
+    /// Inspect, render or export. The scene and program are unchanged
+    /// (exports may write files; `save_document` may remember the recipe).
+    Query,
+    /// Change the scene or program without adding a program step: imports,
+    /// parameter edits, undo/redo, document lifecycle, arrange and batch.
+    SessionMutation,
+    /// Modeling command, recorded in the program and replayed.
+    Modeling,
+}
+
+/// Metadata shared by every consumer of [`Command`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandMeta {
+    /// JSON-RPC method tag (the `serde` `method` value).
+    pub tag: &'static str,
+    /// What the command does to the scene/program.
+    pub class: CommandClass,
+    /// Document the command addresses; `None` for document-less commands.
+    pub doc: Option<DocId>,
+}
+
+impl CommandMeta {
+    const fn query(tag: &'static str, doc: Option<DocId>) -> Self {
+        Self { tag, class: CommandClass::Query, doc }
+    }
+
+    const fn session(tag: &'static str, doc: Option<DocId>) -> Self {
+        Self { tag, class: CommandClass::SessionMutation, doc }
+    }
+
+    const fn modeling(tag: &'static str, doc: DocId) -> Self {
+        Self { tag, class: CommandClass::Modeling, doc: Some(doc) }
+    }
+}
+
+impl Command {
+    /// Central command metadata: wire tag, command class and target
+    /// document, in one exhaustive match.
+    ///
+    /// Adding a variant fails to compile here until it is classified, and a
+    /// modeling command cannot be declared without a document. That replaces
+    /// the hand-maintained per-consumer lists that used to drift silently.
+    pub fn meta(&self) -> CommandMeta {
+        match self {
+            Command::Initialize => CommandMeta::query("initialize", None),
+            Command::ListDocuments => CommandMeta::query("list_documents", None),
+            Command::CreateDocument { .. } => CommandMeta::session("create_document", None),
+            Command::CloseDocument { doc } => {
+                CommandMeta::session("close_document", Some(*doc))
+            },
+            Command::ClearDocument { doc } => {
+                CommandMeta::session("clear_document", Some(*doc))
+            },
+            Command::AddBox { doc, .. } => CommandMeta::modeling("add_box", *doc),
+            Command::AddSphere { doc, .. } => CommandMeta::modeling("add_sphere", *doc),
+            Command::AddCylinder { doc, .. } => CommandMeta::modeling("add_cylinder", *doc),
+            Command::ImportMesh { doc, .. } => CommandMeta::session("import_mesh", Some(*doc)),
+            Command::AddMesh { doc, .. } => CommandMeta::modeling("add_mesh", *doc),
+            Command::ImportDxf { doc, .. } => CommandMeta::session("import_dxf", Some(*doc)),
+            Command::ImportSvg { doc, .. } => CommandMeta::session("import_svg", Some(*doc)),
+            Command::AddSketchCurves { doc, .. } => {
+                CommandMeta::modeling("add_sketch_curves", *doc)
+            },
+            Command::Section { doc, .. } => CommandMeta::modeling("section", *doc),
+            Command::Project { doc, .. } => CommandMeta::modeling("project", *doc),
+            Command::Primitives { doc, .. } => CommandMeta::query("primitives", Some(*doc)),
+            Command::RepairMesh { doc, .. } => CommandMeta::modeling("repair_mesh", *doc),
+            Command::Fillet { doc, .. } => CommandMeta::modeling("fillet", *doc),
+            Command::Chamfer { doc, .. } => CommandMeta::modeling("chamfer", *doc),
+            Command::Boolean { doc, .. } => CommandMeta::modeling("boolean", *doc),
+            Command::Transform { doc, .. } => CommandMeta::modeling("transform", *doc),
+            Command::SetColor { doc, .. } => CommandMeta::modeling("set_color", *doc),
+            Command::SetMaterial { doc, .. } => CommandMeta::modeling("set_material", *doc),
+            Command::Delete { doc, .. } => CommandMeta::modeling("delete", *doc),
+            Command::SetParameter { doc, .. } => {
+                CommandMeta::session("set_parameter", Some(*doc))
+            },
+            Command::RemoveParameter { doc, .. } => {
+                CommandMeta::session("remove_parameter", Some(*doc))
+            },
+            Command::GetParameters { doc } => CommandMeta::query("get_parameters", Some(*doc)),
+            Command::Undo { doc } => CommandMeta::session("undo", Some(*doc)),
+            Command::Redo { doc } => CommandMeta::session("redo", Some(*doc)),
+            Command::GetScene { doc } => CommandMeta::query("get_scene", Some(*doc)),
+            Command::ImportPart { doc, .. } => CommandMeta::session("import_part", Some(*doc)),
+            Command::AddPart { doc, .. } => CommandMeta::modeling("add_part", *doc),
+            Command::AddInstance { doc, .. } => CommandMeta::modeling("add_instance", *doc),
+            Command::AddConnector { doc, .. } => CommandMeta::modeling("add_connector", *doc),
+            Command::MoveInstance { doc, .. } => CommandMeta::modeling("move_instance", *doc),
+            Command::Mate { doc, .. } => CommandMeta::modeling("mate", *doc),
+            Command::BillOfMaterials { doc } => {
+                CommandMeta::query("bill_of_materials", Some(*doc))
+            },
+            Command::CheckInterference { doc, .. } => {
+                CommandMeta::query("check_interference", Some(*doc))
+            },
+            Command::ExportDrawing { doc, .. } => {
+                CommandMeta::query("export_drawing", Some(*doc))
+            },
+            Command::Pick { doc, .. } => CommandMeta::query("pick", Some(*doc)),
+            Command::ExportStl { doc, .. } => CommandMeta::query("export_stl", Some(*doc)),
+            Command::Export3mf { doc, .. } => CommandMeta::query("export_3mf", Some(*doc)),
+            Command::ExportDxf { doc, .. } => CommandMeta::query("export_dxf", Some(*doc)),
+            Command::ExportSvg { doc, .. } => CommandMeta::query("export_svg", Some(*doc)),
+            Command::ExportStep { doc, .. } => CommandMeta::query("export_step", Some(*doc)),
+            Command::SaveDocument { doc, .. } => CommandMeta::query("save_document", Some(*doc)),
+            Command::OpenDocument { .. } => CommandMeta::session("open_document", None),
+            Command::GetProgram { doc } => CommandMeta::query("get_program", Some(*doc)),
+            Command::PatchProgram { doc, .. } => {
+                CommandMeta::session("patch_program", Some(*doc))
+            },
+            Command::Suppress { doc, .. } => CommandMeta::session("suppress", Some(*doc)),
+            Command::Batch { commands, .. } => {
+                CommandMeta::session("batch", commands.iter().find_map(Command::doc))
+            },
+            Command::Faces { doc, .. } => CommandMeta::query("faces", Some(*doc)),
+            Command::Edges { doc, .. } => CommandMeta::query("edges", Some(*doc)),
+            Command::Validate { doc, .. } => CommandMeta::query("validate", Some(*doc)),
+            Command::SuggestOrientation { doc, .. } => {
+                CommandMeta::query("suggest_orientation", Some(*doc))
+            },
+            Command::Arrange { doc, .. } => CommandMeta::session("arrange", Some(*doc)),
+            Command::Fit { doc, .. } => CommandMeta::query("fit", Some(*doc)),
+            Command::Measure { doc, .. } => CommandMeta::query("measure", Some(*doc)),
+            Command::MassProperties { doc, .. } => {
+                CommandMeta::query("mass_properties", Some(*doc))
+            },
+            Command::Clearance { doc, .. } => CommandMeta::query("clearance", Some(*doc)),
+            Command::ListMaterials => CommandMeta::query("list_materials", None),
+            Command::DiffScene { doc, .. } => CommandMeta::query("diff_scene", Some(*doc)),
+            Command::RenderOffscreen { doc, .. } => {
+                CommandMeta::query("render_offscreen", Some(*doc))
+            },
+            Command::SetCalibration { doc, .. } => {
+                CommandMeta::query("set_calibration", Some(*doc))
+            },
+            Command::CompareRender { doc, .. } => {
+                CommandMeta::query("compare_render", Some(*doc))
+            },
+            Command::AddSketch { doc, .. } => CommandMeta::modeling("add_sketch", *doc),
+            Command::AddSketchLine { doc, .. } => CommandMeta::modeling("add_sketch_line", *doc),
+            Command::AddSketchCircle { doc, .. } => {
+                CommandMeta::modeling("add_sketch_circle", *doc)
+            },
+            Command::AddSketchArc { doc, .. } => CommandMeta::modeling("add_sketch_arc", *doc),
+            Command::AddSketchSpline { doc, .. } => {
+                CommandMeta::modeling("add_sketch_spline", *doc)
+            },
+            Command::Constrain { doc, .. } => CommandMeta::modeling("constrain", *doc),
+            Command::RemoveConstraint { doc, .. } => {
+                CommandMeta::modeling("remove_constraint", *doc)
+            },
+            Command::MoveSketchPoint { doc, .. } => {
+                CommandMeta::modeling("move_sketch_point", *doc)
+            },
+            Command::DeleteSketchElement { doc, .. } => {
+                CommandMeta::modeling("delete_sketch_element", *doc)
+            },
+            Command::TrimSketch { doc, .. } => CommandMeta::modeling("trim_sketch", *doc),
+            Command::ExtendSketch { doc, .. } => CommandMeta::modeling("extend_sketch", *doc),
+            Command::OffsetSketch { doc, .. } => CommandMeta::modeling("offset_sketch", *doc),
+            Command::Extrude { doc, .. } => CommandMeta::modeling("extrude", *doc),
+            Command::Revolve { doc, .. } => CommandMeta::modeling("revolve", *doc),
+            Command::LinearPattern { doc, .. } => {
+                CommandMeta::modeling("linear_pattern", *doc)
+            },
+            Command::CircularPattern { doc, .. } => {
+                CommandMeta::modeling("circular_pattern", *doc)
+            },
+            Command::Mirror { doc, .. } => CommandMeta::modeling("mirror", *doc),
+            Command::Shell { doc, .. } => CommandMeta::modeling("shell", *doc),
+            Command::Hole { doc, .. } => CommandMeta::modeling("hole", *doc),
+            Command::Sweep { doc, .. } => CommandMeta::modeling("sweep", *doc),
+            Command::Loft { doc, .. } => CommandMeta::modeling("loft", *doc),
+            Command::Thread { doc, .. } => CommandMeta::modeling("thread", *doc),
+        }
+    }
+
+    /// Wire method tag, without serializing the command payload.
+    pub fn tag(&self) -> &'static str {
+        self.meta().tag
+    }
+
+    /// Document the command addresses, if any. `batch` reports the first
+    /// nested command that names one.
+    pub fn doc(&self) -> Option<DocId> {
+        self.meta().doc
+    }
+
+    /// True for commands recorded in the document program.
+    pub fn is_modeling(&self) -> bool {
+        self.meta().class == CommandClass::Modeling
+    }
+
+    /// True for commands that change the scene or program and therefore
+    /// warrant a `scene_changed` notification.
+    pub fn is_mutating(&self) -> bool {
+        self.meta().class != CommandClass::Query
+    }
+
+    /// Rebind every embedded document id. Programs are per-document, so
+    /// moving one to another document id rewrites them in one pass.
+    pub fn set_doc(&mut self, doc: DocId) {
+        match self {
+            Command::CloseDocument { doc: d }
+            | Command::ClearDocument { doc: d }
+            | Command::AddBox { doc: d, .. }
+            | Command::AddSphere { doc: d, .. }
+            | Command::AddCylinder { doc: d, .. }
+            | Command::ImportMesh { doc: d, .. }
+            | Command::AddMesh { doc: d, .. }
+            | Command::ImportDxf { doc: d, .. }
+            | Command::ImportSvg { doc: d, .. }
+            | Command::AddSketchCurves { doc: d, .. }
+            | Command::Section { doc: d, .. }
+            | Command::Project { doc: d, .. }
+            | Command::Primitives { doc: d, .. }
+            | Command::RepairMesh { doc: d, .. }
+            | Command::Fillet { doc: d, .. }
+            | Command::Chamfer { doc: d, .. }
+            | Command::Boolean { doc: d, .. }
+            | Command::Transform { doc: d, .. }
+            | Command::SetColor { doc: d, .. }
+            | Command::SetMaterial { doc: d, .. }
+            | Command::Delete { doc: d, .. }
+            | Command::SetParameter { doc: d, .. }
+            | Command::RemoveParameter { doc: d, .. }
+            | Command::GetParameters { doc: d }
+            | Command::Undo { doc: d }
+            | Command::Redo { doc: d }
+            | Command::GetScene { doc: d }
+            | Command::ImportPart { doc: d, .. }
+            | Command::AddPart { doc: d, .. }
+            | Command::AddInstance { doc: d, .. }
+            | Command::AddConnector { doc: d, .. }
+            | Command::MoveInstance { doc: d, .. }
+            | Command::Mate { doc: d, .. }
+            | Command::BillOfMaterials { doc: d }
+            | Command::CheckInterference { doc: d, .. }
+            | Command::ExportDrawing { doc: d, .. }
+            | Command::Pick { doc: d, .. }
+            | Command::ExportStl { doc: d, .. }
+            | Command::Export3mf { doc: d, .. }
+            | Command::ExportDxf { doc: d, .. }
+            | Command::ExportSvg { doc: d, .. }
+            | Command::ExportStep { doc: d, .. }
+            | Command::SaveDocument { doc: d, .. }
+            | Command::GetProgram { doc: d }
+            | Command::PatchProgram { doc: d, .. }
+            | Command::Suppress { doc: d, .. }
+            | Command::Faces { doc: d, .. }
+            | Command::Edges { doc: d, .. }
+            | Command::Validate { doc: d, .. }
+            | Command::SuggestOrientation { doc: d, .. }
+            | Command::Arrange { doc: d, .. }
+            | Command::Fit { doc: d, .. }
+            | Command::Measure { doc: d, .. }
+            | Command::MassProperties { doc: d, .. }
+            | Command::Clearance { doc: d, .. }
+            | Command::DiffScene { doc: d, .. }
+            | Command::RenderOffscreen { doc: d, .. }
+            | Command::SetCalibration { doc: d, .. }
+            | Command::CompareRender { doc: d, .. }
+            | Command::AddSketch { doc: d, .. }
+            | Command::AddSketchLine { doc: d, .. }
+            | Command::AddSketchCircle { doc: d, .. }
+            | Command::AddSketchArc { doc: d, .. }
+            | Command::AddSketchSpline { doc: d, .. }
+            | Command::Constrain { doc: d, .. }
+            | Command::RemoveConstraint { doc: d, .. }
+            | Command::MoveSketchPoint { doc: d, .. }
+            | Command::DeleteSketchElement { doc: d, .. }
+            | Command::TrimSketch { doc: d, .. }
+            | Command::ExtendSketch { doc: d, .. }
+            | Command::OffsetSketch { doc: d, .. }
+            | Command::Extrude { doc: d, .. }
+            | Command::Revolve { doc: d, .. }
+            | Command::LinearPattern { doc: d, .. }
+            | Command::CircularPattern { doc: d, .. }
+            | Command::Mirror { doc: d, .. }
+            | Command::Shell { doc: d, .. }
+            | Command::Hole { doc: d, .. }
+            | Command::Sweep { doc: d, .. }
+            | Command::Loft { doc: d, .. }
+            | Command::Thread { doc: d, .. } => *d = doc,
+            Command::Batch { commands, .. } => {
+                for command in commands {
+                    command.set_doc(doc);
+                }
+            },
+            Command::Initialize
+            | Command::ListDocuments
+            | Command::ListMaterials
+            | Command::CreateDocument { .. }
+            | Command::OpenDocument { .. } => {},
+        }
+    }
+}
+
 fn default_up() -> [f64; 3] {
     [0.0, 0.0, 1.0]
 }
@@ -4062,4 +4367,187 @@ pub struct EntitySnapshot {
     /// For a part member: the part name it was replayed from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add_box(doc: DocId) -> Command {
+        Command::AddBox {
+            doc,
+            name: "box".into(),
+            center: [
+                Scalar::Number(0.0),
+                Scalar::Number(0.0),
+                Scalar::Number(0.0),
+            ],
+            size: [
+                Scalar::Number(1.0),
+                Scalar::Number(1.0),
+                Scalar::Number(1.0),
+            ],
+            color: None,
+        }
+    }
+
+    #[test]
+    fn modeling_commands_carry_a_document() {
+        // The constructors make this structural (`CommandMeta::modeling`
+        // takes a DocId); the test guards the contract callers rely on.
+        let commands = [
+            add_box(3),
+            Command::SetMaterial {
+                doc: 4,
+                entity: 1,
+                material: "pla".into(),
+                density_g_cm3: None,
+                cost_per_kg: None,
+            },
+            Command::Transform {
+                doc: 5,
+                entity: 1,
+                translation: None,
+                rotation_deg: None,
+                scale: None,
+            },
+            Command::Extrude {
+                doc: 6,
+                sketch: 1,
+                distance: Scalar::Number(2.0),
+                name: None,
+                color: None,
+            },
+        ];
+        for command in &commands {
+            assert!(command.is_modeling(), "{command:?}");
+            assert!(command.is_mutating(), "{command:?}");
+            assert!(command.doc().is_some(), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn set_material_and_arrange_are_mutations() {
+        // These were the two silently omitted from the server's hand-written
+        // list; modeling classification now makes SetMaterial automatic.
+        let material = Command::SetMaterial {
+            doc: 1,
+            entity: 1,
+            material: "petg".into(),
+            density_g_cm3: None,
+            cost_per_kg: None,
+        };
+        assert!(material.is_mutating());
+
+        let arrange = Command::Arrange {
+            doc: 1,
+            entities: None,
+            bed_width_mm: None,
+            bed_height_mm: None,
+            spacing_mm: None,
+            center: None,
+        };
+        assert!(arrange.is_mutating());
+        assert!(!arrange.is_modeling());
+    }
+
+    #[test]
+    fn document_lifecycle_and_queries_classify_correctly() {
+        let create = Command::CreateDocument { name: "a".into(), doc: Some(9) };
+        assert!(create.is_mutating());
+        // The requested id is not an addressed document.
+        assert_eq!(create.doc(), None);
+
+        let open = Command::OpenDocument { path: "/tmp/a.wcad".into(), name: None };
+        assert!(open.is_mutating());
+        assert_eq!(open.doc(), None);
+
+        let save = Command::SaveDocument {
+            doc: 1,
+            path: "/tmp/a.wcad".into(),
+            source: None,
+        };
+        assert!(!save.is_mutating());
+        assert_eq!(save.doc(), Some(1));
+    }
+
+    #[test]
+    fn batch_reports_the_first_nested_document() {
+        let batch = Command::Batch {
+            commands: vec![
+                Command::Initialize,
+                add_box(9),
+                Command::GetScene { doc: 9 },
+            ],
+            atomic: false,
+        };
+        assert_eq!(batch.doc(), Some(9));
+        assert!(batch.is_mutating());
+        assert!(!batch.is_modeling());
+    }
+
+    #[test]
+    fn set_doc_rebinds_nested_batch_commands() {
+        let mut batch = Command::Batch {
+            commands: vec![
+                add_box(1),
+                Command::Batch {
+                    commands: vec![Command::GetScene { doc: 1 }],
+                    atomic: true,
+                },
+            ],
+            atomic: false,
+        };
+        batch.set_doc(7);
+        assert_eq!(batch.doc(), Some(7));
+        let Command::Batch { commands, .. } = &batch else { unreachable!() };
+        assert_eq!(commands[0].doc(), Some(7));
+        match &commands[1] {
+            Command::Batch { commands, .. } => assert_eq!(commands[0].doc(), Some(7)),
+            other => panic!("expected nested batch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tags_match_the_serialized_wire_method() {
+        let commands = [
+            add_box(1),
+            Command::ExportDrawing {
+                doc: 1,
+                path: "/tmp/a.svg".into(),
+                format: DrawingFormat::Svg,
+                views: None,
+                scale: None,
+                hidden_lines: None,
+                dimensions: None,
+                balloons: None,
+                bom: None,
+                title: None,
+                annotations: None,
+            },
+            Command::Export3mf { doc: 1, path: "/tmp/a.3mf".into(), entities: None },
+            Command::ExportDxf {
+                doc: 1,
+                path: "/tmp/a.dxf".into(),
+                entities: None,
+                curves: CurveMode::Elements,
+            },
+            Command::ExportSvg {
+                doc: 1,
+                path: "/tmp/a.svg".into(),
+                entities: None,
+                curves: CurveMode::Elements,
+            },
+            Command::ExportStep { doc: 1, path: "/tmp/a.step".into(), entities: None },
+            Command::ListDocuments,
+        ];
+        for command in &commands {
+            let value = serde_json::to_value(command).expect("command serializes");
+            assert_eq!(
+                value.get("method").and_then(|m| m.as_str()),
+                Some(command.tag()),
+                "{command:?}"
+            );
+        }
+    }
 }
