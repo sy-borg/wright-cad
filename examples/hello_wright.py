@@ -12,11 +12,11 @@ RED = (0.85, 0.25, 0.20, 1.0)
 
 
 def main() -> None:
-    with Wright.spawn() as cad:
+    with Wright.open() as cad:
         handshake = cad.initialize()
         print("handshake:", handshake)
 
-        doc = cad.create_document("bracket")["doc"]
+        doc = cad.document("bracket", reset=True)
         print("document:", doc)
 
         base = cad.add_box(doc, name="base", center=(0, 0, 5), size=(80, 40, 10), color=STEEL)
