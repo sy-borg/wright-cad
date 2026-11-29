@@ -10108,6 +10108,576 @@ mod tests {
         assert_same_meshes(&meshes, &scene_meshes(&e));
     }
 
+    // --- rebuild cache-key guard ---------------------------------------------
+
+    /// Every scalar leaf of `value` as a mutated copy of the whole subtree,
+    /// paired with the JSON path that changed. Arrays of scalars yield one
+    /// mutation per element (up to a small cap); arrays of objects/vectors
+    /// contribute only their first element, which keeps an imported mesh from
+    /// enumerating every coordinate.
+    fn scalar_mutations(
+        value: &serde_json::Value,
+        path: &str,
+        out: &mut Vec<(String, serde_json::Value)>,
+    ) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, child) in map {
+                    let child_path = format!("{path}.{key}");
+                    let mut mutations = Vec::new();
+                    scalar_mutations(child, &child_path, &mut mutations);
+                    for (leaf, mutated) in mutations {
+                        let mut copy = map.clone();
+                        copy.insert(key.clone(), mutated);
+                        out.push((leaf, serde_json::Value::Object(copy)));
+                    }
+                }
+            },
+            serde_json::Value::Array(items) => {
+                let scalars = items
+                    .iter()
+                    .all(|item| !matches!(item, serde_json::Value::Object(_) | serde_json::Value::Array(_)));
+                let count = if scalars { items.len().min(4) } else { items.len().min(1) };
+                for index in 0..count {
+                    let mut mutations = Vec::new();
+                    scalar_mutations(&items[index], &format!("{path}[{index}]"), &mut mutations);
+                    for (leaf, mutated) in mutations {
+                        let mut copy = items.clone();
+                        copy[index] = mutated;
+                        out.push((leaf, serde_json::Value::Array(copy)));
+                    }
+                }
+            },
+            serde_json::Value::Number(n) => {
+                let bumped = if let Some(v) = n.as_u64() {
+                    v.checked_add(1).map(serde_json::Number::from)
+                } else if let Some(v) = n.as_i64() {
+                    v.checked_add(1).map(serde_json::Number::from)
+                } else {
+                    n.as_f64().and_then(|v| serde_json::Number::from_f64(v + 1.0))
+                };
+                if let Some(bumped) = bumped {
+                    out.push((path.to_string(), serde_json::Value::Number(bumped)));
+                }
+            },
+            serde_json::Value::Bool(v) => {
+                out.push((path.to_string(), serde_json::Value::Bool(!v)));
+            },
+            serde_json::Value::Null => {
+                // Turn an omitted option into a present one. Commands that
+                // expect something other than a scalar reject the patch.
+                out.push((path.to_string(), serde_json::Value::from(4)));
+            },
+            serde_json::Value::String(v) => {
+                if let Some(other) = alternative_value(v) {
+                    out.push((path.to_string(), serde_json::Value::String(other.into())));
+                }
+            },
+        }
+    }
+
+    /// The other valid spelling of an enum string that steers geometry. Names
+    /// and free-form strings deliberately have no alternative.
+    fn alternative_value(value: &str) -> Option<&'static str> {
+        Some(match value {
+            "union" => "difference",
+            "difference" => "union",
+            "intersection" => "union",
+            "x" => "y",
+            "y" => "x",
+            "z" => "x",
+            "right" => "left",
+            "left" => "right",
+            "xy" => "xz",
+            "xz" => "xy",
+            "yz" => "xy",
+            _ => return None,
+        })
+    }
+
+    /// One program per geometry-producing command. The last step is the
+    /// feature under test; everything before it is setup. Every scalar field
+    /// of that last step is mutated by the guard below, so the list is the
+    /// contract: a new command (or a new option on one) must be added here.
+    fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
+        let line = |sketch: EntityId, p1: [f64; 2], p2: [f64; 2]| Command::AddSketchLine {
+            doc: 1,
+            sketch,
+            p1: [num(p1[0]), num(p1[1])],
+            p2: [num(p2[0]), num(p2[1])],
+            construction: false,
+        };
+        let square = |sketch: EntityId, x0: f64, y0: f64, x1: f64, y1: f64| {
+            vec![
+                line(sketch, [x0, y0], [x1, y0]),
+                line(sketch, [x1, y0], [x1, y1]),
+                line(sketch, [x1, y1], [x0, y1]),
+                line(sketch, [x0, y1], [x0, y0]),
+            ]
+        };
+        let box_cmd = Command::AddBox {
+            doc: 1,
+            name: "box".into(),
+            center: [num(0.0), num(0.0), num(0.0)],
+            size: [num(10.0), num(10.0), num(10.0)],
+            color: None,
+        };
+
+        let mut cases: Vec<(&'static str, Vec<Command>)> = Vec::new();
+
+        cases.push((
+            "add_box",
+            vec![Command::AddBox {
+                doc: 1,
+                name: "box".into(),
+                center: [num(1.0), num(2.0), num(3.0)],
+                size: [num(10.0), num(20.0), num(30.0)],
+                color: None,
+            }],
+        ));
+        cases.push((
+            "add_sphere",
+            vec![Command::AddSphere {
+                doc: 1,
+                name: "ball".into(),
+                center: [num(1.0), num(2.0), num(3.0)],
+                radius: num(6.0),
+                segments: Some(16),
+                color: None,
+            }],
+        ));
+        cases.push((
+            "add_cylinder",
+            vec![Command::AddCylinder {
+                doc: 1,
+                name: "post".into(),
+                center: [num(1.0), num(2.0), num(3.0)],
+                radius: num(4.0),
+                height: num(12.0),
+                segments: Some(24),
+                color: None,
+            }],
+        ));
+        cases.push((
+            "add_mesh",
+            vec![Command::AddMesh {
+                doc: 1,
+                name: "patch".into(),
+                positions: vec![
+                    [0.0, 0.0, 0.0],
+                    [10.0, 0.0, 0.0],
+                    [10.0, 10.0, 0.0],
+                    [0.0, 10.0, 0.0],
+                ],
+                indices: vec![0, 1, 2, 0, 2, 3],
+                smooth_angle_deg: Some(30.0),
+                color: None,
+            }],
+        ));
+        cases.push((
+            "boolean",
+            vec![
+                box_cmd.clone(),
+                Command::AddCylinder {
+                    doc: 1,
+                    name: "post".into(),
+                    center: [num(2.0), num(2.0), num(0.0)],
+                    radius: num(3.0),
+                    height: num(20.0),
+                    segments: Some(24),
+                    color: None,
+                },
+                Command::Boolean {
+                    doc: 1,
+                    op: BooleanOp::Union,
+                    entities: vec![1, 2],
+                    name: None,
+                    color: None,
+                },
+            ],
+        ));
+        let edge_filter = || EdgeFilter {
+            direction: Some([1.0, 0.0, 0.0]),
+            angle_tol_deg: Some(1.0),
+            near: Some([0.0, 0.0, 5.0]),
+            near_radius: Some(100.0),
+            normals: Some(vec![[0.0, 0.0, 1.0]]),
+            convex: Some(true),
+            expect: None,
+        };
+        cases.push((
+            "fillet",
+            vec![
+                box_cmd.clone(),
+                Command::Fillet {
+                    doc: 1,
+                    entity: 1,
+                    radius: num(1.5),
+                    edges: Some(edge_filter()),
+                    min_angle_deg: Some(30.0),
+                },
+            ],
+        ));
+        cases.push((
+            "chamfer",
+            vec![
+                box_cmd.clone(),
+                Command::Chamfer {
+                    doc: 1,
+                    entity: 1,
+                    distance: num(1.0),
+                    edges: Some(edge_filter()),
+                    min_angle_deg: Some(30.0),
+                },
+            ],
+        ));
+        cases.push((
+            "extrude",
+            {
+                let mut program = vec![Command::AddSketch {
+                    doc: 1,
+                    name: "profile".into(),
+                    plane: None,
+                }];
+                program.extend(square(1, 1.0, 1.0, 9.0, 9.0));
+                program.push(Command::Extrude {
+                    doc: 1,
+                    sketch: 1,
+                    distance: num(5.0),
+                    name: None,
+                    color: None,
+                });
+                program
+            },
+        ));
+        cases.push((
+            "revolve",
+            {
+                let mut program = vec![Command::AddSketch {
+                    doc: 1,
+                    name: "profile".into(),
+                    plane: None,
+                }];
+                program.extend(square(1, 4.0, 0.0, 8.0, 6.0));
+                program.push(Command::Revolve {
+                    doc: 1,
+                    sketch: 1,
+                    angle_deg: Some(num(270.0)),
+                    axis: Some(RevolveAxis::X),
+                    segments: Some(32),
+                    name: None,
+                    color: None,
+                });
+                program
+            },
+        ));
+        cases.push((
+            "linear_pattern",
+            vec![
+                box_cmd.clone(),
+                Command::LinearPattern {
+                    doc: 1,
+                    entities: vec![1],
+                    direction: [num(1.0), num(0.0), num(0.0)],
+                    spacing: num(20.0),
+                    count: num(3.0),
+                    name: None,
+                    color: None,
+                },
+            ],
+        ));
+        cases.push((
+            "circular_pattern",
+            vec![
+                box_cmd.clone(),
+                Command::CircularPattern {
+                    doc: 1,
+                    entities: vec![1],
+                    center: Some([num(0.0), num(0.0), num(0.0)]),
+                    axis: Some([0.0, 0.0, 1.0]),
+                    angle_deg: Some(num(270.0)),
+                    count: num(3.0),
+                    name: None,
+                    color: None,
+                },
+            ],
+        ));
+        cases.push((
+            "mirror",
+            vec![
+                box_cmd.clone(),
+                Command::Mirror {
+                    doc: 1,
+                    entities: vec![1],
+                    plane: MirrorPlane::Custom {
+                        origin: [num(0.0), num(0.0), num(0.0)],
+                        normal: [1.0, 0.0, 0.0],
+                    },
+                    name: None,
+                    color: None,
+                },
+            ],
+        ));
+        cases.push((
+            "shell",
+            vec![
+                box_cmd.clone(),
+                Command::Shell {
+                    doc: 1,
+                    entity: 1,
+                    thickness: num(1.5),
+                    open: vec![[0.0, 0.0, 1.0]],
+                    angle_tol_deg: Some(1.0),
+                },
+            ],
+        ));
+        cases.push((
+            "hole",
+            vec![
+                box_cmd.clone(),
+                Command::Hole {
+                    doc: 1,
+                    entity: 1,
+                    center: [num(0.0), num(0.0), num(5.0)],
+                    normal: [0.0, 0.0, 1.0],
+                    diameter: num(3.0),
+                    depth: Some(num(6.0)),
+                    counterbore_diameter: None,
+                    counterbore_depth: None,
+                    countersink_angle_deg: None,
+                    segments: Some(16),
+                },
+            ],
+        ));
+        cases.push((
+            "sweep",
+            vec![
+                Command::AddSketch { doc: 1, name: "wire".into(), plane: None },
+                Command::AddSketchCircle {
+                    doc: 1,
+                    sketch: 1,
+                    center: [num(0.0), num(0.0)],
+                    radius: num(2.0),
+                    construction: false,
+                },
+                Command::Sweep {
+                    doc: 1,
+                    sketch: 1,
+                    path: SweepPath::Helix {
+                        origin: Some([num(0.0), num(0.0), num(0.0)]),
+                        axis: Some([0.0, 0.0, 1.0]),
+                        radius: num(6.0),
+                        pitch: num(4.0),
+                        turns: num(1.0),
+                        hand: Hand::Right,
+                        segments_per_turn: Some(6),
+                    },
+                    segments: Some(6),
+                    name: None,
+                    color: None,
+                },
+            ],
+        ));
+        cases.push((
+            "loft",
+            {
+                let mut program = vec![Command::AddSketch {
+                    doc: 1,
+                    name: "square".into(),
+                    plane: None,
+                }];
+                program.extend(square(1, -8.0, -8.0, 8.0, 8.0));
+                program.push(Command::AddSketch {
+                    doc: 1,
+                    name: "round".into(),
+                    plane: Some(SketchPlane::Datum {
+                        plane: wright_protocol::DatumPlane::Xy,
+                        offset: Some(num(20.0)),
+                    }),
+                });
+                program.push(Command::AddSketchCircle {
+                    doc: 1,
+                    sketch: 2,
+                    center: [num(0.0), num(0.0)],
+                    radius: num(6.0),
+                    construction: false,
+                });
+                program.push(Command::Loft {
+                    doc: 1,
+                    sketches: vec![1, 2],
+                    segments: Some(24),
+                    name: None,
+                    color: None,
+                });
+                program
+            },
+        ));
+        cases.push((
+            "thread",
+            vec![Command::Thread {
+                doc: 1,
+                major_diameter: num(6.0),
+                minor_diameter: Some(num(5.0)),
+                pitch: num(1.0),
+                length: num(4.0),
+                hand: Hand::Right,
+                flank_angle_deg: Some(num(60.0)),
+                segments_per_turn: Some(8),
+                origin: Some([num(0.0), num(0.0), num(0.0)]),
+                name: None,
+                color: None,
+            }],
+        ));
+
+        cases
+    }
+
+    /// Replace step `target` with `command`, replay against the warm cache and
+    /// then cold; a key builder that forgot a geometry-relevant field reuses
+    /// the stale mesh on the warm pass and the scenes diverge. Returns `false`
+    /// when the mutation makes the command invalid — that proves nothing.
+    fn assert_parameter_replay(
+        base: &Engine,
+        name: &str,
+        field: &str,
+        target: usize,
+        command: Command,
+    ) -> bool {
+        let mut warm = base.clone();
+        let patched = Command::PatchProgram {
+            doc: 1,
+            ops: vec![ProgramOp::Replace { at: target, command }],
+            dry_run: false,
+        };
+        if warm.execute(patched).is_err() {
+            return false;
+        }
+        let sig = scene_sig(&warm);
+        let meshes = scene_meshes(&warm);
+        cold_replay(&mut warm);
+        assert_eq!(
+            sig,
+            scene_sig(&warm),
+            "{name}: changing {field} left a stale scene after a warm replay"
+        );
+        assert_same_meshes(&meshes, &scene_meshes(&warm));
+        true
+    }
+
+    /// Mutate every scalar field of step `target`, one at a time, and count
+    /// the mutations that produced a valid command. Zero means the case (or
+    /// the walker) is broken.
+    fn exercise_scalar_mutations(base: &Engine, name: &str, target: usize) -> usize {
+        let encoded = serde_json::to_value(&base.docs[&1].state.program[target])
+            .expect("command serializes");
+        let mut mutations = Vec::new();
+        scalar_mutations(&encoded, "$", &mut mutations);
+        let mut exercised = 0;
+        for (field, mutated) in mutations {
+            let Ok(command) = serde_json::from_value(mutated) else { continue };
+            if assert_parameter_replay(base, name, &field, target, command) {
+                exercised += 1;
+            }
+        }
+        exercised
+    }
+
+    /// The cold-replay oracle applied to *every* scalar argument. For each
+    /// geometry command the target step is replaced once per scalar field,
+    /// replayed against the warm cache, then replayed cold. Mutations that
+    /// make the command invalid (an unknown id, an impossible dimension) prove
+    /// nothing and are skipped.
+    #[test]
+    fn every_parameter_change_matches_a_cold_replay() {
+        for (name, program) in cache_key_cases() {
+            let target = program.len() - 1;
+            let mut base = engine();
+            for command in &program {
+                base.execute(command.clone())
+                    .unwrap_or_else(|e| panic!("{name}: setup failed: {e}"));
+            }
+
+            let exercised = exercise_scalar_mutations(&base, name, target);
+            assert!(exercised > 0, "{name}: no valid scalar mutation was found");
+        }
+    }
+
+    /// Assembly member geometry is keyed by the part name, source entity and
+    /// resolved overrides — not by the instance placement. The generic case
+    /// table cannot build a part inline, so cover that key builder here.
+    #[test]
+    fn instance_override_change_matches_a_cold_replay() {
+        let mut base = engine();
+        base.execute(Command::CreateDocument { name: "part".into(), doc: Some(2) }).unwrap();
+        base.execute(Command::SetParameter {
+            doc: 2,
+            name: "w".into(),
+            value: num(10.0),
+            description: None,
+        })
+        .unwrap();
+        base.execute(Command::AddBox {
+            doc: 2,
+            name: "blank".into(),
+            center: vec3(0.0),
+            size: [Scalar::Expression("w".into()), num(10.0), num(12.0)],
+            color: None,
+        })
+        .unwrap();
+        base.execute(Command::ImportPart {
+            doc: 1,
+            name: Some("block".into()),
+            path: None,
+            from: Some(2),
+        })
+        .unwrap();
+        let member = match base
+            .execute(Command::AddInstance {
+                doc: 1,
+                part: "block".into(),
+                name: "block_1".into(),
+                translation: None,
+                rotation_deg: None,
+                scale: None,
+                parameters: Some(BTreeMap::from([("w".to_string(), num(10.0))])),
+            })
+            .unwrap()
+        {
+            CommandResult::InstanceCreated { entities, .. } => entities[0],
+            r => panic!("unexpected result {r:?}"),
+        };
+        // A downstream feature makes a stale member key observable: the
+        // member mesh itself is rebuilt directly, but the boolean result is
+        // cached under the member's key.
+        let cutter = match base
+            .execute(Command::AddBox {
+                doc: 1,
+                name: "cutter".into(),
+                center: vec3(0.0),
+                size: [num(2.0), num(2.0), num(2.0)],
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::EntityCreated { entity, .. } => entity,
+            r => panic!("unexpected result {r:?}"),
+        };
+        base.execute(Command::Boolean {
+            doc: 1,
+            op: BooleanOp::Union,
+            entities: vec![member, cutter],
+            name: None,
+            color: None,
+        })
+        .unwrap();
+
+        // The AddInstance step is followed by the cutter and the boolean; the
+        // boolean must follow a changed override through the member key.
+        let target = base.docs[&1].state.program.len() - 3;
+        let exercised = exercise_scalar_mutations(&base, "add_instance", target);
+        assert!(exercised > 0, "add_instance: no valid scalar mutation was found");
+    }
+
     // --- shape leverage (M16) -------------------------------------------------
 
     fn entity_translation(e: &mut Engine, id: EntityId) -> Vec3 {

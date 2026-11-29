@@ -16,6 +16,17 @@
 //! of iteration order or pointers, and the cached bytes are exactly what a
 //! cold replay would have computed. The cache is derived state: it is not
 //! saved, not part of undo snapshots, and clearing it only costs speed.
+//!
+//! ## Keeping a key honest
+//!
+//! Each builder below pairs with one command (or one helper) in `exec`:
+//! every value that path resolves and feeds to the kernel must also be folded
+//! in here, except presentation fields (name, color) and placement the entity
+//! stores itself. The crate-root test
+//! `every_parameter_change_matches_a_cold_replay` mutates every scalar
+//! argument of every geometry command, replays warm and cold, and requires
+//! identical scenes — so a forgotten field fails the test instead of serving
+//! stale geometry.
 
 use wright_protocol::{BooleanOp, EdgeFilter, Mesh, RevolveAxis, SketchElement, Vec3};
 
@@ -195,12 +206,14 @@ fn start(tag: &str) -> Hasher {
     h
 }
 
+/// Pairs with `Command::AddBox`; `center` is placement and stays out.
 pub fn box_key(size: Vec3) -> GeomKey {
     let mut h = start("box");
     h.vec3(size);
     h.finish()
 }
 
+/// Pairs with `Command::AddSphere`; `center` is placement and stays out.
 pub fn sphere_key(radius: f64, segments: u32) -> GeomKey {
     let mut h = start("sphere");
     h.f64(radius);
@@ -208,6 +221,7 @@ pub fn sphere_key(radius: f64, segments: u32) -> GeomKey {
     h.finish()
 }
 
+/// Pairs with `Command::AddCylinder`; `center` is placement and stays out.
 pub fn cylinder_key(radius: f64, height: f64, segments: u32) -> GeomKey {
     let mut h = start("cylinder");
     h.f64(radius);
@@ -216,9 +230,11 @@ pub fn cylinder_key(radius: f64, height: f64, segments: u32) -> GeomKey {
     h.finish()
 }
 
-/// An imported or client-supplied mesh has no parameters: its raw triangles
-/// and crease angle are its key. Computed before tessellation, so a replay can
-/// reuse the welded mesh and its derived normals.
+/// Pairs with `Command::AddMesh` and `Command::RepairMesh`: the raw triangles
+/// and the crease angle. An imported or client-supplied mesh has no
+/// parameters, so those bits *are* its key. Computed before tessellation, so
+/// a replay can reuse the welded mesh and its derived normals. Colors and
+/// names are presentation only.
 pub fn add_mesh_key(
     positions: &[[f32; 3]],
     indices: &[u32],
@@ -239,9 +255,10 @@ pub fn add_mesh_key(
     h.finish()
 }
 
-/// Sketch display mesh depends on its solved elements, but solids key off the
-/// profile loops they are built from. This key makes a boolean that consumes a
-/// sketch follow edits too.
+/// Pairs with sketch creation and the solver refresh in `refresh_sketch`: the
+/// solved elements, including ids and the construction flag. The sketch's
+/// plane/placement lives on the entity; solids key off the profile loops they
+/// build from it.
 pub fn sketch_key(elements: &[SketchElement]) -> GeomKey {
     let mut h = start("sketch");
     h.u64(elements.len() as u64);
@@ -285,6 +302,8 @@ pub fn sketch_key(elements: &[SketchElement]) -> GeomKey {
     h.finish()
 }
 
+/// Pairs with `Command::Boolean`: the operation, then every operand's key and
+/// world placement. Name and color are presentation only.
 pub fn boolean_key(
     op: BooleanOp,
     operands: &[(GeomKey, Vec3, Vec3, Vec3)],
@@ -312,6 +331,8 @@ fn loops(h: &mut Hasher, loops: &[Vec<[f64; 2]>]) {
     }
 }
 
+/// Pairs with `Command::Extrude`: the resolved profile loops and distance.
+/// The sketch placement travels on the entity, so the local loops are enough.
 pub fn extrude_key(profile: &[Vec<[f64; 2]>], distance: f64) -> GeomKey {
     let mut h = start("extrude");
     loops(&mut h, profile);
@@ -319,6 +340,8 @@ pub fn extrude_key(profile: &[Vec<[f64; 2]>], distance: f64) -> GeomKey {
     h.finish()
 }
 
+/// Pairs with `Command::Revolve`: profile loops, angle, axis and the resolved
+/// (or auto) segment count.
 pub fn revolve_key(
     profile: &[Vec<[f64; 2]>],
     angle_deg: f64,
@@ -339,13 +362,17 @@ pub fn revolve_key(
     h.finish()
 }
 
+/// Pairs with `Command::Fillet`/`Command::Chamfer` through `reshape`: the
+/// input solid's key, its world placement, the kind/size, the sharpness
+/// threshold and every geometric field of the edge filter.
 pub fn reshape_key(
     input: GeomKey,
     placement: (Vec3, Vec3, Vec3),
     kind: fillet::Kind,
     filter: &EdgeFilter,
     min_angle_deg: f64,
-) -> GeomKey {    let mut h = start("reshape");
+) -> GeomKey {
+    let mut h = start("reshape");
     h.key(input);
     h.placement(placement.0, placement.1, placement.2);
     let (name, size) = match kind {
@@ -400,7 +427,9 @@ pub fn reshape_key(
     h.finish()
 }
 
-/// The placement and mesh of a pattern copy, or the reflected copy.
+/// Pairs with `Command::LinearPattern`, `Command::CircularPattern` and
+/// `Command::Mirror`: the source solid's key, its placement and the copy kind,
+/// which carries direction/center/angle/spacing/index per copy.
 pub fn copy_key(input: GeomKey, placement: (Vec3, Vec3, Vec3), kind: CopyKind) -> GeomKey {
     let mut h = start("copy");
     h.key(input);
@@ -428,6 +457,8 @@ pub fn copy_key(input: GeomKey, placement: (Vec3, Vec3, Vec3), kind: CopyKind) -
     h.finish()
 }
 
+/// Pairs with `Command::Shell`: the input solid, its world placement, wall
+/// thickness, open-face normals and the normal-match tolerance.
 pub fn shell_key(
     input: GeomKey,
     placement: (Vec3, Vec3, Vec3),
@@ -447,9 +478,9 @@ pub fn shell_key(
     h.finish()
 }
 
-/// Hole inputs: the solid plus every resolved cutter dimension. The center and
-/// normal are world-space, so they belong in the key even though the mesh is
-/// local.
+/// Pairs with `Command::Hole`: the input solid, its world placement and every
+/// resolved [`crate::hole::HoleSpec`] field. The center and normal are
+/// world-space, so they belong in the key even though the mesh is local.
 pub fn hole_key(input: GeomKey, placement: (Vec3, Vec3, Vec3), spec: &crate::hole::HoleSpec) -> GeomKey {
     let mut h = start("hole");
     h.key(input);
@@ -481,6 +512,9 @@ fn hole_opt(h: &mut Hasher, v: Option<f64>) {
     }
 }
 
+/// Pairs with `Command::Sweep`: the scaled profile loops, the sketch's in-plane
+/// X reference (its placement re-orients the profile) and the fully resolved
+/// path points. `segments` reaches the key through those sampled points.
 pub fn sweep_key(profile: &[Vec<[f64; 2]>], x_ref: Vec3, path: &[Vec3]) -> GeomKey {
     let mut h = start("sweep");
     loops(&mut h, profile);
@@ -492,6 +526,8 @@ pub fn sweep_key(profile: &[Vec<[f64; 2]>], x_ref: Vec3, path: &[Vec3]) -> GeomK
     h.finish()
 }
 
+/// Pairs with `Command::Loft`: the world-space rings resolved from every
+/// sketch (placement included) and the segment count.
 pub fn loft_key(rings: &[Vec<Vec3>], segments: u32) -> GeomKey {
     let mut h = start("loft");
     h.u64(rings.len() as u64);
@@ -505,6 +541,8 @@ pub fn loft_key(rings: &[Vec<Vec3>], segments: u32) -> GeomKey {
     h.finish()
 }
 
+/// Pairs with `Command::Thread`: every resolved [`crate::thread::ThreadSpec`]
+/// field, including the derived minor diameter, origin, hand and flank angle.
 pub fn thread_key(spec: &crate::thread::ThreadSpec) -> GeomKey {
     let mut h = start("thread");
     h.f64(spec.major_diameter);
@@ -518,10 +556,11 @@ pub fn thread_key(spec: &crate::thread::ThreadSpec) -> GeomKey {
     h.finish()
 }
 
-/// One member solid of a placed part. The part definition is embedded in the
-/// program and part names are unique per document, so the name plus the
-/// source entity identifies the recipe; overrides and both placements decide
-/// the resulting geometry and world position.
+/// One member solid of a placed part. Pairs with `Command::AddInstance`: the
+/// part definition is embedded in the program and part names are unique per
+/// document, so the part name plus the source entity identifies the recipe and
+/// the resolved overrides decide the member's local geometry. Instance
+/// placement is intentionally absent — the entity transform carries it.
 pub fn part_member_key(
     part: &str,
     source: wright_protocol::EntityId,
