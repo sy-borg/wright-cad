@@ -1,0 +1,771 @@
+{
+  "format": "wright-document",
+  "version": 8,
+  "protocol": 1,
+  "name": "bottle_cage",
+  "parameters": {
+    "base_t": {
+      "value": 1.8,
+      "description": "cradle floor thickness",
+      "unit": "mm"
+    },
+    "bottle_d": {
+      "value": 74.0,
+      "description": "bottle body diameter",
+      "unit": "mm"
+    },
+    "clearance": {
+      "value": 0.3,
+      "description": "radial clearance around the bottle",
+      "unit": "mm"
+    },
+    "gap_half": {
+      "value": 40.0,
+      "description": "half the front loading gap",
+      "unit": "deg",
+      "expression": "(360 - wrap_deg)/2"
+    },
+    "height": {
+      "value": 145.0,
+      "description": "overall cage height",
+      "unit": "mm"
+    },
+    "mount_hole": {
+      "value": 5.5,
+      "description": "mounting bolt clearance diameter",
+      "unit": "mm"
+    },
+    "mount_pitch": {
+      "value": 64.0,
+      "description": "M5 boss spacing",
+      "unit": "mm"
+    },
+    "r_in": {
+      "value": 37.3,
+      "description": "bore radius",
+      "unit": "mm",
+      "expression": "bottle_d/2 + clearance"
+    },
+    "r_out": {
+      "value": 39.3,
+      "description": "outer radius",
+      "unit": "mm",
+      "expression": "r_in + wall"
+    },
+    "ring_h": {
+      "value": 15.0,
+      "description": "height of the bottom and top rings",
+      "unit": "mm"
+    },
+    "wall": {
+      "value": 2.0,
+      "description": "wall thickness",
+      "unit": "mm"
+    },
+    "win_back": {
+      "value": -35.37,
+      "description": "back edge of the side windows",
+      "unit": "mm",
+      "expression": "-0.90*r_out"
+    },
+    "win_front": {
+      "value": 20.829,
+      "description": "front edge of the side windows",
+      "unit": "mm",
+      "expression": "0.53*r_out"
+    },
+    "win_x": {
+      "value": 9.325,
+      "description": "cutter start, inside the bore",
+      "unit": "mm",
+      "expression": "0.25*r_in"
+    },
+    "win_z0": {
+      "value": 17.0,
+      "description": "bottom of the side windows",
+      "unit": "mm",
+      "expression": "ring_h + 2"
+    },
+    "win_z1": {
+      "value": 128.0,
+      "description": "top of the side windows",
+      "unit": "mm",
+      "expression": "height - ring_h - 2"
+    },
+    "wrap_deg": {
+      "value": 280.0,
+      "description": "ring wrap around the bottle",
+      "unit": "deg"
+    },
+    "z_hi": {
+      "value": 104.5,
+      "description": "upper mount height",
+      "unit": "mm",
+      "expression": "height/2 + mount_pitch/2"
+    },
+    "z_lo": {
+      "value": 40.5,
+      "description": "lower mount height",
+      "unit": "mm",
+      "expression": "height/2 - mount_pitch/2"
+    }
+  },
+  "program": [
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "cage_shell",
+      "plane": {
+        "datum": {
+          "plane": "xy",
+          "offset": 0.0
+        }
+      }
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        0.0,
+        0.0
+      ],
+      "radius": "r_out"
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        0.0,
+        0.0
+      ],
+      "radius": "r_in"
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 1,
+      "distance": "height",
+      "name": "cage_shell",
+      "color": null
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "loading_gap",
+      "plane": {
+        "datum": {
+          "plane": "xy",
+          "offset": -2.0
+        }
+      }
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 3,
+      "p1": [
+        0.0,
+        0.0
+      ],
+      "p2": [
+        "(r_out + 15)*cos((90) - (gap_half))",
+        "(r_out + 15)*sin((90) - (gap_half))"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 3,
+      "p1": [
+        "(r_out + 15)*cos((90) - (gap_half))",
+        "(r_out + 15)*sin((90) - (gap_half))"
+      ],
+      "p2": [
+        "(r_out + 15)*cos((90) + (gap_half))",
+        "(r_out + 15)*sin((90) + (gap_half))"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 3,
+      "p1": [
+        "(r_out + 15)*cos((90) + (gap_half))",
+        "(r_out + 15)*sin((90) + (gap_half))"
+      ],
+      "p2": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 3,
+      "distance": "height + 4",
+      "name": "loading_gap",
+      "color": null
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "side_window",
+      "plane": {
+        "datum": {
+          "plane": "yz",
+          "offset": "win_x"
+        }
+      }
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 5,
+      "p1": [
+        0.0,
+        "win_z0"
+      ],
+      "p2": [
+        "win_front",
+        "height/2"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 5,
+      "p1": [
+        "win_front",
+        "height/2"
+      ],
+      "p2": [
+        0.0,
+        "win_z1"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 5,
+      "p1": [
+        0.0,
+        "win_z1"
+      ],
+      "p2": [
+        "win_back",
+        "height/2"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 5,
+      "p1": [
+        "win_back",
+        "height/2"
+      ],
+      "p2": [
+        0.0,
+        "win_z0"
+      ]
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 5,
+      "distance": "r_out + 15 - win_x",
+      "name": "side_window",
+      "color": null
+    },
+    {
+      "method": "mirror",
+      "doc": 1,
+      "entities": [
+        6
+      ],
+      "plane": {
+        "datum": {
+          "plane": "yz"
+        }
+      },
+      "name": "side_window_l",
+      "color": null
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "back_window",
+      "plane": {
+        "datum": {
+          "plane": "xz",
+          "offset": 30.0
+        }
+      }
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 8,
+      "p1": [
+        0.0,
+        "height/2 - 21"
+      ],
+      "p2": [
+        "8",
+        "height/2"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 8,
+      "p1": [
+        "8",
+        "height/2"
+      ],
+      "p2": [
+        0.0,
+        "height/2 + 21"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 8,
+      "p1": [
+        0.0,
+        "height/2 + 21"
+      ],
+      "p2": [
+        "-8",
+        "height/2"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 8,
+      "p1": [
+        "-8",
+        "height/2"
+      ],
+      "p2": [
+        0.0,
+        "height/2 - 21"
+      ]
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 8,
+      "distance": "50",
+      "name": "back_window",
+      "color": null
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "difference",
+      "entities": [
+        2,
+        4,
+        6,
+        7,
+        9
+      ],
+      "name": "cage_frame",
+      "color": [
+        0.1,
+        0.36,
+        0.88,
+        1.0
+      ]
+    },
+    {
+      "method": "chamfer",
+      "doc": 1,
+      "entity": 10,
+      "distance": 0.6,
+      "edges": {
+        "direction": null,
+        "angle_tol_deg": null,
+        "near": null,
+        "near_radius": null,
+        "normals": [
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "convex": null,
+        "expect": {
+          "fingerprint": "cd3ec47b39c242b6",
+          "geometry": "747450f07995e4c3",
+          "matched": 4,
+          "descriptor": "4 matched: curve edge #14: 191.92 mm, 39 segment(s), convex, between 40 adjacent faces, midpoint (-0.00, -10.32, 145.00); …"
+        }
+      },
+      "min_angle_deg": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "cradle_floor",
+      "center": [
+        0.0,
+        0.0,
+        "base_t/2"
+      ],
+      "radius": "r_in + 1.2",
+      "height": "base_t",
+      "segments": null,
+      "color": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "mount_pad_lo",
+      "center": [
+        0.0,
+        "(-(r_out + 6)) + (8)/2",
+        "z_lo"
+      ],
+      "size": [
+        "18",
+        "8",
+        "16"
+      ],
+      "color": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "mount_pad_hi",
+      "center": [
+        0.0,
+        "(-(r_out + 6)) + (8)/2",
+        "z_hi"
+      ],
+      "size": [
+        "18",
+        "8",
+        "16"
+      ],
+      "color": null
+    },
+    {
+      "method": "chamfer",
+      "doc": 1,
+      "entity": 12,
+      "distance": 1.5,
+      "edges": null,
+      "min_angle_deg": null
+    },
+    {
+      "method": "chamfer",
+      "doc": 1,
+      "entity": 13,
+      "distance": 1.5,
+      "edges": null,
+      "min_angle_deg": null
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        10,
+        11,
+        12,
+        13
+      ],
+      "name": "bottle_cage",
+      "color": [
+        0.1,
+        0.36,
+        0.88,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 14,
+      "center": [
+        0.0,
+        "-r_in",
+        "z_lo"
+      ],
+      "normal": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "diameter": "mount_hole",
+      "depth": "11",
+      "counterbore_diameter": "10",
+      "counterbore_depth": null,
+      "countersink_angle_deg": 90.0,
+      "segments": null
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 14,
+      "center": [
+        0.0,
+        "-r_in",
+        "z_hi"
+      ],
+      "normal": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "diameter": "mount_hole",
+      "depth": "11",
+      "counterbore_diameter": "10",
+      "counterbore_depth": null,
+      "countersink_angle_deg": 90.0,
+      "segments": null
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 14,
+      "center": [
+        "24*cos(0)",
+        "24*sin(0)",
+        "base_t"
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": "14",
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": null
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 14,
+      "center": [
+        "24*cos(60)",
+        "24*sin(60)",
+        "base_t"
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": "14",
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": null
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 14,
+      "center": [
+        "24*cos(120)",
+        "24*sin(120)",
+        "base_t"
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": "14",
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": null
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 14,
+      "center": [
+        "24*cos(180)",
+        "24*sin(180)",
+        "base_t"
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": "14",
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": null
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 14,
+      "center": [
+        "24*cos(240)",
+        "24*sin(240)",
+        "base_t"
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": "14",
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": null
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 14,
+      "center": [
+        "24*cos(300)",
+        "24*sin(300)",
+        "base_t"
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": "14",
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": null
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 14,
+      "center": [
+        0.0,
+        0.0,
+        "base_t"
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": "16",
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": null
+    },
+    {
+      "method": "set_material",
+      "doc": 1,
+      "entity": 14,
+      "material": "petg",
+      "density_g_cm3": null,
+      "cost_per_kg": null
+    },
+    {
+      "method": "set_color",
+      "doc": 1,
+      "entity": 14,
+      "color": [
+        0.1,
+        0.36,
+        0.88,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 13
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 12
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 11
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 10
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 9
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 8
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 7
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 6
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 5
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 4
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 3
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 2
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 1
+    }
+  ],
+  "source": {
+    "language": "python",
+    "text": "\"\"\"A one-piece, 3D-printable racing bottle cage.\n\nThe cage is a 280 degree C-frame: a bottom cradle, a top ring, a broad back\nspine with the two M5 mounting bosses, and two front fingers left and right of\nthe 80 degree front gap.  The big diamond windows keep the bottle visible and\nthe frame light; the front gap and the diamond through the back spine let you\nsee straight through the part.  It is a top-load cage: the bottle drops through\nthe top ring and sits on the drained cradle.\n\nThe frame is built the print-friendly way: one tube shell, then the gap and\nthe windows are *cut* out of it.  Removing material avoids the coincident\nsurfaces that make a manifold union of separate rails non-manifold, and it\nleaves broad, smoothly blended front fingers and back spine.\n\nEverything is parametric.  ``bottle_d`` and ``clearance`` set the bore,\n``wall``/``height``/``wrap_deg`` the frame, and ``mount_pitch`` the standard\n64 mm boss spacing.  Print upright in PETG: 2.0 mm walls, 0.2 mm layers, five\nperimeters, no supports.\n\nUsage: .venv/bin/python examples/bottle_cage.py\nWrites examples/bottle_cage/{bottle_cage.stl, bottle_cage.3mf,\nbottle_cage.wcad, iso.png, front.png, side.png, top.png, detail.png,\nfit.png}.\n\"\"\"\n\nimport base64\nimport os\nimport sys\n\nsys.path.insert(0, \"python\")  # noqa: E402\n\nfrom wright import Wright  # noqa: E402\n\nOUT = os.path.join(\"examples\", \"bottle_cage\")\n\n# Racing blue.  The renderer's key light lifts it toward cobalt.\nBLUE = (0.10, 0.36, 0.88, 1.0)\n\n# Print settings used by the preflight report.\nMIN_WALL = 1.2\nLAYER = 0.2\n\n\ndef _annulus(cad, doc, name, r_in, r_out, z0, height):\n    \"\"\"A full circular tube: outer circle with a nested inner hole.\"\"\"\n    sk = cad.add_sketch(doc, name, plane=\"xy\", offset=z0)[\"entity\"]\n    cad.add_sketch_circle(doc, sk, (0, 0), r_out)\n    cad.add_sketch_circle(doc, sk, (0, 0), r_in)\n    solid = cad.extrude(doc, sk, height, name=name)[\"entity\"]\n    return sk, solid\n\n\ndef _wedge(cad, doc, name, center, half, radius, z0, height):\n    \"\"\"A triangular prism subtending ``2*half`` degrees, from the origin.\n\n    Used as the sector cutter for the front loading gap.  All coordinates are\n    expressions, so the gap follows the knobs.\n    \"\"\"\n    sk = cad.add_sketch(doc, name, plane=\"xy\", offset=z0)[\"entity\"]\n    a0 = f\"({center}) - ({half})\"\n    a1 = f\"({center}) + ({half})\"\n    x0, y0 = f\"({radius})*cos({a0})\", f\"({radius})*sin({a0})\"\n    x1, y1 = f\"({radius})*cos({a1})\", f\"({radius})*sin({a1})\"\n    cad.add_sketch_line(doc, sk, (0, 0), (x0, y0))\n    cad.add_sketch_line(doc, sk, (x0, y0), (x1, y1))\n    cad.add_sketch_line(doc, sk, (x1, y1), (0, 0))\n    solid = cad.extrude(doc, sk, height, name=name)[\"entity\"]\n    return sk, solid\n\n\ndef _diamond(cad, doc, name, plane, offset, points, height):\n    \"\"\"A closed diamond cutter on a datum plane, extruded along its normal.\"\"\"\n    sk = cad.add_sketch(doc, name, plane=plane, offset=offset)[\"entity\"]\n    for i in range(len(points)):\n        cad.add_sketch_line(doc, sk, points[i], points[(i + 1) % len(points)])\n    return sk, cad.extrude(doc, sk, height, name=name)[\"entity\"]\n\n\ndef main() -> None:\n    os.makedirs(OUT, exist_ok=True)\n    stl = os.path.abspath(os.path.join(OUT, \"bottle_cage.stl\"))\n    mf = os.path.abspath(os.path.join(OUT, \"bottle_cage.3mf\"))\n    doc_path = os.path.abspath(os.path.join(OUT, \"bottle_cage.wcad\"))\n\n    cad = Wright.open()\n    doc = cad.document(\"bottle_cage\", reset=True)\n\n    # --- knobs -------------------------------------------------------------\n    for name, value, desc, unit in [\n        (\"bottle_d\", 74.0, \"bottle body diameter\", \"mm\"),\n        (\"clearance\", 0.30, \"radial clearance around the bottle\", \"mm\"),\n        (\"wall\", 2.00, \"wall thickness\", \"mm\"),\n        (\"height\", 145.0, \"overall cage height\", \"mm\"),\n        (\"wrap_deg\", 280.0, \"ring wrap around the bottle\", \"deg\"),\n        (\"ring_h\", 15.0, \"height of the bottom and top rings\", \"mm\"),\n        (\"mount_pitch\", 64.0, \"M5 boss spacing\", \"mm\"),\n        (\"mount_hole\", 5.5, \"mounting bolt clearance diameter\", \"mm\"),\n        (\"base_t\", 1.8, \"cradle floor thickness\", \"mm\"),\n    ]:\n        cad.set_parameter(doc, name, value, desc, unit=unit)\n\n    for name, expr, desc, unit in [\n        (\"r_in\", \"bottle_d/2 + clearance\", \"bore radius\", \"mm\"),\n        (\"r_out\", \"r_in + wall\", \"outer radius\", \"mm\"),\n        (\"gap_half\", \"(360 - wrap_deg)/2\", \"half the front loading gap\", \"deg\"),\n        (\"z_lo\", \"height/2 - mount_pitch/2\", \"lower mount height\", \"mm\"),\n        (\"z_hi\", \"height/2 + mount_pitch/2\", \"upper mount height\", \"mm\"),\n        (\"win_z0\", \"ring_h + 2\", \"bottom of the side windows\", \"mm\"),\n        (\"win_z1\", \"height - ring_h - 2\", \"top of the side windows\", \"mm\"),\n        (\"win_front\", \"0.53*r_out\", \"front edge of the side windows\", \"mm\"),\n        (\"win_back\", \"-0.90*r_out\", \"back edge of the side windows\", \"mm\"),\n        (\"win_x\", \"0.25*r_in\", \"cutter start, inside the bore\", \"mm\"),\n    ]:\n        cad.set_parameter(doc, name, expr, desc, derived=True, unit=unit)\n\n    pad_depth = \"8\"\n    pad_width = \"18\"\n    pad_h = \"16\"\n    pad_outer = \"-(r_out + 6)\"          # flat face the bolt head lands on\n    pad_center = f\"({pad_outer}) + ({pad_depth})/2\"\n\n    # --- one tube, then cut the gap and the two side windows ---------------\n    # Building the frame as a single shell and *removing* material (rather\n    # than unioning overlapping rails) avoids the coincident-surface seams\n    # that make a manifold union non-manifold.  Each side window is a diamond\n    # prism cut across one wall only, so the back spine and front finger grow\n    # naturally out of the remaining shell.\n    _, tube = _annulus(cad, doc, \"cage_shell\", \"r_in\", \"r_out\", 0, \"height\")\n    _, gap = _wedge(\n        cad, doc, \"loading_gap\", \"90\", \"gap_half\", \"r_out + 15\", -2, \"height + 4\"\n    )\n    _, win_r = _diamond(\n        cad, doc, \"side_window\", \"yz\", \"win_x\",\n        [\n            (0, \"win_z0\"),\n            (\"win_front\", \"height/2\"),\n            (0, \"win_z1\"),\n            (\"win_back\", \"height/2\"),\n        ],\n        \"r_out + 15 - win_x\",\n    )\n    win_l = cad.mirror(doc, [win_r], plane=\"yz\", name=\"side_window_l\")[\"entities\"][0]\n    # A diamond through the back spine, between the two bolts, so the cage\n    # reads as a frame from the front instead of a capped tube.\n    _, back_win = _diamond(\n        cad, doc, \"back_window\", \"xz\", 30,\n        [\n            (0, \"height/2 - 21\"),\n            (\"8\", \"height/2\"),\n            (0, \"height/2 + 21\"),\n            (\"-8\", \"height/2\"),\n        ],\n        \"50\",\n    )\n    frame = cad.boolean(\n        doc, \"difference\", [tube, gap, win_r, win_l, back_win],\n        name=\"cage_frame\", color=BLUE,\n    )[\"entity\"]\n    top_edge = cad.chamfer(doc, frame, 0.6, edges={\"normals\": [[0, 0, 1]]})\n    print(f\"frame: {top_edge['edges']} top edges bevelled -> {top_edge['volume']:.0f} mm3\")\n\n    # --- cradle floor and the two flat M5 bosses ---------------------------\n    # The floor overlaps the bottom ring by 1.2 mm and the bosses are buried\n    # in the back wall, so both unions see volume rather than a shared face.\n    floor = cad.add_cylinder(\n        doc, \"cradle_floor\", center=(0, 0, \"base_t/2\"),\n        radius=\"r_in + 1.2\", height=\"base_t\",\n    )[\"entity\"]\n    pad_lo = cad.add_box(\n        doc, \"mount_pad_lo\", center=(0, pad_center, \"z_lo\"),\n        size=(pad_width, pad_depth, pad_h),\n    )[\"entity\"]\n    pad_hi = cad.add_box(\n        doc, \"mount_pad_hi\", center=(0, pad_center, \"z_hi\"),\n        size=(pad_width, pad_depth, pad_h),\n    )[\"entity\"]\n    # Bevel the bosses before fusing them: a jewel-like block instead of a\n    # plain shelf, and no sharp corner for the first layer to curl over.\n    cad.chamfer(doc, pad_lo, 1.5)\n    cad.chamfer(doc, pad_hi, 1.5)\n    body = cad.boolean(\n        doc, \"union\", [frame, floor, pad_lo, pad_hi],\n        name=\"bottle_cage\", color=BLUE,\n    )[\"entity\"]\n\n    # --- mounting holes ----------------------------------------------------\n    # Enter from the bottle side: the flat-head M5 bolts seat in the bore and\n    # pass through the wall and the raised pad into the frame bosses.  The\n    # pad face that touches the frame only shows the exit hole.\n    for z in (\"z_lo\", \"z_hi\"):\n        cad.hole(\n            doc, body, center=(0, \"-r_in\", z), normal=(0, 1, 0),\n            diameter=\"mount_hole\", depth=\"11\",\n            counterbore_diameter=\"10\", countersink_angle_deg=90,\n        )\n\n    # --- drain holes in the cradle -----------------------------------------\n    for i in range(6):\n        a = i * 60\n        cad.hole(\n            doc, body, center=(f\"24*cos({a})\", f\"24*sin({a})\", \"base_t\"),\n            normal=(0, 0, 1), diameter=\"14\",\n        )\n    cad.hole(doc, body, center=(0, 0, \"base_t\"), normal=(0, 0, 1), diameter=\"16\")\n\n    cad.set_material(doc, body, \"petg\")\n    cad.set_color(doc, body, BLUE)\n\n    # Drop the construction sketches and the consumed source solids: the\n    # program still replays them, but the scene and renders stay clean.\n    scene = cad.get_scene(doc)\n    for eid in sorted((e[\"id\"] for e in scene[\"entities\"] if e[\"id\"] != body), reverse=True):\n        cad.delete(doc, eid)\n\n    # --- report ------------------------------------------------------------\n    scene = cad.get_scene(doc)\n    solid = next(e for e in scene[\"entities\"] if e[\"id\"] == body)\n    mesh = solid[\"mesh\"]\n    xs = [p[0] for p in mesh[\"positions\"]]\n    ys = [p[1] for p in mesh[\"positions\"]]\n    zs = [p[2] for p in mesh[\"positions\"]]\n    print(f\"bottle cage: {len(mesh['indices']) // 3} tris, \"\n          f\"{max(xs) - min(xs):.1f} x {max(ys) - min(ys):.1f} x {max(zs) - min(zs):.1f} mm\")\n\n    mass = cad.mass_properties(doc, material=\"petg\")\n    grams = mass[\"assembly\"].get(\"mass_g\")\n    print(f\"mass (PETG): {grams:.0f} g\" if grams is not None else \"mass: n/a\")\n    print(f\"volume: {mass['assembly']['volume'] / 1000.0:.1f} cm3\")\n\n    report = cad.validate(\n        doc, min_wall_mm=MIN_WALL, overhang_angle_deg=45.0,\n        layer_height_mm=LAYER, min_feature_mm=0.8, bridge_angle_deg=45.0,\n    )\n    print(f\"validate: ok={report['ok']} printable={report.get('printable')}\")\n    for s in report[\"solids\"]:\n        pr = s.get(\"print\", {})\n        print(f\"  watertight={s['watertight']} open={s['open_edges']} \"\n              f\"nonmanifold={s['non_manifold_edges']} \"\n              f\"self_int={s['self_intersections']} degenerate={s['degenerate_tris']} \"\n              f\"min_wall={s.get('min_wall')}\")\n        print(f\"  solid_ok={s['ok']} solid_printable={s['printable']} \"\n              f\"overhang={pr.get('overhang_area', 0):.1f}mm2 \"\n              f\"bridge={pr.get('max_bridge_span')} \"\n              f\"min_feature={pr.get('min_feature')} \"\n              f\"small={pr.get('small_feature')} \"\n              f\"islands={pr.get('island_count')} \"\n              f\"trapped={pr.get('trapped_volume', 0):.2f}mm3\")\n        if not s[\"printable\"]:\n            print(f\"  print_block: {pr.get('printable')} first_layer={pr.get('first_layer')}\")\n        if s[\"self_intersections\"]:\n            print(f\"  self-intersections at {s.get('self_intersection_points')}\")\n        if s.get(\"min_wall_at\"):\n            print(f\"  min wall at {s['min_wall_at']}\")\n    # Multi-edge chamfers and co-planar hole entries are reported as\n    # \"ambiguous\" by design; only a moved, missing or drifting selector is a\n    # real problem.\n    for ref in report.get(\"references\", []):\n        if ref.get(\"status\") in (\"moved\", \"missing\", \"drift\"):\n            print(f\"  reference {ref.get('method')} step {ref.get('step')}: {ref.get('status')}\")\n\n    # --- renders -----------------------------------------------------------\n    views = [\n        (\"iso\", dict(width=1000, height=1000, eye=(250, 385, 322),\n                     target=(0, 0, 72.5), up=(0, 0, 1), fov_deg=24,\n                     ortho=True, path=os.path.join(OUT, \"iso.png\"))),\n        (\"front\", dict(width=760, height=1000, eye=(0, 500, 72.5),\n                       target=(0, 0, 72.5), up=(0, 0, 1), fov_deg=24,\n                       ortho=True, path=os.path.join(OUT, \"front.png\"))),\n        (\"side\", dict(width=760, height=1000, eye=(500, 0, 72.5),\n                      target=(0, 0, 72.5), up=(0, 0, 1), fov_deg=24,\n                      ortho=True, path=os.path.join(OUT, \"side.png\"))),\n        (\"top\", dict(width=900, height=900, eye=(0, 0, 572.5),\n                     target=(0, 0, 72.5), up=(0, 1, 0), fov_deg=16,\n                     ortho=True, path=os.path.join(OUT, \"top.png\"))),\n        (\"detail\", dict(width=1000, height=1000, eye=(-230, -400, 270),\n                        target=(0, -18, 78), up=(0, 0, 1), fov_deg=22,\n                        ortho=True, path=os.path.join(OUT, \"detail.png\"))),\n    ]\n    for label, cam in views:\n        path = cam.pop(\"path\")\n        r = cad.render_offscreen(doc, background=(0.965, 0.972, 0.985, 1.0), path=path, **cam)\n        png = base64.b64decode(r[\"png_base64\"])\n        assert png[:8] == bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])\n        print(f\"rendered {label:6s} -> {r['path']}\")\n\n    # --- exports and the replayable snapshot ------------------------------\n    exp = cad.export_stl(doc, stl)\n    print(f\"stl: {exp['path']} ({exp['tris']} tris, {exp['bytes']} bytes)\")\n    exp = cad.export_3mf(doc, mf)\n    print(f\"3mf: {exp['path']} ({exp['objects']} objects, {exp['tris']} tris, \"\n          f\"{exp['bytes']} bytes)\")\n\n    with open(__file__, encoding=\"utf-8\") as f:\n        source = {\"language\": \"python\", \"text\": f.read()}\n    saved = cad.save_document(doc, doc_path, source=source)\n    print(f\"saved -> {saved['path']} ({saved['bytes']} bytes, {saved['params']} params)\")\n\n    # --- fit render: a standard 750 ml bottle about to drop in -------------\n    # The bottle is demo geometry only: it is rendered and then deleted, so\n    # the STL/3MF/.wcad see just the printable cage.\n    bottle_r = \"r_in - clearance\"\n    bsk = cad.add_sketch(doc, \"demo_bottle\", plane=\"xz\")[\"entity\"]\n    profile = [\n        (0, 0), (32, 0), (bottle_r, 5), (bottle_r, 150), (35, 165),\n        (28, 180), (16, 193), (16, 208), (18, 210), (18, 226), (0, 226),\n    ]\n    for i in range(len(profile)):\n        cad.add_sketch_line(doc, bsk, profile[i], profile[(i + 1) % len(profile)])\n    bottle = cad.revolve(doc, bsk, axis=\"y\", name=\"demo_bottle\",\n                         color=(0.96, 0.97, 0.98, 1.0))[\"entity\"]\n    cap = cad.add_cylinder(doc, \"demo_cap\", center=(0, 0, 230),\n                           radius=19, height=16, color=BLUE)[\"entity\"]\n    # Explode it 30 mm above the rim: the cage and the bottle's base are both\n    # fully visible, so the fit reads at a glance.\n    cad.transform(doc, bottle, translation=(0, 0, \"height + 30\"))\n    cad.transform(doc, cap, translation=(0, 0, \"height + 30\"))\n\n    fit = cad.render_offscreen(\n        doc, width=850, height=1100, eye=(465, 718, 622),\n        target=(0, 0, 200), up=(0, 0, 1), fov_deg=28, ortho=True,\n        background=(0.965, 0.972, 0.985, 1.0),\n        path=os.path.join(OUT, \"fit.png\"),\n    )\n    print(f\"rendered fit    -> {fit['path']}\")\n\n    for eid in (cap, bottle, bsk):\n        cad.delete(doc, eid)\n\n    # Turn a knob and confirm the whole frame replays: one millimetre more\n    # bottle moves the bore, the windows, the bosses and the floor together.\n    cad.set_parameter(doc, \"bottle_d\", 75.0)\n    mesh = cad.get_scene(doc)[\"entities\"][0][\"mesh\"]\n    xs = [p[0] for p in mesh[\"positions\"]]\n    print(f\"bottle_d 74 -> 75: overall width now {max(xs) - min(xs):.1f} mm, \"\n          f\"{len(mesh['indices']) // 3} tris\")\n    cad.set_parameter(doc, \"bottle_d\", 74.0)\n\n    # Reopen the committed snapshot and re-validate it: the .wcad, not this\n    # in-memory document, is what ships.\n    chk = cad.open_document(doc_path, name=\"bottle_cage_check\")[\"doc\"]\n    rep = cad.validate(chk, min_wall_mm=MIN_WALL)\n    chk_scene = cad.get_scene(chk)[\"entities\"]\n    print(f\"reopen: ok={rep['ok']} printable={rep.get('printable')} \"\n          f\"solids={len(chk_scene)} tris={sum(len(e['mesh']['indices']) // 3 for e in chk_scene)}\")\n    cad.close_document(chk)\n\n    cad.close()\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  }
+}
