@@ -297,6 +297,32 @@ pub fn sketch_key(elements: &[SketchElement]) -> GeomKey {
                     h.xy(*p);
                 }
             },
+            SketchElement::Ellipse {
+                id,
+                center,
+                rx,
+                ry,
+                rotation_deg,
+                start_deg,
+                end_deg,
+                construction,
+            } => {
+                h.str("ellipse");
+                h.u64(*id);
+                h.u64(u64::from(*construction));
+                h.xy(*center);
+                h.f64(*rx);
+                h.f64(*ry);
+                h.f64(*rotation_deg);
+                h.f64(start_deg.unwrap_or(0.0));
+                h.f64(end_deg.unwrap_or(360.0));
+            },
+            SketchElement::Point { id, point, construction } => {
+                h.str("point");
+                h.u64(*id);
+                h.u64(u64::from(*construction));
+                h.xy(*point);
+            },
         }
     }
     h.finish()
@@ -371,17 +397,27 @@ pub fn reshape_key(
     kind: fillet::Kind,
     filter: &EdgeFilter,
     min_angle_deg: f64,
+    extent: Option<[f64; 2]>,
 ) -> GeomKey {
     let mut h = start("reshape");
     h.key(input);
     h.placement(placement.0, placement.1, placement.2);
-    let (name, size) = match kind {
-        fillet::Kind::Fillet(v) => ("fillet", v),
-        fillet::Kind::Chamfer(v) => ("chamfer", v),
+    let (name, size, size2) = match kind {
+        fillet::Kind::Fillet { radius, radius_end } => ("fillet", radius, radius_end),
+        fillet::Kind::Chamfer { d1, d2 } => ("chamfer", d1, d2),
     };
     h.str(name);
     h.f64(size);
+    h.f64(size2);
     h.f64(min_angle_deg);
+    match extent {
+        Some([a, b]) => {
+            h.str("extent");
+            h.f64(a);
+            h.f64(b);
+        },
+        None => h.str("extent:none"),
+    }
 
     // EdgeFilter is a geometric selection: every *geometric* field changes
     // which edges are cut, so it belongs in the key. `expect` is reporting
@@ -430,6 +466,18 @@ pub fn reshape_key(
 /// Pairs with `Command::LinearPattern`, `Command::CircularPattern` and
 /// `Command::Mirror`: the source solid's key, its placement and the copy kind,
 /// which carries direction/center/angle/spacing/index per copy.
+/// Key for an in-place vertex edit (offset, draft, emboss) over `input`.
+pub fn edit_key(input: GeomKey, operation: &str, values: &[f64]) -> GeomKey {
+    let mut h = start("edit");
+    h.key(input);
+    h.str(operation);
+    h.u64(values.len() as u64);
+    for v in values {
+        h.f64(*v);
+    }
+    h.finish()
+}
+
 pub fn copy_key(input: GeomKey, placement: (Vec3, Vec3, Vec3), kind: CopyKind) -> GeomKey {
     let mut h = start("copy");
     h.key(input);
@@ -515,10 +563,23 @@ fn hole_opt(h: &mut Hasher, v: Option<f64>) {
 /// Pairs with `Command::Sweep`: the scaled profile loops, the sketch's in-plane
 /// X reference (its placement re-orients the profile) and the fully resolved
 /// path points. `segments` reaches the key through those sampled points.
+#[allow(dead_code)]
 pub fn sweep_key(profile: &[Vec<[f64; 2]>], x_ref: Vec3, path: &[Vec3]) -> GeomKey {
+    sweep_key_tapered(profile, x_ref, path, 0.0, 1.0)
+}
+
+pub fn sweep_key_tapered(
+    profile: &[Vec<[f64; 2]>],
+    x_ref: Vec3,
+    path: &[Vec3],
+    twist_deg: f64,
+    scale_end: f64,
+) -> GeomKey {
     let mut h = start("sweep");
     loops(&mut h, profile);
     h.vec3(x_ref);
+    h.f64(twist_deg);
+    h.f64(scale_end);
     h.u64(path.len() as u64);
     for p in path {
         h.vec3(*p);
@@ -528,6 +589,29 @@ pub fn sweep_key(profile: &[Vec<[f64; 2]>], x_ref: Vec3, path: &[Vec3]) -> GeomK
 
 /// Pairs with `Command::Loft`: the world-space rings resolved from every
 /// sketch (placement included) and the segment count.
+/// Pairs with multi-loop lofts: every ring in order plus the outer/hole
+/// grouping, so a hole set change cannot reuse an outer-only mesh.
+pub fn loft_profiles_key(
+    rings: &[Vec<Vec3>],
+    outers: usize,
+    holes: usize,
+    segments: u32,
+) -> GeomKey {
+    let mut h = start("loft-profiles");
+    h.u64(outers as u64);
+    h.u64(holes as u64);
+    h.u64(segments as u64);
+    h.u64(rings.len() as u64);
+    for ring in rings {
+        h.u64(ring.len() as u64);
+        for p in ring {
+            h.vec3(*p);
+        }
+    }
+    h.finish()
+}
+
+#[allow(dead_code)]
 pub fn loft_key(rings: &[Vec<Vec3>], segments: u32) -> GeomKey {
     let mut h = start("loft");
     h.u64(rings.len() as u64);

@@ -326,6 +326,8 @@ mod tests {
                 doc: 1,
                 entity: hit.entity,
                 radius: num(1.0),
+                radius_end: None,
+                extent: None,
                 edges: Some(filter),
                 min_angle_deg: None,
             })

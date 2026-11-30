@@ -1716,7 +1716,9 @@ fn element_id(e: &SketchElement) -> u64 {
         SketchElement::Line { id, .. }
         | SketchElement::Circle { id, .. }
         | SketchElement::Arc { id, .. }
-        | SketchElement::Spline { id, .. } => *id,
+        | SketchElement::Spline { id, .. }
+        | SketchElement::Ellipse { id, .. }
+        | SketchElement::Point { id, .. } => *id,
     }
 }
 

@@ -198,12 +198,13 @@ transform{doc,entity,translation?,rotation_deg?,scale?} (only provided parts cha
 boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],name?,color?}
   (world-space set op; creates a NEW entity, sources are kept — delete them if
   you only want the fused result; boolean entities replay parametrically),
-fillet{doc,entity,radius,edges?,min_angle_deg?} (rounds the selected sharp edges
+fillet{doc,entity,radius,radius_end?,extent?,edges?,min_angle_deg?} (rounds the
+  selected sharp edges
   of a solid IN PLACE — the entity keeps its id, name, color and transform;
   radius may be an expression, so a knob re-fillets the rebuilt geometry; returns
   edges matched, world-space volume and the new local mesh),
-chamfer{doc,entity,distance,edges?,min_angle_deg?} (flat bevel, same in-place
-  semantics; convex edges lose material, concave edges gain it),
+chamfer{doc,entity,distance,distance2?,edges?,min_angle_deg?} (flat bevel, same
+  in-place semantics; distance2 makes the two face setbacks asymmetric),
   edges: a filter object, all set conditions ANDed; omit it for every sharp edge:
     {direction:[x,y,z],angle_tol_deg?} — edges parallel to a direction,
     {near:[x,y,z],near_radius} — edges whose midpoint is near a point,
@@ -242,6 +243,20 @@ add_sketch_arc{doc,sketch,center:[x,y],radius,start_deg,end_deg,construction?}
   (counter-clockwise from start to end; angles in degrees from local +X),
 add_sketch_spline{doc,sketch,points:[[x,y],...],closed?,construction?}
   (interpolating Catmull-Rom through every point; open 2+ points, closed 3+),
+add_sketch_ellipse{doc,sketch,center,rx,ry,rotation_deg?,start_deg?,end_deg?,
+  construction?} (full ellipse when the angles are omitted; a conic arc needs
+  both angles),
+add_sketch_point{doc,sketch,point,construction?} (constraint handle, no area),
+add_sketch_text{doc,sketch,text,origin?,height?,stroke?,rotation_deg?,
+  construction?} (the built-in stroke font thickened into closed loops, ready
+  to extrude; lowercase maps to uppercase),
+sketch_fillet{doc,sketch,at,radius} (round the corner of two lines at the
+  shared endpoint; the lines are trimmed and a tangent arc is inserted),
+sketch_chamfer{doc,sketch,at,distance} (bevel that corner),
+sketch_pattern{doc,sketch,elements,kind:"linear"|"circular",direction?,spacing?,
+  center?,angle_deg?,count?} (2D copies; count includes the originals),
+sketch_boolean{doc,op:"union"|"difference"|"intersection",sketches,name?}
+  (boolean of the closed regions of coplanar sketches; returns a new sketch),
 constrain{doc,sketch,kind,refs,value?} (re-solves; kind is coincident,
   horizontal, vertical, parallel, perpendicular, distance, radius, diameter,
   equal, concentric, symmetric, angle, point_on_line or tangent; refs are
@@ -283,6 +298,16 @@ circular_pattern{doc,entities,count,center?=[0,0,0],axis?=[0,0,1],angle_deg?=360
   count may be an expression),
 mirror{doc,entities,plane,name?,color?} (plane is {datum:{plane:"xy"|"xz"|"yz",
   offset?}} or {custom:{origin,normal}}; one reflected copy per source),
+split{doc,entity,plane,name?,color?} (cut a solid with a plane; the source
+  keeps its id as the positive half and a new entity gets the negative half),
+offset_solid{doc,entity,distance} (surface offset in place: positive grows,
+  negative shrinks),
+thicken{doc,sketch,thickness,name?,color?} (closed profile → thin solid),
+draft{doc,entity,angle_deg,plane?} (taper walls about a neutral plane; the
+  plane normal is the pull direction),
+rib{doc,sketch,thickness,distance,entity?,name?,color?} (thicken a sketch's
+  lines/curves into a rib and optionally union it into a solid),
+emboss{doc,entity,sketch,height,engrave?} (union or subtract a profile),
 shell{doc,entity,thickness,open?,angle_tol_deg?} (hollow IN PLACE; `open` is a
   list of outward face normals to remove, e.g. [[0,0,1]] for a cup; omit for a
   sealed hollow), hole{doc,entity,center,normal?=[0,0,1],diameter,depth?,
@@ -292,8 +317,9 @@ shell{doc,entity,thickness,open?,angle_tol_deg?} (hollow IN PLACE; `open` is a
   angle), sweep{doc,sketch,path,segments?,name?,color?} (path is
   {polyline:{points:[[x,y,z],...],closed?}} or {helix:{radius,pitch,turns,
   hand?:"right"|"left",origin?,axis?,segments_per_turn?}}; the profile plane is
-  re-oriented along the path), loft{doc,sketches:[ids],segments?,name?,color?}
-  (one closed outer loop per sketch; profiles may be on different planes),
+  re-oriented along the path; twist_deg and scale_end taper/twist it),
+loft{doc,sketches:[ids],segments?,name?,color?} (outer loops and holes, with
+  matching topology across profiles),
 thread{doc,major_diameter,minor_diameter?,pitch,length,hand?:"right"|"left",
   flank_angle_deg?=60,segments_per_turn?,origin?,name?,color?} (a real threaded
   solid along +Z from origin; union for a screw, boolean difference for a

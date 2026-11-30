@@ -180,6 +180,32 @@ pub fn entity_signature(entity: &Entity) -> String {
                             h.xy(*p);
                         }
                     }
+                    SketchElement::Ellipse {
+                        id,
+                        center,
+                        rx,
+                        ry,
+                        rotation_deg,
+                        start_deg,
+                        end_deg,
+                        construction,
+                    } => {
+                        h.str("ellipse");
+                        h.u64(*id);
+                        h.u64(u64::from(*construction));
+                        h.xy(*center);
+                        h.f64(*rx);
+                        h.f64(*ry);
+                        h.f64(*rotation_deg);
+                        h.f64(start_deg.unwrap_or(0.0));
+                        h.f64(end_deg.unwrap_or(360.0));
+                    }
+                    SketchElement::Point { id, point, construction } => {
+                        h.str("point");
+                        h.u64(*id);
+                        h.u64(u64::from(*construction));
+                        h.xy(*point);
+                    }
                 }
             }
             h.u64(constraints.len() as u64);

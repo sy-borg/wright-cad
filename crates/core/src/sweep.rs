@@ -150,10 +150,38 @@ pub fn sweep(
     x_ref: Vec3,
     path: &[Vec3],
 ) -> Result<Mesh, Error> {
+    sweep_tapered(loops, x_ref, path, 0.0, 1.0)
+}
+
+/// Sweep with an optional twist (total degrees) and end scale. The profile is
+/// rotated and scaled at each station, so a sweep can become a twisted or
+/// tapered blade.
+pub fn sweep_tapered(
+    loops: &[Vec<[f64; 2]>],
+    x_ref: Vec3,
+    path: &[Vec3],
+    twist_deg: f64,
+    scale_end: f64,
+) -> Result<Mesh, Error> {
     if path.len() < 2 {
         return Err(Error::Invalid("sweep path needs at least 2 points".into()));
     }
+    if !scale_end.is_finite() || scale_end <= 0.0 {
+        return Err(Error::Invalid(format!(
+            "sweep scale_end must be positive (got {scale_end})"
+        )));
+    }
+    if !twist_deg.is_finite() {
+        return Err(Error::Invalid("sweep twist_deg must be finite".into()));
+    }
     let polys = solid::normalize(loops)?;
+    // Total path length, for the twist/taper fraction.
+    let mut total = 0.0;
+    for pair in path.windows(2) {
+        let d = sub(pair[1], pair[0]);
+        total += dot(d, d).sqrt();
+    }
+    let mut along = 0.0;
     let x_ref = normalize(x_ref);
     if dot(x_ref, x_ref) < 0.5 {
         return Err(Error::Invalid(
@@ -168,6 +196,23 @@ pub fn sweep(
         if len < 1e-9 {
             continue;
         }
+        let frac = if total > 1e-12 { (along + len * 0.5) / total } else { 0.0 };
+        along += len;
+        let scale = 1.0 + (scale_end - 1.0) * frac;
+        let (sin_t, cos_t) = (twist_deg * frac).to_radians().sin_cos();
+        let station: manifold_rust::types::Polygons = polys
+            .iter()
+            .map(|poly| {
+                poly.iter()
+                    .map(|p| {
+                        Vec2::new(
+                            (p.x * cos_t - p.y * sin_t) * scale,
+                            (p.x * sin_t + p.y * cos_t) * scale,
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
         if dot(dir, dir) < 0.5 {
             continue;
         }
@@ -178,7 +223,7 @@ pub fn sweep(
         }
         let x = normalize(x);
         let y = cross(dir, x);
-        let prism = Manifold::extrude(&polys, len, 0, 0.0, Vec2::new(1.0, 1.0));
+        let prism = Manifold::extrude(&station, len, 0, 0.0, Vec2::new(1.0, 1.0));
         if prism.num_tri() == 0 {
             return Err(Error::Invalid(
                 "sweep produced no geometry (hint: the profile must enclose area)".into(),

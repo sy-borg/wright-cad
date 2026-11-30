@@ -1210,6 +1210,8 @@ class Wright:
         radius: float | str,
         edges: dict[str, Any] | None = None,
         min_angle_deg: float | None = None,
+        radius_end: float | str | None = None,
+        extent: tuple[float, float] | None = None,
     ) -> dict[str, Any]:
         """Round the sharp edges of one solid, in place.
 
@@ -1237,7 +1239,8 @@ class Wright:
         """
         return self._request(
             "fillet", doc=doc, entity=entity, radius=radius, edges=edges,
-            min_angle_deg=min_angle_deg,
+            min_angle_deg=min_angle_deg, radius_end=radius_end,
+            extent=list(extent) if extent is not None else None,
         )
 
     def chamfer(
@@ -1247,6 +1250,7 @@ class Wright:
         distance: float | str,
         edges: dict[str, Any] | None = None,
         min_angle_deg: float | None = None,
+        distance2: float | str | None = None,
     ) -> dict[str, Any]:
         """Bevel the sharp edges of one solid with a flat face, in place.
 
@@ -1255,8 +1259,8 @@ class Wright:
         edges lose material, concave edges gain it.
         """
         return self._request(
-            "chamfer", doc=doc, entity=entity, distance=distance, edges=edges,
-            min_angle_deg=min_angle_deg,
+            "chamfer", doc=doc, entity=entity, distance=distance, distance2=distance2,
+            edges=edges, min_angle_deg=min_angle_deg,
         )
 
     def transform(
@@ -1585,6 +1589,159 @@ class Wright:
             construction=construction,
         )
 
+
+    def add_sketch_ellipse(
+        self,
+        doc: int,
+        sketch: int,
+        center: tuple[float | str, float | str],
+        rx: float | str,
+        ry: float | str,
+        rotation_deg: float | str | None = None,
+        start_deg: float | str | None = None,
+        end_deg: float | str | None = None,
+        construction: bool = False,
+    ) -> dict[str, Any]:
+        """Append an ellipse or elliptical arc.
+
+        ``rx``/``ry`` are the radii along the ellipse's own axes and
+        ``rotation_deg`` turns those axes from the sketch +X. Omit both
+        ``start_deg`` and ``end_deg`` for a full closed ellipse; give both for
+        a conic arc whose endpoints connect like a circular arc.
+        """
+        return self._request(
+            "add_sketch_ellipse",
+            doc=doc,
+            sketch=sketch,
+            center=list(center),
+            rx=rx,
+            ry=ry,
+            rotation_deg=rotation_deg,
+            start_deg=start_deg,
+            end_deg=end_deg,
+            construction=construction,
+        )
+
+    def add_sketch_point(
+        self,
+        doc: int,
+        sketch: int,
+        point: tuple[float | str, float | str],
+        construction: bool = False,
+    ) -> dict[str, Any]:
+        """Append a standalone point: a constraint handle with no profile area."""
+        return self._request(
+            "add_sketch_point",
+            doc=doc,
+            sketch=sketch,
+            point=list(point),
+            construction=construction,
+        )
+
+    def add_sketch_text(
+        self,
+        doc: int,
+        sketch: int,
+        text: str,
+        origin: tuple[float | str, float | str] = (0, 0),
+        height: float | str = 10,
+        stroke: float | str | None = None,
+        rotation_deg: float | str | None = None,
+        construction: bool = False,
+    ) -> dict[str, Any]:
+        """Append text as closed, extrudable profiles from the built-in font.
+
+        ``height`` is the cap height, ``stroke`` the line width (default
+        ``height/8``), ``origin`` the lower-left baseline. Lowercase maps to
+        the uppercase drawing alphabet.
+        """
+        return self._request(
+            "add_sketch_text",
+            doc=doc,
+            sketch=sketch,
+            text=text,
+            origin=list(origin),
+            height=height,
+            stroke=stroke,
+            rotation_deg=rotation_deg,
+            construction=construction,
+        )
+
+    def sketch_fillet(
+        self,
+        doc: int,
+        sketch: int,
+        at: tuple[float | str, float | str],
+        radius: float | str,
+    ) -> dict[str, Any]:
+        """Round the corner of two lines at ``at`` (the shared endpoint)."""
+        return self._request(
+            "sketch_fillet", doc=doc, sketch=sketch, at=list(at), radius=radius
+        )
+
+    def sketch_chamfer(
+        self,
+        doc: int,
+        sketch: int,
+        at: tuple[float | str, float | str],
+        distance: float | str,
+    ) -> dict[str, Any]:
+        """Bevel the corner of two lines at ``at``."""
+        return self._request(
+            "sketch_chamfer", doc=doc, sketch=sketch, at=list(at), distance=distance
+        )
+
+    def sketch_pattern(
+        self,
+        doc: int,
+        sketch: int,
+        elements: list[int],
+        kind: str,
+        direction: tuple[float | str, float | str] | None = None,
+        spacing: float | str | None = None,
+        center: tuple[float | str, float | str] | None = None,
+        angle_deg: float | str | None = None,
+        count: float | str = 2,
+    ) -> dict[str, Any]:
+        """Repeat sketch elements in 2D.
+
+        ``kind="linear"`` needs ``direction`` + ``spacing``;
+        ``kind="circular"`` needs ``angle_deg`` and optionally ``center``.
+        ``count`` includes the originals.
+        """
+        if kind == "linear":
+            spec: dict[str, Any] = {
+                "kind": "linear",
+                "direction": list(direction or (1, 0)),
+                "spacing": spacing if spacing is not None else 10,
+                "count": count,
+            }
+        elif kind == "circular":
+            spec = {"kind": "circular", "angle_deg": angle_deg if angle_deg is not None else 360, "count": count}
+            if center is not None:
+                spec["center"] = list(center)
+        else:
+            raise ValueError("sketch_pattern kind must be 'linear' or 'circular'")
+        return self._request(
+            "sketch_pattern", doc=doc, sketch=sketch, elements=list(elements), kind=spec
+        )
+
+    def sketch_boolean(
+        self,
+        doc: int,
+        op: str,
+        sketches: list[int],
+        name: str | None = None,
+    ) -> dict[str, Any]:
+        """Boolean the closed regions of two or more coplanar sketches.
+
+        Returns a new sketch of polyline loops; ``difference`` keeps the first
+        sketch's region.
+        """
+        return self._request(
+            "sketch_boolean", doc=doc, op=op, sketches=list(sketches), name=name
+        )
+
     def constrain(
         self,
         doc: int,
@@ -1846,6 +2003,90 @@ class Wright:
             countersink_angle_deg=countersink_angle_deg, segments=segments,
         )
 
+
+    def split(
+        self,
+        doc: int,
+        entity: int,
+        plane: Any = "xy",
+        name: str | None = None,
+        color: tuple[float, float, float, float] | None = None,
+    ) -> dict[str, Any]:
+        """Split a solid with a plane.
+
+        The source keeps the id and becomes the positive-side half; a new
+        entity holds the negative side. ``plane`` accepts the same forms as
+        :meth:`mirror`.
+        """
+        return self._request(
+            "split", doc=doc, entity=entity, plane=_mirror_plane_payload(plane),
+            name=name, color=color,
+        )
+
+    def offset_solid(self, doc: int, entity: int, distance: float | str) -> dict[str, Any]:
+        """Offset a solid's surface: positive grows, negative shrinks (in place)."""
+        return self._request("offset_solid", doc=doc, entity=entity, distance=distance)
+
+    def thicken(
+        self,
+        doc: int,
+        sketch: int,
+        thickness: float | str,
+        name: str | None = None,
+        color: tuple[float, float, float, float] | None = None,
+    ) -> dict[str, Any]:
+        """Thicken a closed sketch profile into a thin solid."""
+        return self._request(
+            "thicken", doc=doc, sketch=sketch, thickness=thickness, name=name, color=color
+        )
+
+    def draft(
+        self,
+        doc: int,
+        entity: int,
+        angle_deg: float | str,
+        plane: Any = "xy",
+    ) -> dict[str, Any]:
+        """Draft a solid's walls about a neutral plane, in place.
+
+        The plane's normal is the pull direction; its origin is the neutral
+        height. Negative angles taper inward, positive angles outward.
+        """
+        return self._request(
+            "draft", doc=doc, entity=entity, angle_deg=angle_deg,
+            plane=_work_plane_payload(plane),
+        )
+
+    def rib(
+        self,
+        doc: int,
+        sketch: int,
+        thickness: float | str,
+        distance: float | str,
+        entity: int | None = None,
+        name: str | None = None,
+        color: tuple[float, float, float, float] | None = None,
+    ) -> dict[str, Any]:
+        """Build a thin rib from a sketch's lines/curves (optionally unioned)."""
+        return self._request(
+            "rib", doc=doc, sketch=sketch, thickness=thickness, distance=distance,
+            entity=entity, name=name, color=color,
+        )
+
+    def emboss(
+        self,
+        doc: int,
+        entity: int,
+        sketch: int,
+        height: float | str,
+        engrave: bool = False,
+    ) -> dict[str, Any]:
+        """Emboss (union) or engrave (subtract) a sketch profile on a solid."""
+        return self._request(
+            "emboss", doc=doc, entity=entity, sketch=sketch, height=height,
+            engrave=engrave,
+        )
+
     def sweep(
         self,
         doc: int,
@@ -1854,6 +2095,8 @@ class Wright:
         segments: int | None = None,
         name: str | None = None,
         color: tuple[float, float, float, float] | None = None,
+        twist_deg: float | str | None = None,
+        scale_end: float | str | None = None,
     ) -> dict[str, Any]:
         """Sweep a closed sketch profile along a 3D path.
 
@@ -1866,6 +2109,7 @@ class Wright:
         return self._request(
             "sweep", doc=doc, sketch=sketch, path=_sweep_path_payload(path),
             segments=segments, name=name, color=color,
+            twist_deg=twist_deg, scale_end=scale_end,
         )
 
     def loft(
@@ -1878,9 +2122,10 @@ class Wright:
     ) -> dict[str, Any]:
         """Loft a solid through two or more closed sketch profiles.
 
-        Each sketch must have one closed outer loop (holes are not lofted).
-        Profiles are resampled to a common vertex count and aligned, so a
-        square lofts smoothly into a circle. Profiles may sit on different
+        Each sketch may have one or more outer loops and holes, as long as
+        every profile has the same structure. Profiles are resampled to a
+        common vertex count and aligned, so a square lofts smoothly into a
+        circle and a bored tube stays a tube. Profiles may sit on different
         planes; place them with ``add_sketch(plane=..., offset=...)``.
         """
         return self._request(

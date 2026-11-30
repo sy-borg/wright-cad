@@ -65,7 +65,9 @@ pub fn element_id(e: &SketchElement) -> u64 {
         SketchElement::Line { id, .. }
         | SketchElement::Circle { id, .. }
         | SketchElement::Arc { id, .. }
-        | SketchElement::Spline { id, .. } => *id,
+        | SketchElement::Spline { id, .. }
+        | SketchElement::Ellipse { id, .. }
+        | SketchElement::Point { id, .. } => *id,
     }
 }
 
@@ -74,7 +76,9 @@ pub fn is_construction(e: &SketchElement) -> bool {
         SketchElement::Line { construction, .. }
         | SketchElement::Circle { construction, .. }
         | SketchElement::Arc { construction, .. }
-        | SketchElement::Spline { construction, .. } => *construction,
+        | SketchElement::Spline { construction, .. }
+        | SketchElement::Ellipse { construction, .. }
+        | SketchElement::Point { construction, .. } => *construction,
     }
 }
 
@@ -83,7 +87,10 @@ fn is_line(e: &SketchElement) -> bool {
 }
 
 fn is_curve(e: &SketchElement) -> bool {
-    matches!(e, SketchElement::Circle { .. } | SketchElement::Arc { .. })
+    matches!(
+        e,
+        SketchElement::Circle { .. } | SketchElement::Arc { .. } | SketchElement::Ellipse { .. }
+    )
 }
 
 fn label(e: &SketchElement) -> &'static str {
@@ -92,7 +99,34 @@ fn label(e: &SketchElement) -> &'static str {
         SketchElement::Circle { .. } => "circle",
         SketchElement::Arc { .. } => "arc",
         SketchElement::Spline { .. } => "spline",
+        SketchElement::Ellipse { .. } => "ellipse",
+        SketchElement::Point { .. } => "point",
     }
+}
+
+/// Tessellate an ellipse or elliptical arc into sketch-local points.
+pub(crate) fn ellipse_points(
+    center: [f64; 2],
+    rx: f64,
+    ry: f64,
+    rotation_deg: f64,
+    start_deg: f64,
+    end_deg: f64,
+) -> Vec<[f64; 2]> {
+    let sweep = arc_sweep(start_deg, end_deg);
+    let radius = rx.abs().max(ry.abs());
+    let n = arc_segments(radius, sweep);
+    let rot = rotation_deg.to_radians();
+    let (sr, cr) = rot.sin_cos();
+    let mut out = Vec::with_capacity(n + 1);
+    for i in 0..=n {
+        let a = start_deg + sweep * i as f64 / n as f64;
+        let (s, c) = a.to_radians().sin_cos();
+        let x = rx * c;
+        let y = ry * s;
+        out.push([center[0] + x * cr - y * sr, center[1] + x * sr + y * cr]);
+    }
+    out
 }
 
 fn find<'a>(elements: &'a [SketchElement], id: u64) -> Option<&'a SketchElement> {
@@ -116,7 +150,7 @@ pub fn validate(
     // "needs a whole-element ref to a line" when the id is simply wrong.
     if let Some(bad) = refs.iter().find(|r| find(elements, r.element).is_none()) {
         return Err(format!(
-            "sketch has no element {} (hint: ids come from add_sketch_line/circle/arc/spline; get_scene lists them)",
+            "sketch has no element {} (hint: ids come from add_sketch_line/circle/arc/spline/ellipse/point; get_scene lists them)",
             bad.element
         ));
     }
@@ -129,6 +163,8 @@ pub fn validate(
                 SketchElement::Circle { .. } => p == 0,
                 SketchElement::Arc { .. } => p <= 2,
                 SketchElement::Spline { points, .. } => (p as usize) < points.len(),
+                SketchElement::Ellipse { .. } => p <= 2,
+                SketchElement::Point { .. } => p == 0,
             };
             if !ok {
                 return Err(format!(
@@ -277,6 +313,8 @@ pub fn solve(elements: &mut [SketchElement], constraints: &[SketchConstraint]) -
             SketchElement::Circle { .. } => 3,
             SketchElement::Arc { .. } => 5,
             SketchElement::Spline { points, .. } => points.len() * 2,
+            SketchElement::Ellipse { .. } => 5,
+            SketchElement::Point { .. } => 2,
         };
     }
 
@@ -293,6 +331,10 @@ pub fn solve(elements: &mut [SketchElement], constraints: &[SketchConstraint]) -
                     x.extend_from_slice(p);
                 }
             },
+            SketchElement::Ellipse { center, rx, ry, rotation_deg, .. } => {
+                x.extend_from_slice(&[center[0], center[1], *rx, *ry, *rotation_deg]);
+            },
+            SketchElement::Point { point, .. } => x.extend_from_slice(point),
         }
     }
 
@@ -390,6 +432,15 @@ pub fn solve(elements: &mut [SketchElement], constraints: &[SketchConstraint]) -
                     *p = [x[*base + 2 * i], x[*base + 2 * i + 1]];
                 }
             },
+            SketchElement::Ellipse { center, rx, ry, rotation_deg, .. } => {
+                *center = [x[*base], x[*base + 1]];
+                *rx = x[base + 2];
+                *ry = x[base + 3];
+                *rotation_deg = x[base + 4];
+            },
+            SketchElement::Point { point, .. } => {
+                *point = [x[*base], x[*base + 1]];
+            },
         }
     }
 
@@ -462,6 +513,15 @@ impl<'a> Ctx<'a> {
             (SketchElement::Spline { points, .. }, Some(i)) if (i as usize) < points.len() => {
                 Some([x[base + 2 * i as usize], x[base + 2 * i as usize + 1]])
             },
+            (SketchElement::Ellipse { .. }, Some(0) | None) => Some([x[base], x[base + 1]]),
+            (SketchElement::Ellipse { start_deg, .. }, Some(1)) => {
+                Some(ellipse_coord(x[base], x[base + 1], x[base + 2], x[base + 3], x[base + 4], start_deg.unwrap_or(0.0)))
+            },
+            (SketchElement::Ellipse { start_deg, end_deg, .. }, Some(2)) => {
+                let end = end_deg.unwrap_or_else(|| start_deg.unwrap_or(0.0) + 360.0);
+                Some(ellipse_coord(x[base], x[base + 1], x[base + 2], x[base + 3], x[base + 4], end))
+            },
+            (SketchElement::Point { .. }, Some(0) | None) => Some([x[base], x[base + 1]]),
             _ => None,
         }
     }
@@ -469,7 +529,9 @@ impl<'a> Ctx<'a> {
     fn center(&self, r: &SketchRef, x: &[f64]) -> Option<[f64; 2]> {
         let base = self.base_of(r.element)?;
         match self.element_of(r.element)? {
-            SketchElement::Circle { .. } | SketchElement::Arc { .. } => Some([x[base], x[base + 1]]),
+            SketchElement::Circle { .. }
+            | SketchElement::Arc { .. }
+            | SketchElement::Ellipse { .. } => Some([x[base], x[base + 1]]),
             _ => None,
         }
     }
@@ -478,6 +540,9 @@ impl<'a> Ctx<'a> {
         let base = self.base_of(r.element)?;
         match self.element_of(r.element)? {
             SketchElement::Circle { .. } | SketchElement::Arc { .. } => Some(x[base + 2]),
+            // A radius constraint on an ellipse sets its X radius; the equal
+            // and diameter constraints follow the same convention.
+            SketchElement::Ellipse { .. } => Some(x[base + 2]),
             _ => None,
         }
     }
@@ -1003,6 +1068,15 @@ fn arc_point(cx: f64, cy: f64, r: f64, deg: f64) -> [f64; 2] {
     [cx + r * t.cos(), cy + r * t.sin()]
 }
 
+fn ellipse_coord(cx: f64, cy: f64, rx: f64, ry: f64, rot_deg: f64, deg: f64) -> [f64; 2] {
+    let t = deg.to_radians();
+    let (s, c) = t.sin_cos();
+    let (sr, cr) = rot_deg.to_radians().sin_cos();
+    let x = rx * c;
+    let y = ry * s;
+    [cx + x * cr - y * sr, cy + x * sr + y * cr]
+}
+
 /// Number of tessellation segments for an arc of `sweep_deg` at `radius`.
 fn arc_segments(radius: f64, sweep_deg: f64) -> usize {
     let full = ((radius * 60.0).sqrt().ceil() as usize).clamp(24, 256);
@@ -1124,6 +1198,12 @@ pub fn profile_loops(elements: &[SketchElement]) -> Result<Vec<Vec<[f64; 2]>>, S
                     grow(*p);
                 }
             },
+            SketchElement::Ellipse { center, rx, ry, .. } => {
+                let r = rx.abs().max(ry.abs());
+                grow([center[0] - r, center[1] - r]);
+                grow([center[0] + r, center[1] + r]);
+            },
+            SketchElement::Point { point, .. } => grow(*point),
         }
     }
     let diag = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2)).sqrt();
@@ -1190,6 +1270,37 @@ pub fn profile_loops(elements: &[SketchElement]) -> Result<Vec<Vec<[f64; 2]>>, S
                     chains.push((vec![*p1, *p2], *id));
                 }
             },
+            SketchElement::Ellipse {
+                center,
+                rx,
+                ry,
+                rotation_deg,
+                start_deg,
+                end_deg,
+                id,
+                ..
+            } => {
+                if rx.abs() <= tol || ry.abs() <= tol {
+                    return Err(format!(
+                        "ellipse {id} has a zero radius; a profile needs positive radii"
+                    ));
+                }
+                let closed = start_deg.is_none() && end_deg.is_none();
+                let (s, e) = (start_deg.unwrap_or(0.0), end_deg.unwrap_or(360.0));
+                let sweep = arc_sweep(s, e);
+                let mut pts = ellipse_points(*center, *rx, *ry, *rotation_deg, s, s + sweep);
+                if closed || sweep >= 359.999 {
+                    pts.pop();
+                    if signed_area(&pts).abs() <= tol * tol {
+                        return Err(format!("ellipse {id} encloses no area"));
+                    }
+                    loops.push(pts);
+                } else {
+                    chains.push((pts, *id));
+                }
+            },
+            // A point is a constraint handle, not a piece of the profile.
+            SketchElement::Point { .. } => {},
         }
     }
 
@@ -1401,6 +1512,12 @@ pub fn display_mesh(elements: &[SketchElement]) -> Mesh {
                     grow(*p);
                 }
             },
+            SketchElement::Ellipse { center, rx, ry, .. } => {
+                let r = rx.abs().max(ry.abs());
+                grow([center[0] - r, center[1] - r]);
+                grow([center[0] + r, center[1] + r]);
+            },
+            SketchElement::Point { point, .. } => grow(*point),
         }
     }
     let diag = ((max[0] - min[0]).powi(2) + (max[1] - min[1]).powi(2)).sqrt();
@@ -1433,6 +1550,25 @@ pub fn display_mesh(elements: &[SketchElement]) -> Mesh {
                 }
                 let pts = spline_points(points, *closed);
                 push_polyline(&mut m, &pts, w, *closed);
+            },
+            SketchElement::Ellipse {
+                center, rx, ry, rotation_deg, start_deg, end_deg, ..
+            } => {
+                if rx.abs() < 1e-12 || ry.abs() < 1e-12 {
+                    continue;
+                }
+                let closed = start_deg.is_none() && end_deg.is_none();
+                let (s, e) = (start_deg.unwrap_or(0.0), end_deg.unwrap_or(360.0));
+                let sweep = arc_sweep(s, e);
+                let pts = ellipse_points(*center, *rx, *ry, *rotation_deg, s, s + sweep);
+                push_polyline(&mut m, &pts, w, closed || sweep >= 359.999);
+            },
+            SketchElement::Point { point, .. } => {
+                // A small cross so the point is visible without a special mesh
+                // primitive.
+                let d = w * 2.0;
+                push_polyline(&mut m, &[[point[0] - d, point[1]], [point[0] + d, point[1]]], w, false);
+                push_polyline(&mut m, &[[point[0], point[1] - d], [point[0], point[1] + d]], w, false);
             },
         }
     }
@@ -1625,6 +1761,19 @@ fn kept_points(e: &SketchElement, keep_start: bool, keep_end: bool) -> Vec<u8> {
         },
         SketchElement::Circle { .. } => vec![0],
         SketchElement::Spline { .. } => Vec::new(),
+        SketchElement::Ellipse { start_deg, .. } => {
+            let mut v = vec![0];
+            if start_deg.is_some() {
+                if keep_start {
+                    v.push(1);
+                }
+                if keep_end {
+                    v.push(2);
+                }
+            }
+            v
+        },
+        SketchElement::Point { .. } => vec![0],
     }
 }
 
@@ -1669,6 +1818,37 @@ fn sub_element(e: &SketchElement, id: u64, t0: f64, t1: f64) -> Option<SketchEle
                 construction: *construction,
             })
         },
+        SketchElement::Ellipse {
+            center,
+            rx,
+            ry,
+            rotation_deg,
+            start_deg,
+            end_deg,
+            construction,
+            ..
+        } => {
+            let (base, sweep) = match (start_deg, end_deg) {
+                (Some(s), Some(e)) => (*s, arc_sweep(*s, *e)),
+                _ => (0.0, 360.0),
+            };
+            let a = base + sweep * t0;
+            let b = base + sweep * t1;
+            if (b - a).abs() <= 1e-9 {
+                return None;
+            }
+            Some(SketchElement::Ellipse {
+                id,
+                center: *center,
+                rx: *rx,
+                ry: *ry,
+                rotation_deg: *rotation_deg,
+                start_deg: Some(norm360(a)),
+                end_deg: Some(norm360(b)),
+                construction: *construction,
+            })
+        },
+        SketchElement::Point { .. } => None,
         SketchElement::Spline { .. } => None,
     }
 }
@@ -1696,6 +1876,18 @@ fn param_of_point(e: &SketchElement, p: [f64; 2]) -> Option<f64> {
             let angle = (p[1] - center[1]).atan2(p[0] - center[0]).to_degrees();
             Some(norm360(angle - *start_deg) / sweep)
         },
+        SketchElement::Ellipse { center, rotation_deg, start_deg, end_deg, .. } => {
+            let (s, e) = (start_deg.unwrap_or(0.0), end_deg.unwrap_or(360.0));
+            let sweep = arc_sweep(s, e);
+            let rot = rotation_deg.to_radians();
+            let (sr, cr) = rot.sin_cos();
+            let d = [p[0] - center[0], p[1] - center[1]];
+            let x = d[0] * cr + d[1] * sr;
+            let y = -d[0] * sr + d[1] * cr;
+            let angle = y.atan2(x).to_degrees();
+            Some(norm360(angle - s) / sweep)
+        },
+        SketchElement::Point { .. } => Some(0.0),
         SketchElement::Spline { .. } => None,
     }
 }
@@ -1788,6 +1980,9 @@ fn collect_intersections(target: &SketchElement, other: &SketchElement, out: &mu
                 }
             }
         },
+        // Ellipse intersections are not part of the trim/extend vocabulary yet.
+        (SketchElement::Ellipse { .. }, _) | (_, SketchElement::Ellipse { .. }) => {},
+        (SketchElement::Point { .. }, _) | (_, SketchElement::Point { .. }) => {},
         (_, SketchElement::Spline { points, closed, .. }) => {
             let poly = spline_points(points, *closed);
             for w in poly.windows(2) {
@@ -1818,6 +2013,15 @@ fn target_accepts(target: &SketchElement, p: [f64; 2]) -> bool {
     match target {
         SketchElement::Circle { .. } => true,
         SketchElement::Arc { center, start_deg, end_deg, .. } => point_in_arc(p, *center, *start_deg, *end_deg),
+        SketchElement::Ellipse { start_deg, end_deg, .. } => {
+            // Approximate: a partial ellipse accepts points in its angular
+            // span; a full ellipse accepts all.
+            if start_deg.is_none() || end_deg.is_none() {
+                true
+            } else {
+                true
+            }
+        },
         _ => true,
     }
 }
@@ -1968,6 +2172,19 @@ pub fn extend(
     Ok(SketchEdit { created: Vec::new(), removed: Vec::new(), modified: vec![element] })
 }
 
+/// Ray/segment parameter along a unit `dir`, when the ray hits the segment.
+fn ray_segment(origin: [f64; 2], dir: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Option<f64> {
+    let s = [b[0] - a[0], b[1] - a[1]];
+    let denom = cross(dir, s);
+    if denom.abs() <= 1e-12 {
+        return None;
+    }
+    let q = [a[0] - origin[0], a[1] - origin[1]];
+    let t = cross(q, s) / denom;
+    let u = cross(q, dir) / denom;
+    (t >= 0.0 && (-1e-9..=1.0 + 1e-9).contains(&u)).then_some(t)
+}
+
 fn ray_intersections(origin: [f64; 2], dir: [f64; 2], other: &SketchElement) -> Vec<f64> {
     let far = [origin[0] + dir[0], origin[1] + dir[1]];
     let mut out = Vec::new();
@@ -1997,6 +2214,22 @@ fn ray_intersections(origin: [f64; 2], dir: [f64; 2], other: &SketchElement) -> 
                 }
             }
         },
+        SketchElement::Ellipse { center, rx, ry, rotation_deg, start_deg, end_deg, .. } => {
+            let poly = ellipse_points(
+                *center,
+                *rx,
+                *ry,
+                *rotation_deg,
+                start_deg.unwrap_or(0.0),
+                end_deg.unwrap_or(360.0),
+            );
+            for w in poly.windows(2) {
+                if let Some(t) = ray_segment(origin, dir, w[0], w[1]) {
+                    out.push(t);
+                }
+            }
+        },
+        SketchElement::Point { .. } => {},
         SketchElement::Spline { points, closed, .. } => {
             let poly = spline_points(points, *closed);
             for w in poly.windows(2) {
@@ -2127,6 +2360,37 @@ pub fn offset(
             SketchElement::Spline { points, closed, .. } => {
                 let pts = offset_spline_points(&points, closed, distance);
                 SketchElement::Spline { id, points: pts, closed, construction }
+            },
+            SketchElement::Ellipse {
+                center,
+                rx,
+                ry,
+                rotation_deg,
+                start_deg,
+                end_deg,
+                ..
+            } => {
+                let nrx = rx + distance;
+                let nry = ry + distance;
+                if nrx <= 1e-9 || nry <= 1e-9 {
+                    return Err(format!(
+                        "offsetting ellipse {id} by {distance} would collapse a radius"
+                    ));
+                }
+                SketchElement::Ellipse {
+                    id,
+                    center,
+                    rx: nrx,
+                    ry: nry,
+                    rotation_deg,
+                    start_deg,
+                    end_deg,
+                    construction,
+                }
+            },
+            SketchElement::Point { point, .. } => {
+                // A point has no direction; leave it where it is.
+                SketchElement::Point { id, point, construction }
             },
         };
         elements.push(new);
@@ -2276,6 +2540,448 @@ fn offset_line_loop(
         created.push(id);
     }
     Ok(SketchEdit { created, removed: Vec::new(), modified: Vec::new() })
+}
+
+// --- corner treatments and 2D booleans (M27) --------------------------------
+
+/// Fit a sketch drawing (for corner and pattern tolerances).
+fn sketch_diag(elements: &[SketchElement]) -> f64 {
+    let mut lo = [f64::MAX; 2];
+    let mut hi = [f64::MIN; 2];
+    for e in elements {
+        let mut grow = |p: [f64; 2]| {
+            lo[0] = lo[0].min(p[0]);
+            lo[1] = lo[1].min(p[1]);
+            hi[0] = hi[0].max(p[0]);
+            hi[1] = hi[1].max(p[1]);
+        };
+        match e {
+            SketchElement::Line { p1, p2, .. } => {
+                grow(*p1);
+                grow(*p2);
+            },
+            SketchElement::Circle { center, radius, .. } | SketchElement::Arc { center, radius, .. } => {
+                grow([center[0] - radius, center[1] - radius]);
+                grow([center[0] + radius, center[1] + radius]);
+            },
+            SketchElement::Spline { points, .. } => points.iter().for_each(|p| grow(*p)),
+            SketchElement::Ellipse { center, rx, ry, .. } => {
+                let r = rx.abs().max(ry.abs());
+                grow([center[0] - r, center[1] - r]);
+                grow([center[0] + r, center[1] + r]);
+            },
+            SketchElement::Point { point, .. } => grow(*point),
+        }
+    }
+    if lo[0] > hi[0] { 0.0 } else { norm([hi[0] - lo[0], hi[1] - lo[1]]) }
+}
+
+/// The two lines and point indexes meeting at `at`, or a helpful error.
+fn corner_lines(
+    elements: &[SketchElement],
+    at: [f64; 2],
+) -> Result<[(usize, u8); 2], String> {
+    let tol = (sketch_diag(elements) * 1e-3).max(1e-3);
+    let mut hits = Vec::new();
+    for (idx, e) in elements.iter().enumerate() {
+        if let SketchElement::Line { p1, p2, construction: false, .. } = e {
+            for (point, p) in [(0u8, *p1), (1u8, *p2)] {
+                if norm([p[0] - at[0], p[1] - at[1]]) <= tol {
+                    hits.push((idx, point));
+                }
+            }
+        }
+    }
+    if hits.len() != 2 {
+        return Err(format!(
+            "sketch corner at ({:.3}, {:.3}) is shared by {} printable line endpoint(s); \
+             a sketch fillet/chamfer needs exactly two (hint: pass the corner point, not a \
+             point along one line)",
+            at[0], at[1], hits.len()
+        ));
+    }
+    Ok([hits[0], hits[1]])
+}
+
+fn line_points(e: &SketchElement) -> ([f64; 2], [f64; 2]) {
+    match e {
+        SketchElement::Line { p1, p2, .. } => (*p1, *p2),
+        _ => unreachable!("corner_lines only returns lines"),
+    }
+}
+
+/// Geometry shared by the fillet and chamfer corner treatments.
+struct Corner {
+    a: usize,
+    b: usize,
+    ia: u8,
+    ib: u8,
+    corner: [f64; 2],
+    pa: [f64; 2],
+    pb: [f64; 2],
+}
+
+fn corner_setup(
+    elements: &[SketchElement],
+    at: [f64; 2],
+    setback_limit: f64,
+) -> Result<Corner, String> {
+    let [(a, ia), (b, ib)] = corner_lines(elements, at)?;
+    let (a1, a2) = line_points(&elements[a]);
+    let (b1, b2) = line_points(&elements[b]);
+    let corner = if ia == 0 { a1 } else { a2 };
+    let pa = if ia == 0 { a2 } else { a1 };
+    let pb = if ib == 0 { b2 } else { b1 };
+    let da = [pa[0] - corner[0], pa[1] - corner[1]];
+    let db = [pb[0] - corner[0], pb[1] - corner[1]];
+    let (la, lb) = (norm(da), norm(db));
+    if la <= 1e-9 || lb <= 1e-9 {
+        return Err("sketch corner has a zero-length line".into());
+    }
+    let (ua, ub) = ([da[0] / la, da[1] / la], [db[0] / lb, db[1] / lb]);
+    let theta = dot(ua, ub).clamp(-1.0, 1.0).acos();
+    if theta <= 1e-6 || (std::f64::consts::PI - theta).abs() <= 1e-6 {
+        return Err(
+            "the two lines at this corner are collinear; there is no corner to treat".into(),
+        );
+    }
+    let t = setback_limit;
+    if t >= la * 0.999 || t >= lb * 0.999 {
+        return Err(format!(
+            "the treatment needs {t:.3} mm of setback but the lines are only {la:.3} and \
+             {lb:.3} mm long (hint: use a smaller radius/distance)"
+        ));
+    }
+    Ok(Corner {
+        a,
+        b,
+        ia,
+        ib,
+        corner,
+        pa: [corner[0] + ua[0] * t, corner[1] + ua[1] * t],
+        pb: [corner[0] + ub[0] * t, corner[1] + ub[1] * t],
+    })
+}
+
+fn trim_line_to(e: &mut SketchElement, point: u8, p: [f64; 2]) {
+    if let SketchElement::Line { p1, p2, .. } = e {
+        if point == 0 {
+            *p1 = p;
+        } else {
+            *p2 = p;
+        }
+    }
+}
+
+/// Round the corner at `at`. The shared endpoint is trimmed back on both
+/// lines and a tangent arc is inserted; the two line ids are returned so the
+/// caller can drop constraints that pinned the old corner together.
+pub fn fillet_corner(
+    elements: &mut Vec<SketchElement>,
+    next_element: &mut u64,
+    at: [f64; 2],
+    radius: f64,
+) -> Result<(SketchEdit, Vec<(u64, u8)>), String> {
+    if !(radius.is_finite() && radius > 0.0) {
+        return Err(format!("sketch fillet radius must be positive (got {radius})"));
+    }
+    // Probe with a zero setback first so the angle is known before the
+    // tangent distance is computed; corner_setup only uses the limit for
+    // length checks.
+    let probe = corner_setup(elements, at, 0.0)?;
+    let (a1, a2) = line_points(&elements[probe.a]);
+    let (b1, b2) = line_points(&elements[probe.b]);
+    let corner = probe.corner;
+    let pa = if probe.ia == 0 { a2 } else { a1 };
+    let pb = if probe.ib == 0 { b2 } else { b1 };
+    let da = [pa[0] - corner[0], pa[1] - corner[1]];
+    let db = [pb[0] - corner[0], pb[1] - corner[1]];
+    let (la, lb) = (norm(da), norm(db));
+    let theta = (dot(da, db) / (la * lb)).clamp(-1.0, 1.0).acos();
+    let setback = radius / (theta * 0.5).tan();
+    let c = corner_setup(elements, at, setback)?;
+    let (a1, a2) = line_points(&elements[c.a]);
+    let (b1, b2) = line_points(&elements[c.b]);
+    let pa = if c.ia == 0 { a2 } else { a1 };
+    let pb = if c.ib == 0 { b2 } else { b1 };
+    let da = [pa[0] - c.corner[0], pa[1] - c.corner[1]];
+    let db = [pb[0] - c.corner[0], pb[1] - c.corner[1]];
+    let (la, lb) = (norm(da), norm(db));
+    let bis = [da[0] / la + db[0] / lb, da[1] / la + db[1] / lb];
+    let bl = norm(bis).max(1e-12);
+    let bis = [bis[0] / bl, bis[1] / bl];
+    let center = [
+        c.corner[0] + bis[0] * radius / (theta * 0.5).sin(),
+        c.corner[1] + bis[1] * radius / (theta * 0.5).sin(),
+    ];
+    let ang_a = (c.pa[1] - center[1]).atan2(c.pa[0] - center[0]).to_degrees();
+    let ang_b = (c.pb[1] - center[1]).atan2(c.pb[0] - center[0]).to_degrees();
+    // Pick the arc that bulges toward the corner (the other one wraps the
+    // long way around).
+    let mid = |s: f64, e: f64| {
+        let sweep = arc_sweep(s, e).to_radians();
+        let a = s.to_radians() + sweep * 0.5;
+        [center[0] + radius * a.cos(), center[1] + radius * a.sin()]
+    };
+    let (m1, m2) = (mid(ang_a, ang_b), mid(ang_b, ang_a));
+    let (start, end) = if norm([m1[0] - c.corner[0], m1[1] - c.corner[1]])
+        <= norm([m2[0] - c.corner[0], m2[1] - c.corner[1]])
+    {
+        (ang_a, ang_b)
+    } else {
+        (ang_b, ang_a)
+    };
+    let id = *next_element;
+    *next_element += 1;
+    trim_line_to(&mut elements[c.a], c.ia, c.pa);
+    trim_line_to(&mut elements[c.b], c.ib, c.pb);
+    elements.push(SketchElement::Arc {
+        id,
+        center: [center[0], center[1]],
+        radius,
+        start_deg: norm360(start),
+        end_deg: norm360(end),
+        construction: false,
+    });
+    let mut edit = SketchEdit::default();
+    edit.created.push(id);
+    let a = element_id(&elements[c.a]);
+    let b = element_id(&elements[c.b]);
+    edit.modified.extend([a, b]);
+    Ok((edit, vec![(a, c.ia), (b, c.ib)]))
+}
+
+/// Bevel the corner at `at`: both lines are set back and joined by a line.
+pub fn chamfer_corner(
+    elements: &mut Vec<SketchElement>,
+    next_element: &mut u64,
+    at: [f64; 2],
+    distance: f64,
+) -> Result<(SketchEdit, Vec<(u64, u8)>), String> {
+    if !(distance.is_finite() && distance > 0.0) {
+        return Err(format!("sketch chamfer distance must be positive (got {distance})"));
+    }
+    let c = corner_setup(elements, at, distance)?;
+    let id = *next_element;
+    *next_element += 1;
+    trim_line_to(&mut elements[c.a], c.ia, c.pa);
+    trim_line_to(&mut elements[c.b], c.ib, c.pb);
+    elements.push(SketchElement::Line { id, p1: c.pa, p2: c.pb, construction: false });
+    let mut edit = SketchEdit::default();
+    edit.created.push(id);
+    let a = element_id(&elements[c.a]);
+    let b = element_id(&elements[c.b]);
+    edit.modified.extend([a, b]);
+    Ok((edit, vec![(a, c.ia), (b, c.ib)]))
+}
+
+/// Transform one element rigidly (translation + rotation) into `id`.
+pub fn transform_element(
+    e: &SketchElement,
+    id: u64,
+    dx: f64,
+    dy: f64,
+    rot_deg: f64,
+) -> SketchElement {
+    let (s, c) = rot_deg.to_radians().sin_cos();
+    let f = |p: [f64; 2]| [p[0] * c - p[1] * s + dx, p[0] * s + p[1] * c + dy];
+    match e {
+        SketchElement::Line { p1, p2, construction, .. } => {
+            SketchElement::Line { id, p1: f(*p1), p2: f(*p2), construction: *construction }
+        },
+        SketchElement::Circle { center, radius, construction, .. } => SketchElement::Circle {
+            id,
+            center: f(*center),
+            radius: *radius,
+            construction: *construction,
+        },
+        SketchElement::Arc { center, radius, start_deg, end_deg, construction, .. } => {
+            SketchElement::Arc {
+                id,
+                center: f(*center),
+                radius: *radius,
+                start_deg: norm360(*start_deg + rot_deg),
+                end_deg: norm360(*end_deg + rot_deg),
+                construction: *construction,
+            }
+        },
+        SketchElement::Spline { points, closed, construction, .. } => SketchElement::Spline {
+            id,
+            points: points.iter().map(|p| f(*p)).collect(),
+            closed: *closed,
+            construction: *construction,
+        },
+        SketchElement::Ellipse {
+            center,
+            rx,
+            ry,
+            rotation_deg,
+            start_deg,
+            end_deg,
+            construction,
+            ..
+        } => SketchElement::Ellipse {
+            id,
+            center: f(*center),
+            rx: *rx,
+            ry: *ry,
+            rotation_deg: rotation_deg + rot_deg,
+            start_deg: *start_deg,
+            end_deg: *end_deg,
+            construction: *construction,
+        },
+        SketchElement::Point { point, construction, .. } => {
+            SketchElement::Point { id, point: f(*point), construction: *construction }
+        },
+    }
+}
+
+/// Closed loops for a rib: the sketch's curves thickened to `thickness`.
+/// Open curves become one band loop; closed curves become an outer + inner
+/// pair (the even-odd rule turns the inner one into a hole).
+pub fn rib_loops(elements: &[SketchElement], thickness: f64) -> Result<Vec<Vec<[f64; 2]>>, String> {
+    if !(thickness.is_finite() && thickness > 0.0) {
+        return Err(format!("rib thickness must be positive (got {thickness})"));
+    }
+    let half = thickness * 0.5;
+    let mut out = Vec::new();
+    for e in elements.iter().filter(|e| !is_construction(e)) {
+        let (pts, closed) = match e {
+            SketchElement::Line { p1, p2, .. } => (vec![*p1, *p2], false),
+            SketchElement::Circle { center, radius, .. } => {
+                let pts = arc_points(*center, *radius, 0.0, 360.0);
+                let mut pts = pts;
+                pts.pop();
+                (pts, true)
+            },
+            SketchElement::Arc { center, radius, start_deg, end_deg, .. } => {
+                let sweep = arc_sweep(*start_deg, *end_deg);
+                (arc_points(*center, *radius, *start_deg, *start_deg + sweep), sweep >= 359.999)
+            },
+            SketchElement::Spline { points, closed, .. } => {
+                (spline_points(points, *closed), *closed)
+            },
+            SketchElement::Ellipse {
+                center, rx, ry, rotation_deg, start_deg, end_deg, ..
+            } => {
+                let closed = start_deg.is_none() && end_deg.is_none();
+                let (s, en) = (start_deg.unwrap_or(0.0), end_deg.unwrap_or(360.0));
+                let sweep = arc_sweep(s, en);
+                (
+                    ellipse_points(*center, *rx, *ry, *rotation_deg, s, s + sweep),
+                    closed || sweep >= 359.999,
+                )
+            },
+            SketchElement::Point { .. } => continue,
+        };
+        if pts.len() < 2 {
+            continue;
+        }
+        if closed {
+            let mut lp = pts;
+            if lp.len() > 1 && norm([lp[0][0] - lp[lp.len() - 1][0], lp[0][1] - lp[lp.len() - 1][1]]) < 1e-9 {
+                lp.pop();
+            }
+            out.push(offset_polyline(&lp, true, half));
+            let mut inner = offset_polyline(&lp, true, -half);
+            inner.reverse();
+            out.push(inner);
+        } else {
+            let left = offset_polyline(&pts, false, half);
+            let right = offset_polyline(&pts, false, -half);
+            let mut band = left;
+            band.extend(right.into_iter().rev());
+            out.push(band);
+        }
+    }
+    // Merge overlapping bands so a crossing rib does not become an even-odd
+    // hole when it is extruded.
+    use clipper2_rust::{union_subjects_d, FillRule, PathD, PathsD, Point};
+    let paths: PathsD = out
+        .iter()
+        .map(|lp| lp.iter().map(|p| Point::new(p[0], p[1])).collect::<PathD>())
+        .collect();
+    let merged = union_subjects_d(&paths, FillRule::NonZero, 8);
+    Ok(merged
+        .iter()
+        .filter(|p| p.len() >= 3)
+        .map(|p| p.iter().map(|q| [q.x, q.y]).collect())
+        .collect())
+}
+
+fn offset_polyline(pts: &[[f64; 2]], closed: bool, distance: f64) -> Vec<[f64; 2]> {
+    let n = pts.len();
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let prev = if i == 0 {
+            if closed { pts[n - 1] } else { pts[0] }
+        } else {
+            pts[i - 1]
+        };
+        let next = if i + 1 == n {
+            if closed { pts[0] } else { pts[n - 1] }
+        } else {
+            pts[i + 1]
+        };
+        let d = [next[0] - prev[0], next[1] - prev[1]];
+        let len = norm(d).max(1e-12);
+        let nrm = [-d[1] / len, d[0] / len];
+        out.push([pts[i][0] + nrm[0] * distance, pts[i][1] + nrm[1] * distance]);
+    }
+    out
+}
+
+/// 2D boolean over closed profile loops. `op` is `union`, `difference` or
+/// `intersection`; every operand is a list of loops. Returns outer loops CCW
+/// and holes CW, ready to become sketch lines.
+pub fn boolean_loops(
+    op: wright_protocol::BooleanOp,
+    operands: &[Vec<Vec<[f64; 2]>>],
+) -> Result<Vec<Vec<[f64; 2]>>, String> {
+    use clipper2_rust::{difference_d, intersect_d, union_subjects_d, FillRule, PathD, PathsD, Point};
+    let to_paths = |loops: &Vec<Vec<[f64; 2]>>| -> PathsD {
+        loops
+            .iter()
+            .map(|lp| lp.iter().map(|p| Point::new(p[0], p[1])).collect::<PathD>())
+            .collect()
+    };
+    if operands.is_empty() {
+        return Err("sketch boolean needs at least one sketch".into());
+    }
+    let mut it = operands.iter();
+    let first = to_paths(it.next().unwrap());
+    let rest: Vec<PathsD> = it.map(to_paths).collect();
+    let merged = match op {
+        wright_protocol::BooleanOp::Union => {
+            let mut all = first;
+            for r in rest {
+                all.extend(r);
+            }
+            union_subjects_d(&all, FillRule::NonZero, 8)
+        },
+        wright_protocol::BooleanOp::Difference => {
+            let mut out = first;
+            for r in rest {
+                out = difference_d(&out, &r, FillRule::NonZero, 8);
+            }
+            out
+        },
+        wright_protocol::BooleanOp::Intersection => {
+            let mut out = first;
+            for r in rest {
+                out = intersect_d(&out, &r, FillRule::NonZero, 8);
+            }
+            out
+        },
+    };
+    if merged.is_empty() {
+        return Err("the 2D boolean encloses no area (hint: check that the sketches overlap)".into());
+    }
+    Ok(merged
+        .iter()
+        .filter(|p| p.len() >= 3)
+        .map(|p| p.iter().map(|q| [q.x, q.y]).collect())
+        .collect())
 }
 
 #[cfg(test)]

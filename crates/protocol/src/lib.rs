@@ -68,7 +68,12 @@ pub const DOCUMENT_FORMAT: &str = "wright-document";
 /// 7: M23 printability preflight. `set_material` is a new program step; an
 /// older reader would silently drop the material and the bill of materials
 /// would lose its mass and cost.
-pub const DOCUMENT_VERSION: u32 = 7;
+///
+/// 8: M27 sketch and solid vocabulary. New element kinds (ellipse, point),
+/// new sketch edits (fillet, chamfer, pattern, text, 2D boolean) and new
+/// solid commands (split, offset, thicken, draft, rib, emboss); fillet and
+/// chamfer grew optional fields. An older reader would silently drop them.
+pub const DOCUMENT_VERSION: u32 = 8;
 
 pub type DocId = u64;
 pub type EntityId = u64;
@@ -419,6 +424,14 @@ pub enum Command {
         entity: EntityId,
         /// Fillet radius (mm). May be an expression.
         radius: Scalar,
+        /// Optional radius at the far end of each selected edge, making a
+        /// variable (conical) fillet. Omit to use `radius` along the edge.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        radius_end: Option<Scalar>,
+        /// Restrict the treatment to a fraction range `[start, end]` along
+        /// each selected edge (0..1). Omit to round the whole edge.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extent: Option<[f64; 2]>,
         /// Which sharp edges to round. Omit for every sharp edge.
         #[serde(default)]
         edges: Option<EdgeFilter>,
@@ -436,8 +449,12 @@ pub enum Command {
     Chamfer {
         doc: DocId,
         entity: EntityId,
-        /// Setback along each adjacent face (mm). May be an expression.
+        /// Setback along the first adjacent face (mm). May be an expression.
         distance: Scalar,
+        /// Setback along the second face for an asymmetric bevel. Omit for
+        /// the same setback on both sides.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        distance2: Option<Scalar>,
         #[serde(default)]
         edges: Option<EdgeFilter>,
         #[serde(default)]
@@ -1371,6 +1388,104 @@ pub enum Command {
         construction: bool,
     },
 
+    /// Append an ellipse (or a partial elliptical arc) to a sketch. The
+    /// ellipse is placed by its center, radii and rotation from the local +X.
+    /// A full ellipse is a closed profile by itself; `start_deg`/`end_deg`
+    /// turn it into a conic arc whose endpoints connect like a circular arc.
+    AddSketchEllipse {
+        doc: DocId,
+        sketch: EntityId,
+        center: [Scalar; 2],
+        /// Radius along the local ellipse X axis (mm).
+        rx: Scalar,
+        /// Radius along the local ellipse Y axis (mm).
+        ry: Scalar,
+        /// Rotation of the ellipse axes from the sketch +X (degrees).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation_deg: Option<Scalar>,
+        /// Arc start (degrees, measured in the ellipse's own frame). Omit
+        /// both angles for a full ellipse.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_deg: Option<Scalar>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_deg: Option<Scalar>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        construction: bool,
+    },
+
+    /// Append a standalone point to a sketch. It carries no profile area but
+    /// participates in constraints (hole centers, symmetric marks, pattern
+    /// anchors).
+    AddSketchPoint {
+        doc: DocId,
+        sketch: EntityId,
+        point: [Scalar; 2],
+        #[serde(default, skip_serializing_if = "is_false")]
+        construction: bool,
+    },
+
+    /// Append text as closed sketch profiles using the built-in single-stroke
+    /// font, thickened to `stroke` width. The result is ordinary lines and
+    /// arcs, so it extrudes, lofts and booleans like any other drawing.
+    AddSketchText {
+        doc: DocId,
+        sketch: EntityId,
+        text: String,
+        /// Lower-left baseline point of the first glyph.
+        origin: [Scalar; 2],
+        /// Cap height (mm).
+        height: Scalar,
+        /// Stroke width (mm); default is height/8. Must be positive.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stroke: Option<Scalar>,
+        /// Baseline rotation (degrees, counter-clockwise).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation_deg: Option<Scalar>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        construction: bool,
+    },
+
+    /// Round a corner between two line segments. `at` names the shared
+    /// endpoint (within a small tolerance); the two lines are trimmed back by
+    /// the tangent distance and a tangent arc of `radius` is inserted.
+    SketchFillet {
+        doc: DocId,
+        sketch: EntityId,
+        at: [Scalar; 2],
+        radius: Scalar,
+    },
+
+    /// Replace a corner between two line segments with a straight bevel,
+    /// setting both lines back by `distance`.
+    SketchChamfer {
+        doc: DocId,
+        sketch: EntityId,
+        at: [Scalar; 2],
+        distance: Scalar,
+    },
+
+    /// Repeat sketch elements in the 2D plane, creating new elements (and
+    /// copies of constraints whose refs are all selected). Count includes the
+    /// originals.
+    SketchPattern {
+        doc: DocId,
+        sketch: EntityId,
+        elements: Vec<u64>,
+        kind: SketchPatternKind,
+    },
+
+    /// Boolean of the closed regions of two or more sketches on the same
+    /// plane. The result is a new sketch of polyline loops (session-style
+    /// output, but recorded in the program and replayed like any sketch).
+    SketchBoolean {
+        doc: DocId,
+        op: BooleanOp,
+        /// Operand sketches, in order. `difference` keeps the first.
+        sketches: Vec<EntityId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+
     /// Add a geometric/numeric constraint to a sketch and re-solve. The
     /// solver adjusts free element coordinates to satisfy all constraints;
     /// if it cannot, the constraint is still recorded and the failure is
@@ -1622,6 +1737,14 @@ pub enum Command {
         /// for a polyline (its points are the stations).
         #[serde(default)]
         segments: Option<u32>,
+        /// Total twist of the profile from the first to the last station
+        /// (degrees, signed). May be an expression.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        twist_deg: Option<Scalar>,
+        /// Profile scale at the last station (1 = constant). The profile is
+        /// interpolated linearly along the path, so a sweep can taper.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale_end: Option<Scalar>,
         #[serde(default)]
         name: Option<String>,
         #[serde(default)]
@@ -1678,6 +1801,86 @@ pub enum Command {
         name: Option<String>,
         #[serde(default)]
         color: Option<Rgba>,
+    },
+
+    /// Split a solid with a plane. The source entity keeps its id and becomes
+    /// the half on the plane's positive side; a new entity holds the negative
+    /// half. Both are ordinary solids that can be moved independently.
+    Split {
+        doc: DocId,
+        entity: EntityId,
+        plane: WorkPlane,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<Rgba>,
+    },
+
+    /// Offset a solid's surface by `distance` (mm): positive grows material,
+    /// negative shrinks it. Applied in place, like shell but both directions
+    /// are allowed. The offset is a true surface offset (least-squares vertex
+    /// displacement), so a box grows to a bigger box and a cylinder to a
+    /// bigger cylinder.
+    OffsetSolid {
+        doc: DocId,
+        entity: EntityId,
+        distance: Scalar,
+    },
+
+    /// Thicken a closed sketch profile into a thin solid of `thickness`
+    /// (mm): the same as extruding it, with the name `thicken` in program
+    /// reports. Useful for gaskets, shims and plates.
+    Thicken {
+        doc: DocId,
+        sketch: EntityId,
+        thickness: Scalar,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<Rgba>,
+    },
+
+    /// Draft the walls of a solid in place. Each vertex moves in the plane
+    /// perpendicular to `plane`'s normal by `height_above_neutral *
+    /// tan(angle)`, using the vertex normal to decide the in-plane direction.
+    /// Faces parallel to the pull direction therefore taper while the neutral
+    /// plane and faces perpendicular to it stay put.
+    Draft {
+        doc: DocId,
+        entity: EntityId,
+        angle_deg: Scalar,
+        /// Neutral plane and pull direction (default: XY at z=0, pulling +Z).
+        #[serde(default)]
+        plane: Option<WorkPlane>,
+    },
+
+    /// Build a thin rib along the lines/curves of a sketch: every printable
+    /// element is thickened to `thickness`, extruded along the sketch normal
+    /// by `distance`, and optionally unioned into `entity`.
+    Rib {
+        doc: DocId,
+        sketch: EntityId,
+        thickness: Scalar,
+        distance: Scalar,
+        /// Solid to union the rib into. Omit to keep the rib standalone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<EntityId>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<Rgba>,
+    },
+
+    /// Emboss or engrave a sketch profile on a solid in place. The profile is
+    /// extruded along the sketch normal by `height` and unioned (emboss) or
+    /// subtracted (engrave).
+    Emboss {
+        doc: DocId,
+        entity: EntityId,
+        sketch: EntityId,
+        height: Scalar,
+        #[serde(default, skip_serializing_if = "is_false")]
+        engrave: bool,
     },
 }
 
@@ -1845,6 +2048,23 @@ impl Command {
             Command::AddSketchSpline { doc, .. } => {
                 CommandMeta::modeling("add_sketch_spline", *doc)
             },
+            Command::AddSketchEllipse { doc, .. } => {
+                CommandMeta::modeling("add_sketch_ellipse", *doc)
+            },
+            Command::AddSketchPoint { doc, .. } => {
+                CommandMeta::modeling("add_sketch_point", *doc)
+            },
+            Command::AddSketchText { doc, .. } => CommandMeta::modeling("add_sketch_text", *doc),
+            Command::SketchFillet { doc, .. } => CommandMeta::modeling("sketch_fillet", *doc),
+            Command::SketchChamfer { doc, .. } => CommandMeta::modeling("sketch_chamfer", *doc),
+            Command::SketchPattern { doc, .. } => CommandMeta::modeling("sketch_pattern", *doc),
+            Command::SketchBoolean { doc, .. } => CommandMeta::modeling("sketch_boolean", *doc),
+            Command::Split { doc, .. } => CommandMeta::modeling("split", *doc),
+            Command::OffsetSolid { doc, .. } => CommandMeta::modeling("offset_solid", *doc),
+            Command::Thicken { doc, .. } => CommandMeta::modeling("thicken", *doc),
+            Command::Draft { doc, .. } => CommandMeta::modeling("draft", *doc),
+            Command::Rib { doc, .. } => CommandMeta::modeling("rib", *doc),
+            Command::Emboss { doc, .. } => CommandMeta::modeling("emboss", *doc),
             Command::Constrain { doc, .. } => CommandMeta::modeling("constrain", *doc),
             Command::RemoveConstraint { doc, .. } => {
                 CommandMeta::modeling("remove_constraint", *doc)
@@ -1973,6 +2193,19 @@ impl Command {
             | Command::AddSketchCircle { doc: d, .. }
             | Command::AddSketchArc { doc: d, .. }
             | Command::AddSketchSpline { doc: d, .. }
+            | Command::AddSketchEllipse { doc: d, .. }
+            | Command::AddSketchPoint { doc: d, .. }
+            | Command::AddSketchText { doc: d, .. }
+            | Command::SketchFillet { doc: d, .. }
+            | Command::SketchChamfer { doc: d, .. }
+            | Command::SketchPattern { doc: d, .. }
+            | Command::SketchBoolean { doc: d, .. }
+            | Command::Split { doc: d, .. }
+            | Command::OffsetSolid { doc: d, .. }
+            | Command::Thicken { doc: d, .. }
+            | Command::Draft { doc: d, .. }
+            | Command::Rib { doc: d, .. }
+            | Command::Emboss { doc: d, .. }
             | Command::Constrain { doc: d, .. }
             | Command::RemoveConstraint { doc: d, .. }
             | Command::MoveSketchPoint { doc: d, .. }
@@ -3401,6 +3634,29 @@ pub enum MirrorPlane {
     Custom { origin: SVec3, normal: [f64; 3] },
 }
 
+/// How [`Command::SketchPattern`] repeats sketch elements.
+///
+/// Wire forms:
+///
+/// ```json
+/// {"kind": "linear", "direction": [1,0], "spacing": 10, "count": 4}
+/// {"kind": "circular", "center": [0,0], "angle_deg": 90, "count": 3}
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SketchPatternKind {
+    /// Repeat along `direction` in 2D. `count` includes the original.
+    Linear { direction: [Scalar; 2], spacing: Scalar, count: Scalar },
+    /// Repeat around `center`; `angle_deg` is the total sweep (degrees).
+    /// `count` includes the original (2..=1000).
+    Circular {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        center: Option<[Scalar; 2]>,
+        angle_deg: Scalar,
+        count: Scalar,
+    },
+}
+
 /// The path a [`Command::Sweep`] follows.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -3601,6 +3857,27 @@ pub enum CommandResult {
         /// and the identity fingerprint (M20).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference: Option<ReferenceReport>,
+    },
+    /// A solid was reshaped in place by an operation that keeps the entity id
+    /// (offset, draft, emboss/engrave).
+    SolidModified {
+        doc: DocId,
+        entity: EntityId,
+        /// `offset`, `draft`, `emboss` or `engrave`.
+        operation: String,
+        /// New signed world volume (mm³).
+        volume: f64,
+        tris: usize,
+        mesh: Mesh,
+    },
+    /// A solid was split by a plane. `entity` keeps the positive half and
+    /// `other` is the new negative-side entity.
+    SolidSplit {
+        doc: DocId,
+        entity: EntityId,
+        other: EntityId,
+        volume: f64,
+        other_volume: f64,
     },
     /// Several entities created at once (linear/circular patterns and
     /// mirrors). `entities` lists the copies in creation order.
@@ -4588,6 +4865,31 @@ pub enum SketchElement {
         points: Vec<[f64; 2]>,
         #[serde(default, skip_serializing_if = "is_false")]
         closed: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        construction: bool,
+    },
+    /// Ellipse or elliptical arc. Angles are degrees in the ellipse's own
+    /// frame (before `rotation_deg`). A full ellipse (`start_deg`/`end_deg`
+    /// both absent or a 360° sweep) is a closed profile on its own; otherwise
+    /// its endpoints connect like an arc.
+    Ellipse {
+        id: u64,
+        center: [f64; 2],
+        rx: f64,
+        ry: f64,
+        #[serde(default)]
+        rotation_deg: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_deg: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_deg: Option<f64>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        construction: bool,
+    },
+    /// A standalone point: a constraint handle with no area.
+    Point {
+        id: u64,
+        point: [f64; 2],
         #[serde(default, skip_serializing_if = "is_false")]
         construction: bool,
     },

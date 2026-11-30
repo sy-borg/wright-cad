@@ -43,21 +43,44 @@ use crate::{boolean, solid, Error};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Kind {
-    Fillet(f64),
-    Chamfer(f64),
+    /// Round, optionally tapered toward the far end.
+    Fillet {
+        radius: f64,
+        /// Radius at the far endpoint (equal to `radius` for a constant
+        /// fillet).
+        radius_end: f64,
+    },
+    /// Bevel, optionally with independent setbacks on the two faces.
+    Chamfer { d1: f64, d2: f64 },
 }
 
 impl Kind {
+    pub fn fillet(radius: f64) -> Self {
+        Self::Fillet { radius, radius_end: radius }
+    }
+
+    pub fn chamfer(distance: f64) -> Self {
+        Self::Chamfer { d1: distance, d2: distance }
+    }
+
     fn size(self) -> f64 {
         match self {
-            Self::Fillet(v) | Self::Chamfer(v) => v,
+            Self::Fillet { radius, radius_end } => radius.max(radius_end),
+            Self::Chamfer { d1, d2 } => d1.max(d2),
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Fillet(_) => "fillet",
-            Self::Chamfer(_) => "chamfer",
+            Self::Fillet { .. } => "fillet",
+            Self::Chamfer { .. } => "chamfer",
+        }
+    }
+
+    fn varies(self) -> bool {
+        match self {
+            Self::Fillet { radius, radius_end } => (radius - radius_end).abs() > 1e-12,
+            Self::Chamfer { d1, d2 } => (d1 - d2).abs() > 1e-12,
         }
     }
 }
@@ -72,6 +95,7 @@ pub fn apply(
     kind: Kind,
     filter: &EdgeFilter,
     min_angle_deg: f64,
+    extent: Option<[f64; 2]>,
 ) -> Result<(Mesh, u32), Error> {
     let size = kind.size();
     if !(size > 0.0) || !size.is_finite() {
@@ -94,6 +118,14 @@ pub fn apply(
         )));
     }
 
+    // A partial treatment stops inside the edge; it must not take part in
+    // the joint/miter bookkeeping, which assumes the whole edge is treated.
+    let partial: Vec<bool> = selected
+        .iter()
+        .map(|_| extent.is_some())
+        .collect();
+    let extent = extent.map(|[a, b]| (a.clamp(0.0, 1.0), b.clamp(0.0, 1.0)));
+
     // Group the selected edges by endpoint. This does double duty: it tells
     // each edge whether another selected edge continues the treatment at an
     // endpoint (a corner the mitering step will handle), and it makes the
@@ -110,6 +142,9 @@ pub fn apply(
     };
     let mut at: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
     for (i, e) in selected.iter().enumerate() {
+        if partial[i] {
+            continue;
+        }
         at.entry(key(e.a)).or_default().push(i);
         at.entry(key(e.b)).or_default().push(i);
     }
@@ -252,8 +287,11 @@ pub fn apply(
                 0.0
             }
         };
-        let (ext_a, ext_b) = (end_ext(edge.a), end_ext(edge.b));
-        let mut corner_tool = tool(edge, kind, ext_a, ext_b)?;
+        let (ext_a, ext_b) = if partial[i] { (0.0, 0.0) } else { (end_ext(edge.a), end_ext(edge.b)) };
+        let mut corner_tool = match extent {
+            Some((t0, t1)) => tool_range(edge, kind, t0, t1, ext_a, ext_b)?,
+            None => tool(edge, kind, ext_a, ext_b)?,
+        };
         if let Some(trim) = void_trims.get(&i) {
             corner_tool = boolean::boolean(BooleanOp::Difference, &[corner_tool, trim.clone()])?;
         }
@@ -280,6 +318,9 @@ pub fn apply(
             for y in (x + 1)..idxs.len() {
                 let (i, j) = (idxs[x].min(idxs[y]), idxs[x].max(idxs[y]));
                 if !seen.insert((i, j)) {
+                    continue;
+                }
+                if partial[i] || partial[j] {
                     continue;
                 }
                 let (ei, ej) = (selected[i], selected[j]);
@@ -390,10 +431,30 @@ fn tool(
     overshoot_a: f64,
     overshoot_b: f64,
 ) -> Result<Mesh, Error> {
+    tool_range(edge, kind, 0.0, 1.0, overshoot_a, overshoot_b)
+}
+
+/// Build the tool for the edge fraction range `t0..t1`. A variable fillet is
+/// the union of short tapered prisms; a constant one is a single prism, so
+/// the common path stays exactly as before.
+fn tool_range(
+    edge: &SharpEdge,
+    kind: Kind,
+    t0: f64,
+    t1: f64,
+    overshoot_a: f64,
+    overshoot_b: f64,
+) -> Result<Mesh, Error> {
     let size = kind.size();
     let length = edge.length();
     if length < 1e-9 {
         return Err(Error::Invalid("fillet/chamfer: degenerate (zero-length) edge".into()));
+    }
+    let (t0, t1) = (t0.clamp(0.0, 1.0), t1.clamp(0.0, 1.0));
+    if t1 - t0 <= 1e-9 {
+        return Err(Error::Invalid(
+            "fillet/chamfer extent must span a non-zero part of the edge".into(),
+        ));
     }
     // Into the material at a convex edge; into the empty corner at a
     // concave one. In both cases the tool sits on the side that gets
@@ -409,39 +470,80 @@ fn tool(
     // material); the kernel's import tolerance folds away the thin flaps this
     // can leave on a tangent seam.
     let bleed = size * 1e-3;
-    let profile = match kind {
-        Kind::Chamfer(_) => vec![
-            [-bleed, -bleed],
-            [size, -bleed],
-            [size, 0.0],
-            [0.0, size],
-            [-bleed, size],
-        ],
-        Kind::Fillet(_) => fillet_profile(size, edge, bleed),
+    let start = edge.a;
+    let a = [
+        start[0] + w[0] * length * t0,
+        start[1] + w[1] * length * t0,
+        start[2] + w[2] * length * t0,
+    ];
+    let span = length * (t1 - t0);
+    let full_a = if t0 <= 1e-9 { overshoot_a } else { 0.0 };
+    let full_b = if t1 >= 1.0 - 1e-9 { overshoot_b } else { 0.0 };
+
+    let place = |mesh: &mut Mesh, z_offset: f64| {
+        for p in &mut mesh.positions {
+            let (x, y, z) = (p[0] as f64, p[1] as f64, p[2] as f64 - z_offset);
+            *p = [
+                (a[0] + x * u[0] + y * v[0] + z * w[0]) as f32,
+                (a[1] + x * u[1] + y * v[1] + z * w[1]) as f32,
+                (a[2] + x * u[2] + y * v[2] + z * w[2]) as f32,
+            ];
+        }
+        if signed_volume(mesh) < 0.0 {
+            for tri in mesh.indices.chunks_exact_mut(3) {
+                tri.swap(1, 2);
+            }
+            for n in &mut mesh.normals {
+                *n = [-n[0], -n[1], -n[2]];
+            }
+        }
     };
 
+    let profile_for = |t: f64| -> Vec<[f64; 2]> {
+        match kind {
+            Kind::Fillet { radius, radius_end } => {
+                let r = radius + (radius_end - radius) * t;
+                fillet_profile(r.max(1e-9), edge, bleed)
+            },
+            Kind::Chamfer { d1, d2 } => vec![
+                [-bleed, -bleed],
+                [d1, -bleed],
+                [d1, 0.0],
+                [0.0, d2],
+                [-bleed, d2],
+            ],
+        }
+    };
+
+    if !kind.varies() {
+        let mut mesh = extrude_profile(&profile_for(0.5), span + full_a + full_b)?;
+        place(&mut mesh, full_a);
+        return Ok(mesh);
+    }
+
+    // Variable: step finely enough that the taper reads as a smooth cone.
+    let steps = 16usize;
+    let mut pieces = Vec::with_capacity(steps);
+    for i in 0..steps {
+        let f0 = i as f64 / steps as f64;
+        let f1 = (i + 1) as f64 / steps as f64;
+        let t_mid = t0 + (t1 - t0) * (f0 + f1) * 0.5;
+        let mut mesh = extrude_profile(&profile_for(t_mid), span * (f1 - f0))?;
+        // Each piece starts at its own station: shift the extruded prism.
+        let base = span * f0;
+        for p in &mut mesh.positions {
+            p[2] = (p[2] as f64 + base) as f32;
+        }
+        place(&mut mesh, 0.0);
+        pieces.push(mesh);
+    }
+    boolean::boolean(BooleanOp::Union, &pieces)
+}
+
+fn extrude_profile(profile: &[[f64; 2]], length: f64) -> Result<Mesh, Error> {
     // Reuse the tested 2D→3D extrusion (it normalizes the loop with Clipper
-    // and produces a watertight prism), then move it into the edge frame.
-    let (mut mesh, _) = solid::extrude(&[profile], length + overshoot_a + overshoot_b)?;
-    for p in &mut mesh.positions {
-        let (x, y, z) = (p[0] as f64, p[1] as f64, p[2] as f64 - overshoot_a);
-        *p = [
-            (edge.a[0] + x * u[0] + y * v[0] + z * w[0]) as f32,
-            (edge.a[1] + x * u[1] + y * v[1] + z * w[1]) as f32,
-            (edge.a[2] + x * u[2] + y * v[2] + z * w[2]) as f32,
-        ];
-    }
-    // A concave edge's (u, v, w) frame is left-handed, which inverts the
-    // prism's winding. Fix it so the tool is a valid outward-facing solid.
-    if signed_volume(&mesh) < 0.0 {
-        for tri in mesh.indices.chunks_exact_mut(3) {
-            tri.swap(1, 2);
-        }
-        for n in &mut mesh.normals {
-            *n = [-n[0], -n[1], -n[2]];
-        }
-    }
-    Ok(mesh)
+    // and produces a watertight prism).
+    solid::extrude(&[profile.to_vec()], length).map(|(mesh, _)| mesh)
 }
 
 /// The rounded corner: square `[0, r]²` minus the quarter disc centered at
@@ -517,7 +619,7 @@ mod tests {
     #[test]
     fn fillet_rounds_every_box_edge() {
         let cube = geo::box_mesh([10.0, 10.0, 10.0]);
-        let (m, n) = apply(&cube, Kind::Fillet(2.0), &all_edges(), 30.0).unwrap();
+        let (m, n) = apply(&cube, Kind::fillet(2.0), &all_edges(), 30.0, None).unwrap();
         assert_eq!(n, 12);
         assert_closed(&m);
         let v = signed_volume(&m);
@@ -538,7 +640,7 @@ mod tests {
         // produce tens of thousands of triangles and a non-manifold seam.
         let cyl = geo::cylinder_mesh(8.0, 10.0, 32);
         let before = signed_volume(&cyl);
-        let (m, n) = apply(&cyl, Kind::Fillet(1.5), &all_edges(), 30.0).unwrap();
+        let (m, n) = apply(&cyl, Kind::fillet(1.5), &all_edges(), 30.0, None).unwrap();
         assert_eq!(n, 64, "32 facets on the top rim and 32 on the bottom");
         assert_closed(&m);
         assert!(
@@ -554,7 +656,7 @@ mod tests {
     #[test]
     fn chamfer_bevels_every_box_edge() {
         let cube = geo::box_mesh([10.0, 10.0, 10.0]);
-        let (m, n) = apply(&cube, Kind::Chamfer(2.0), &all_edges(), 30.0).unwrap();
+        let (m, n) = apply(&cube, Kind::chamfer(2.0), &all_edges(), 30.0, None).unwrap();
         assert_eq!(n, 12);
         assert_closed(&m);
         let v = signed_volume(&m);
@@ -569,7 +671,7 @@ mod tests {
     fn direction_selects_only_vertical_edges() {
         let cube = geo::box_mesh([10.0, 10.0, 10.0]);
         let filter = EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() };
-        let (m, n) = apply(&cube, Kind::Fillet(2.0), &filter, 30.0).unwrap();
+        let (m, n) = apply(&cube, Kind::fillet(2.0), &filter, 30.0, None).unwrap();
         assert_eq!(n, 4);
         assert_closed(&m);
         // Vertical corners are gone, top and bottom rims stay sharp.
@@ -597,14 +699,14 @@ mod tests {
         let before = signed_volume(&cut);
 
         let filter = EdgeFilter { convex: Some(false), ..Default::default() };
-        let (m, n) = apply(&cut, Kind::Fillet(1.5), &filter, 30.0).unwrap();
+        let (m, n) = apply(&cut, Kind::fillet(1.5), &filter, 30.0, None).unwrap();
         assert_eq!(n, 1);
         assert_closed(&m);
         // Filling an inside corner adds material.
         assert!(signed_volume(&m) > before, "{} vs {before}", signed_volume(&m));
 
         // The same corners chamfered also gain (flat) material, a little less.
-        let (c, n) = apply(&cut, Kind::Chamfer(1.5), &EdgeFilter { convex: Some(false), ..Default::default() }, 30.0).unwrap();
+        let (c, n) = apply(&cut, Kind::chamfer(1.5), &EdgeFilter { convex: Some(false), ..Default::default() }, 30.0, None).unwrap();
         assert_eq!(n, 1);
         assert_closed(&c);
         assert!(signed_volume(&c) > before);
@@ -638,8 +740,8 @@ mod tests {
         assert_eq!(vertical(&l).len(), 6, "an L outline has six vertical edges");
 
         let rim = EdgeFilter { normals: Some(vec![[0.0, 0.0, 1.0]]), ..Default::default() };
-        for kind in [Kind::Chamfer(1.5), Kind::Fillet(1.5)] {
-            let (m, n) = apply(&l, kind, &rim, 30.0).unwrap();
+        for kind in [Kind::chamfer(1.5), Kind::fillet(1.5)] {
+            let (m, n) = apply(&l, kind, &rim, 30.0, None).unwrap();
             assert_eq!(n, 6, "every top rim edge");
             assert_closed(&m);
             let lens = vertical(&m);
@@ -661,10 +763,10 @@ mod tests {
         // overhanging the rounded face below. The overshoot must trim it.
         let cube = geo::box_mesh([10.0, 10.0, 10.0]);
         let rim = EdgeFilter { normals: Some(vec![[0.0, 0.0, 1.0]]), ..Default::default() };
-        let (c, n) = apply(&cube, Kind::Chamfer(1.5), &rim, 30.0).unwrap();
+        let (c, n) = apply(&cube, Kind::chamfer(1.5), &rim, 30.0, None).unwrap();
         assert_eq!(n, 4);
         let vertical = EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() };
-        let (m, n) = apply(&c, Kind::Fillet(4.0), &vertical, 30.0).unwrap();
+        let (m, n) = apply(&c, Kind::fillet(4.0), &vertical, 30.0, None).unwrap();
         assert_eq!(n, 4);
         assert_closed(&m);
         // The box is centered on the origin (top at z = 5), so the chamfer
@@ -698,7 +800,7 @@ mod tests {
             near_radius: Some(1.0),
             ..Default::default()
         };
-        let (m, n) = apply(&part, Kind::Fillet(3.0), &filter, 30.0).unwrap();
+        let (m, n) = apply(&part, Kind::fillet(3.0), &filter, 30.0, None).unwrap();
         assert_eq!(n, 1);
         assert_closed(&m);
         let removed = before - signed_volume(&m);
@@ -725,7 +827,7 @@ mod tests {
         }
         let l = crate::boolean::boolean(BooleanOp::Difference, &[outer, cutter]).unwrap();
         let r = 1.5;
-        let (m, n) = apply(&l, Kind::Fillet(r), &all_edges(), 30.0).unwrap();
+        let (m, n) = apply(&l, Kind::fillet(r), &all_edges(), 30.0, None).unwrap();
         assert_eq!(n, 18, "six rim edges top and bottom, six vertical edges");
         assert_closed(&m);
         // The reflex corner is at (5, 5) and the top at z = 5. Without the
@@ -754,7 +856,7 @@ mod tests {
         let hole = geo::box_mesh([14.0, 14.0, 20.0]);
         let part = crate::boolean::boolean(BooleanOp::Difference, &[plate, hole]).unwrap();
         let before = signed_volume(&part);
-        let (m, n) = apply(&part, Kind::Fillet(1.5), &all_edges(), 30.0).unwrap();
+        let (m, n) = apply(&part, Kind::fillet(1.5), &all_edges(), 30.0, None).unwrap();
         assert_eq!(n, 24, "four outer verticals, twelve rims, four hole corners");
         assert_closed(&m);
         let after = signed_volume(&m);
@@ -769,14 +871,14 @@ mod tests {
     #[test]
     fn a_sphere_has_nothing_to_fillet() {
         let sphere = geo::sphere_mesh(10.0, 24);
-        let err = apply(&sphere, Kind::Fillet(1.0), &all_edges(), 30.0).unwrap_err();
+        let err = apply(&sphere, Kind::fillet(1.0), &all_edges(), 30.0, None).unwrap_err();
         assert!(err.to_string().contains("no sharp edges matched"), "{err}");
     }
 
     #[test]
     fn an_oversized_radius_is_reported() {
         let cube = geo::box_mesh([10.0, 10.0, 10.0]);
-        let err = apply(&cube, Kind::Fillet(40.0), &all_edges(), 30.0).unwrap_err();
+        let err = apply(&cube, Kind::fillet(40.0), &all_edges(), 30.0, None).unwrap_err();
         // Whatever the kernel does (empty result or failure), the message
         // must point at the size.
         assert!(err.to_string().contains("fillet"), "{err}");

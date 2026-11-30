@@ -44,11 +44,14 @@ pub mod section;
 pub mod shell;
 pub mod sketch;
 pub mod solid;
+pub mod solid_edit;
+pub mod split;
 pub mod step;
 pub mod stl;
 pub mod svg;
 pub mod sweep;
 pub mod threemf;
+pub mod text;
 pub mod thread;
 pub mod validate;
 
@@ -333,6 +336,11 @@ pub enum Shape {
     Loft {
         sketches: Vec<EntityId>,
     },
+    /// A thin solid made by thickening a sketch profile.
+    Thicken {
+        sketch: EntityId,
+        thickness: f64,
+    },
     /// A standalone screw thread (axis +Z from its origin).
     Thread,
     /// A linear/circular pattern copy or a mirrored copy of another solid.
@@ -362,6 +370,7 @@ impl Shape {
             Self::Revolve { .. } => "revolve",
             Self::Sweep { .. } => "sweep",
             Self::Loft { .. } => "loft",
+            Self::Thicken { .. } => "thicken",
             Self::Thread => "thread",
             Self::Copy { kind, .. } => kind.label(),
             Self::Mesh => "mesh",
@@ -1276,9 +1285,7 @@ fn remap_command(
         | Command::CircularPattern { entities: ids, .. }
         | Command::Mirror { entities: ids, .. } => {
             for id in ids {
-                e(id)?;
-            }
-        },
+                e(id)?;}},
         Command::AddSketch { plane: Some(SketchPlane::Face { entity, .. }), .. }
         | Command::AddSketchCurves {
             plane: Some(SketchPlane::Face { entity, .. }),
@@ -1288,6 +1295,12 @@ fn remap_command(
         | Command::AddSketchCircle { sketch, .. }
         | Command::AddSketchArc { sketch, .. }
         | Command::AddSketchSpline { sketch, .. }
+        | Command::AddSketchEllipse { sketch, .. }
+        | Command::AddSketchPoint { sketch, .. }
+        | Command::AddSketchText { sketch, .. }
+        | Command::SketchFillet { sketch, .. }
+        | Command::SketchChamfer { sketch, .. }
+        | Command::SketchPattern { sketch, .. }
         | Command::TrimSketch { sketch, .. }
         | Command::ExtendSketch { sketch, .. }
         | Command::OffsetSketch { sketch, .. }
@@ -1297,10 +1310,23 @@ fn remap_command(
         | Command::DeleteSketchElement { sketch, .. }
         | Command::Extrude { sketch, .. }
         | Command::Revolve { sketch, .. }
-        | Command::Sweep { sketch, .. } => e(sketch)?,
-        Command::Loft { sketches, .. } => {
+        | Command::Sweep { sketch, .. }
+        | Command::Thicken { sketch, .. } => e(sketch)?,
+        Command::Emboss { entity, sketch, .. } => {
+            e(entity)?;
+            e(sketch)?;},
+        Command::Loft { sketches, .. } | Command::SketchBoolean { sketches, .. } => {
             for sketch in sketches {
                 e(sketch)?;
+            }
+        },
+        Command::Split { entity, .. }
+        | Command::OffsetSolid { entity, .. }
+        | Command::Draft { entity, .. } => e(entity)?,
+        Command::Rib { sketch, entity, .. } => {
+            e(sketch)?;
+            if let Some(entity) = entity {
+                e(entity)?;
             }
         },
         Command::AddConnector { instance, .. }
@@ -1413,9 +1439,7 @@ fn bind_missing_expectations(d: &mut Document) {
             Some(Command::Fillet { edges: Some(filter), .. })
             | Some(Command::Chamfer { edges: Some(filter), .. }) => {
                 if filter.expect.is_none() {
-                    filter.expect = Some(expect);
-                }
-            },
+                    filter.expect = Some(expect);}},
             Some(Command::AddSketch {
                 plane: Some(SketchPlane::Face { expect: slot, .. }),
                 ..
@@ -3430,6 +3454,34 @@ impl Engine {
     }
 }
 
+/// Replace an entity's local mesh with a world-space result, mapping through
+/// the inverse placement and re-deriving crease normals.
+fn adopt_world_mesh(
+    d: &mut Document,
+    doc: DocId,
+    entity: EntityId,
+    world: &Mesh,
+    key: rebuild::GeomKey,
+) -> Result<(f64, usize)> {
+    let transform = d
+        .state
+        .entities
+        .get(&entity)
+        .ok_or(Error::UnknownEntity { doc, entity })?
+        .transform();
+    let inv = mat4::inverse(&transform)
+        .ok_or_else(|| Error::Invalid(format!("entity {entity} has a singular transform")))?;
+    let positions: Vec<[f32; 3]> =
+        world.positions.iter().map(|&p| mat4::transform_point(&inv, p)).collect();
+    let mesh = boolean::crease_mesh(&positions, &world.indices);
+    let volume = fillet::signed_volume(world);
+    let tris = mesh.indices.len() / 3;
+    let e = d.entity_mut(entity)?;
+    e.mesh = mesh;
+    e.geom_key = key;
+    Ok((volume, tris))
+}
+
 /// Checkpoint, append a modeling command to the program, run it, and roll
 /// back the whole step if it fails.
 fn execute_modeling(d: &mut Document, command: &Command) -> Result<CommandResult> {
@@ -3841,11 +3893,9 @@ fn check_reference(d: &Document, step: usize, command: &Command) -> Option<Refer
     }
     let (entity, method, expect, bindable) = match command {
         Command::Fillet { entity, edges: Some(filter), .. } => {
-            (*entity, "fillet", filter.expect.clone(), true)
-        },
+            (*entity, "fillet", filter.expect.clone(), true)},
         Command::Chamfer { entity, edges: Some(filter), .. } => {
-            (*entity, "chamfer", filter.expect.clone(), true)
-        },
+            (*entity, "chamfer", filter.expect.clone(), true)},
         Command::AddSketch {
             plane: Some(SketchPlane::Face { entity, expect, .. }),
             ..
@@ -4134,9 +4184,7 @@ fn method_name(command: &Command) -> &'static str {
         Command::Hole { .. } => "hole",
         Command::Mirror { .. } => "mirror",
         Command::Mate { .. } => "mate",
-        _ => "",
-    }
-}
+        _ => "",}}
 
 /// Mesh equality for diffing: positions and indices, bit for bit. Normals
 /// are derived from those and are intentionally ignored.
@@ -4382,21 +4430,296 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None })
         },
 
-        Command::Fillet { doc, entity, radius, edges, min_angle_deg } => {
+        Command::Fillet { doc, entity, radius, radius_end, extent, edges, min_angle_deg } => {
             let radius = d.resolve(radius)?;
-            reshape(d, *doc, *entity, fillet::Kind::Fillet(radius), edges.as_ref(), *min_angle_deg)
-        },
-
-        Command::Chamfer { doc, entity, distance, edges, min_angle_deg } => {
-            let distance = d.resolve(distance)?;
+            let radius_end = match radius_end {
+                Some(v) => d.resolve(v)?,
+                None => radius,
+            };
             reshape(
                 d,
                 *doc,
                 *entity,
-                fillet::Kind::Chamfer(distance),
+                fillet::Kind::Fillet { radius, radius_end },
                 edges.as_ref(),
                 *min_angle_deg,
+                *extent,
             )
+        },
+
+        Command::Chamfer { doc, entity, distance, distance2, edges, min_angle_deg } => {
+            let distance = d.resolve(distance)?;
+            let d2 = match distance2 {
+                Some(v) => d.resolve(v)?,
+                None => distance,
+            };
+            reshape(
+                d,
+                *doc,
+                *entity,
+                fillet::Kind::Chamfer { d1: distance, d2 },
+                edges.as_ref(),
+                *min_angle_deg,
+                None,
+            )
+        },
+
+        Command::Split { doc, entity, plane, name, color } => {
+            let frame = resolve_work_plane(d, Some(plane))?;
+            let (world, input_key) = {
+                let e = d.state.entities.get(entity).ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
+                if matches!(e.shape, Shape::Sketch { .. }) {
+                    return Err(Error::Invalid(format!(
+                        "entity {entity} is a sketch; split applies to printable solids"
+                    )));
+                }
+                (transform_mesh(&e.mesh, &e.transform()), e.geom_key)
+            };
+            let (plus, minus) = crate::split::split(&world, frame.origin, frame.normal)?;
+            if plus.positions.is_empty() || minus.positions.is_empty() {
+                return Err(Error::Invalid(
+                    "the split plane does not cut the solid (hint: pass a plane that crosses it)"
+                        .into(),
+                ));
+            }
+            let key = rebuild::edit_key(input_key, "split", &[frame.origin[0], frame.origin[1], frame.origin[2], frame.normal[0], frame.normal[1], frame.normal[2]]);
+            let (volume, _) = adopt_world_mesh(d, *doc, *entity, &plus, key)?;
+            let other_volume = fillet::signed_volume(&minus);
+            let (mesh, center) = recenter(&minus);
+            let new_name = name
+                .clone()
+                .unwrap_or_else(|| {
+                    d.state.entities.get(entity).map(|e| format!("{}-", e.name)).unwrap_or_else(|| "split".into())
+                });
+            let id = d.next_entity();
+            d.state.entities.insert(
+                id,
+                Entity {
+                    id,
+                    name: new_name,
+                    shape: Shape::Mesh,
+                    mesh,
+                    translation: center,
+                    rotation_deg: [0.0; 3],
+                    scale: [1.0; 3],
+                    color: color.unwrap_or_else(|| {
+                        d.state.entities.get(entity).map(|e| e.color).unwrap_or([0.72, 0.74, 0.78, 1.0])
+                    }),
+                    geom_key: key,
+                },
+            );
+            Ok(CommandResult::SolidSplit {
+                doc: *doc,
+                entity: *entity,
+                other: id,
+                volume,
+                other_volume,
+            })
+        },
+
+        Command::OffsetSolid { doc, entity, distance } => {
+            let distance = d.resolve(distance)?;
+            let (world, input_key) = {
+                let e = d.state.entities.get(entity).ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
+                if matches!(e.shape, Shape::Sketch { .. }) {
+                    return Err(Error::Invalid(format!(
+                        "entity {entity} is a sketch; offset_solid applies to solids"
+                    )));
+                }
+                (transform_mesh(&e.mesh, &e.transform()), e.geom_key)
+            };
+            let result = crate::solid_edit::offset(&world, distance)?;
+            let key = rebuild::edit_key(input_key, "offset", &[distance]);
+            let (volume, tris) = adopt_world_mesh(d, *doc, *entity, &result, key)?;
+            Ok(CommandResult::SolidModified {
+                doc: *doc,
+                entity: *entity,
+                operation: "offset".into(),
+                volume,
+                tris,
+                mesh: d.state.entities[entity].mesh.clone(),
+            })
+        },
+
+        Command::Draft { doc, entity, angle_deg, plane } => {
+            let angle = d.resolve(angle_deg)?;
+            let frame = resolve_work_plane(d, plane.as_ref())?;
+            let (world, input_key) = {
+                let e = d.state.entities.get(entity).ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
+                if matches!(e.shape, Shape::Sketch { .. }) {
+                    return Err(Error::Invalid(format!(
+                        "entity {entity} is a sketch; draft applies to solids"
+                    )));
+                }
+                (transform_mesh(&e.mesh, &e.transform()), e.geom_key)
+            };
+            let result = crate::solid_edit::draft(&world, angle, frame.origin, frame.normal)?;
+            let key = rebuild::edit_key(
+                input_key,
+                "draft",
+                &[angle, frame.origin[0], frame.origin[1], frame.origin[2], frame.normal[0], frame.normal[1], frame.normal[2]],
+            );
+            let (volume, tris) = adopt_world_mesh(d, *doc, *entity, &result, key)?;
+            Ok(CommandResult::SolidModified {
+                doc: *doc,
+                entity: *entity,
+                operation: "draft".into(),
+                volume,
+                tris,
+                mesh: d.state.entities[entity].mesh.clone(),
+            })
+        },
+
+        Command::Thicken { doc, sketch, thickness, name, color } => {
+            let thickness = d.resolve(thickness)?;
+            if thickness.abs() < 1e-9 {
+                return Err(Error::Invalid("thicken thickness must be non-zero".into()));
+            }
+            let (loops, (translation, rotation_deg, scale)) = sketch_profile(d, *doc, *sketch)?;
+            let key = rebuild::extrude_key(&loops, thickness);
+            let cached = d.cached_geometry(key, |_| {
+                let (mesh, volume) = solid::extrude(&loops, thickness)?;
+                Ok(rebuild::CachedGeometry {
+                    mesh,
+                    volume: Some(volume),
+                    edges: None,
+                    center: None,
+                })
+            })?;
+            let volume = cached.volume.unwrap_or(0.0);
+            let tris = cached.mesh.indices.len() / 3;
+            let id = d.next_entity();
+            d.state.entities.insert(
+                id,
+                Entity {
+                    id,
+                    name: name.clone().unwrap_or_else(|| "thicken".into()),
+                    shape: Shape::Thicken { sketch: *sketch, thickness },
+                    mesh: cached.mesh,
+                    translation,
+                    rotation_deg,
+                    scale,
+                    color: color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
+                    geom_key: key,
+                },
+            );
+            Ok(CommandResult::SolidBuilt { doc: *doc, entity: id, kind: "thicken".into(), volume, tris })
+        },
+
+        Command::Rib { doc, sketch, thickness, distance, entity, name, color } => {
+            let thickness = d.resolve(thickness)?;
+            let distance = d.resolve(distance)?;
+            if thickness <= 0.0 || distance.abs() < 1e-9 {
+                return Err(Error::Invalid(
+                    "rib needs a positive thickness and a non-zero distance".into(),
+                ));
+            }
+            let (elements, (translation, rotation_deg, scale)) = {
+                let e = d.state.entities.get(sketch).ok_or(Error::UnknownEntity { doc: *doc, entity: *sketch })?;
+                match &e.shape {
+                    Shape::Sketch { elements, .. } => (
+                        elements.clone(),
+                        (e.translation, e.rotation_deg, e.scale),
+                    ),
+                    _ => return Err(Error::Invalid(format!(
+                        "entity {sketch} is not a sketch (hint: rib takes a sketch)"
+                    ))),
+                }
+            };
+            let loops = sketch::rib_loops(&elements, thickness).map_err(Error::Invalid)?;
+            if loops.is_empty() {
+                return Err(Error::Invalid(
+                    "rib sketch has no printable lines or curves to thicken".into(),
+                ));
+            }
+            let (scaled, _) = solid::extrude(&loops, distance)?;
+            let mut world = Mesh::default();
+            let m = mat4::compose(translation, rotation_deg, scale);
+            world.positions = scaled.positions.iter().map(|&p| mat4::transform_point(&m, p)).collect();
+            world.normals = scaled
+                .normals
+                .iter()
+                .map(|&n| {
+                    let v = mat4::transform_direction(&m, [n[0] as f64, n[1] as f64, n[2] as f64]);
+                    [v[0] as f32, v[1] as f32, v[2] as f32]
+                })
+                .collect();
+            world.indices = scaled.indices.clone();
+            let key = rebuild::edit_key(rebuild::sketch_key(&elements), "rib", &[thickness, distance]);
+            if let Some(target) = entity {
+                let (target_world, target_key) = {
+                    let e = d.state.entities.get(target).ok_or(Error::UnknownEntity { doc: *doc, entity: *target })?;
+                    (transform_mesh(&e.mesh, &e.transform()), e.geom_key)
+                };
+                let merged = boolean::boolean(BooleanOp::Union, &[target_world, world])?;
+                let new_key = rebuild::edit_key(target_key, "rib-union", &[thickness, distance]);
+                let (volume, tris) = adopt_world_mesh(d, *doc, *target, &merged, new_key)?;
+                return Ok(CommandResult::SolidModified {
+                    doc: *doc,
+                    entity: *target,
+                    operation: "rib".into(),
+                    volume,
+                    tris,
+                    mesh: d.state.entities[target].mesh.clone(),
+                });
+            }
+            let (mesh, center) = recenter(&world);
+            let volume = fillet::signed_volume(&world);
+            let tris = mesh.indices.len() / 3;
+            let id = d.next_entity();
+            d.state.entities.insert(
+                id,
+                Entity {
+                    id,
+                    name: name.clone().unwrap_or_else(|| "rib".into()),
+                    shape: Shape::Mesh,
+                    mesh,
+                    translation: center,
+                    rotation_deg: [0.0; 3],
+                    scale: [1.0; 3],
+                    color: color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
+                    geom_key: key,
+                },
+            );
+            Ok(CommandResult::SolidBuilt { doc: *doc, entity: id, kind: "rib".into(), volume, tris })
+        },
+
+        Command::Emboss { doc, entity, sketch, height, engrave } => {
+            let height = d.resolve(height)?;
+            if height <= 0.0 {
+                return Err(Error::Invalid("emboss height must be positive".into()));
+            }
+            let (loops, (st, sr, ss)) = sketch_profile(d, *doc, *sketch)?;
+            let (cutter, _) = solid::extrude(&loops, if *engrave { -height } else { height })?;
+            let m = mat4::compose(st, sr, ss);
+            let mut world = Mesh::default();
+            world.positions = cutter.positions.iter().map(|&p| mat4::transform_point(&m, p)).collect();
+            world.normals = cutter.normals.iter().map(|&n| {
+                    let v = mat4::transform_direction(&m, [n[0] as f64, n[1] as f64, n[2] as f64]);
+                    [v[0] as f32, v[1] as f32, v[2] as f32]
+                }).collect();
+            world.indices = cutter.indices.clone();
+            let (body, input_key) = {
+                let e = d.state.entities.get(entity).ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
+                if matches!(e.shape, Shape::Sketch { .. }) {
+                    return Err(Error::Invalid(format!(
+                        "entity {entity} is a sketch; emboss needs a solid target"
+                    )));
+                }
+                (transform_mesh(&e.mesh, &e.transform()), e.geom_key)
+            };
+            let op = if *engrave { BooleanOp::Difference } else { BooleanOp::Union };
+            let result = boolean::boolean(op, &[body, world])?;
+            let key = rebuild::edit_key(input_key, if *engrave { "engrave" } else { "emboss" }, &[height]);
+            let (volume, tris) = adopt_world_mesh(d, *doc, *entity, &result, key)?;
+            Ok(CommandResult::SolidModified {
+                doc: *doc,
+                entity: *entity,
+                operation: if *engrave { "engrave".into() } else { "emboss".into() },
+                volume,
+                tris,
+                mesh: d.state.entities[entity].mesh.clone(),
+            })
         },
 
         // --- sketches -------------------------------------------------------
@@ -4532,6 +4855,362 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             };
             refresh_sketch(d, *doc, *sketch)?;
             Ok(sketch_result(SketchOutcome::Element(*doc, *sketch, id)))
+        },
+
+        Command::AddSketchEllipse {
+            doc,
+            sketch,
+            center,
+            rx,
+            ry,
+            rotation_deg,
+            start_deg,
+            end_deg,
+            construction,
+        } => {
+            let id = {
+                let center = [d.resolve(&center[0])?, d.resolve(&center[1])?];
+                let rx = d.resolve(rx)?;
+                let ry = d.resolve(ry)?;
+                let rotation_deg = match rotation_deg {
+                    Some(v) => d.resolve(v)?,
+                    None => 0.0,
+                };
+                let start_deg = match start_deg {
+                    Some(v) => Some(d.resolve(v)?),
+                    None => None,
+                };
+                let end_deg = match end_deg {
+                    Some(v) => Some(d.resolve(v)?),
+                    None => None,
+                };
+                if start_deg.is_some() != end_deg.is_some() {
+                    return Err(Error::Invalid(
+                        "ellipse arc needs both start_deg and end_deg (or neither for a full ellipse)"
+                            .into(),
+                    ));
+                }
+                if !(rx.is_finite() && ry.is_finite()) || rx.abs() <= 0.0 || ry.abs() <= 0.0 {
+                    return Err(Error::Invalid(
+                        "ellipse radii must be finite and non-zero (rx > 0, ry > 0)".into(),
+                    ));
+                }
+                let (elements, _, next_element, ..) = sketch_parts(d, *sketch)?;
+                let id = *next_element;
+                *next_element += 1;
+                elements.push(SketchElement::Ellipse {
+                    id,
+                    center,
+                    rx,
+                    ry,
+                    rotation_deg,
+                    start_deg,
+                    end_deg,
+                    construction: *construction,
+                });
+                id
+            };
+            refresh_sketch(d, *doc, *sketch)?;
+            Ok(sketch_result(SketchOutcome::Element(*doc, *sketch, id)))
+        },
+
+        Command::AddSketchPoint { doc, sketch, point, construction } => {
+            let id = {
+                let point = [d.resolve(&point[0])?, d.resolve(&point[1])?];
+                let (elements, _, next_element, ..) = sketch_parts(d, *sketch)?;
+                let id = *next_element;
+                *next_element += 1;
+                elements.push(SketchElement::Point { id, point, construction: *construction });
+                id
+            };
+            refresh_sketch(d, *doc, *sketch)?;
+            Ok(sketch_result(SketchOutcome::Element(*doc, *sketch, id)))
+        },
+
+        Command::AddSketchText {
+            doc,
+            sketch,
+            text,
+            origin,
+            height,
+            stroke,
+            rotation_deg,
+            construction,
+        } => {
+            let origin = [d.resolve(&origin[0])?, d.resolve(&origin[1])?];
+            let height = d.resolve(height)?;
+            let stroke = match stroke {
+                Some(v) => d.resolve(v)?,
+                None => height / 8.0,
+            };
+            let rotation_deg = match rotation_deg {
+                Some(v) => d.resolve(v)?,
+                None => 0.0,
+            };
+            let created = {
+                let (elements, _, next_element, ..) = sketch_parts(d, *sketch)?;
+                let shapes = crate::text::text_loops(text, height, stroke, origin, rotation_deg)
+                    .map_err(Error::Invalid)?;
+                let mut created = Vec::new();
+                for loop_points in shapes {
+                    for i in 0..loop_points.len() {
+                        let id = *next_element;
+                        *next_element += 1;
+                        elements.push(SketchElement::Line {
+                            id,
+                            p1: loop_points[i],
+                            p2: loop_points[(i + 1) % loop_points.len()],
+                            construction: *construction,
+                        });
+                        created.push(id);
+                    }
+                }
+                created
+            };
+            refresh_sketch(d, *doc, *sketch)?;
+            Ok(CommandResult::SketchEdited {
+                doc: *doc,
+                sketch: *sketch,
+                created,
+                removed: Vec::new(),
+                modified: Vec::new(),
+                solved: true,
+                residual: 0.0,
+                dof: 0,
+                diagnostics: Vec::new(),
+            })
+        },
+
+        Command::SketchFillet { doc, sketch, at, radius } => {
+            let at = [d.resolve(&at[0])?, d.resolve(&at[1])?];
+            let radius = d.resolve(radius)?;
+            let (edit, lines) = {
+                let (elements, constraints, next_element, ..) = sketch_parts(d, *sketch)?;
+                let (edit, lines) = sketch::fillet_corner(elements, next_element, at, radius)
+                    .map_err(Error::Invalid)?;
+                // A coincident (or other) constraint that pinned the old
+                // corner would immediately undo the trim.
+                constraints.retain(|c| {
+                    !c.refs.iter().any(|r| {
+                        lines.iter().any(|(id, p)| r.element == *id && r.point == Some(*p))
+                    })
+                });
+                (edit, lines)
+            };
+            let _ = lines;
+            refresh_sketch(d, *doc, *sketch)?;
+            Ok(edited_result(d, *doc, *sketch, edit))
+        },
+
+        Command::SketchChamfer { doc, sketch, at, distance } => {
+            let at = [d.resolve(&at[0])?, d.resolve(&at[1])?];
+            let distance = d.resolve(distance)?;
+            let edit = {
+                let (elements, constraints, next_element, ..) = sketch_parts(d, *sketch)?;
+                let (edit, lines) = sketch::chamfer_corner(elements, next_element, at, distance)
+                    .map_err(Error::Invalid)?;
+                constraints.retain(|c| {
+                    !c.refs.iter().any(|r| {
+                        lines.iter().any(|(id, p)| r.element == *id && r.point == Some(*p))
+                    })
+                });
+                edit
+            };
+            refresh_sketch(d, *doc, *sketch)?;
+            Ok(edited_result(d, *doc, *sketch, edit))
+        },
+
+        Command::SketchPattern { doc, sketch, elements: selected, kind } => {
+            let (count, spacing, circular) = match kind {
+                wright_protocol::SketchPatternKind::Linear { direction, spacing, count } => {
+                    let dir = [d.resolve(&direction[0])?, d.resolve(&direction[1])?];
+                    if (dir[0] * dir[0] + dir[1] * dir[1]).sqrt() <= 1e-12 {
+                        return Err(Error::Invalid(
+                            "sketch pattern direction must be non-zero".into(),
+                        ));
+                    }
+                    let len = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+                    let spacing = d.resolve(spacing)?;
+                    let count = validate_count(d.resolve(count)?)?;
+                    (
+                        count,
+                        [dir[0] / len * spacing, dir[1] / len * spacing],
+                        None,
+                    )
+                },
+                wright_protocol::SketchPatternKind::Circular { center, angle_deg, count } => {
+                    let center = match center {
+                        Some(c) => [d.resolve(&c[0])?, d.resolve(&c[1])?],
+                        None => [0.0, 0.0],
+                    };
+                    let angle = d.resolve(angle_deg)?;
+                    let count = validate_count(d.resolve(count)?)?;
+                    (count, [0.0, 0.0], Some((center, angle)))
+                },
+            };
+            if selected.is_empty() {
+                return Err(Error::Invalid(
+                    "sketch pattern needs at least one element id (hint: get_scene lists them)"
+                        .into(),
+                ));
+            }
+            let (created, modified) = {
+                let (elements, constraints, next_element, next_constraint, ..) =
+                    sketch_parts(d, *sketch)?;
+                for id in selected {
+                    if !elements.iter().any(|e| sketch::element_id(e) == *id) {
+                        return Err(Error::Invalid(format!(
+                            "sketch {sketch} has no element {id}"
+                        )));
+                    }
+                }
+                let source: Vec<SketchElement> = elements
+                    .iter()
+                    .filter(|e| selected.contains(&sketch::element_id(e)))
+                    .cloned()
+                    .collect();
+                let mut created = Vec::new();
+                let mut remaps: Vec<(u64, u64)> = Vec::new();
+                for copy in 1..count {
+                    let frac = copy as f64 / count as f64;
+                    let (dx, dy, rot) = match circular {
+                        Some((center, angle)) => {
+                            let a = angle * frac;
+                            let (s, c) = a.to_radians().sin_cos();
+                            // Rotate about `center`.
+                            let dx = center[0] - (center[0] * c - center[1] * s);
+                            let dy = center[1] - (center[0] * s + center[1] * c);
+                            (dx, dy, a)
+                        },
+                        None => (spacing[0] * copy as f64, spacing[1] * copy as f64, 0.0),
+                    };
+                    for src in &source {
+                        let old = sketch::element_id(src);
+                        let id = *next_element;
+                        *next_element += 1;
+                        elements.push(sketch::transform_element(src, id, dx, dy, rot));
+                        remaps.push((old, id));
+                        created.push(id);
+                    }
+                }
+                // Copy constraints whose refs are all within the selection.
+                let source_constraints: Vec<_> = constraints
+                    .iter()
+                    .filter(|c| {
+                        c.refs.iter().all(|r| selected.contains(&r.element))
+                            && !c.refs.is_empty()
+                    })
+                    .cloned()
+                    .collect();
+                for copy in 1..count {
+                    for c in &source_constraints {
+                        let mut nc = c.clone();
+                        nc.id = *next_constraint;
+                        *next_constraint += 1;
+                        let base = (copy as usize - 1) * source.len();
+                        for r in &mut nc.refs {
+                            if let Some(pos) = source.iter().position(|e| sketch::element_id(e) == r.element) {
+                                nc_ref_remap(&mut r.element, &remaps[base + pos]);
+                            }
+                        }
+                        constraints.push(nc);
+                    }
+                }
+                (created, Vec::new())
+            };
+            refresh_sketch(d, *doc, *sketch)?;
+            Ok(CommandResult::SketchEdited {
+                doc: *doc,
+                sketch: *sketch,
+                created,
+                removed: Vec::new(),
+                modified,
+                solved: true,
+                residual: 0.0,
+                dof: 0,
+                diagnostics: Vec::new(),
+            })
+        },
+
+        Command::SketchBoolean { doc, op, sketches, name } => {
+            if sketches.len() < 2 {
+                return Err(Error::Invalid(
+                    "sketch_boolean needs at least 2 sketches (hint: sketches=[a, b])".into(),
+                ));
+            }
+            let mut operands = Vec::with_capacity(sketches.len());
+            let mut first_placement: Option<(Vec3, Vec3, Vec3)> = None;
+            for &sketch in sketches {
+                let (loops, placement) = sketch_profile(d, *doc, sketch)?;
+                if let Some(first) = first_placement {
+                    let a = mat4::compose(first.0, first.1, first.2);
+                    let b = mat4::compose(placement.0, placement.1, placement.2);
+                    let same = (0..4).all(|c| (0..4).all(|r| (a[c][r] - b[c][r]).abs() < 1e-4));
+                    if !same {
+                        return Err(Error::Invalid(format!(
+                            "sketch_boolean operands must share one plane; sketch {sketch} is on a \
+                             different plane"
+                        )));
+                    }
+                } else {
+                    first_placement = Some(placement);
+                }
+                let polys = solid::normalize(&loops)?;
+                operands.push(
+                    polys.iter().map(|p| p.iter().map(|q| [q.x, q.y]).collect()).collect(),
+                );
+            }
+            let loops = sketch::boolean_loops(*op, &operands).map_err(Error::Invalid)?;
+            let (translation, rotation_deg, scale) =
+                first_placement.unwrap_or(([0.0; 3], [0.0; 3], [1.0; 3]));
+            let id = d.next_entity();
+            let mut new_elements = Vec::new();
+            let mut next = 1u64;
+            for lp in &loops {
+                for i in 0..lp.len() {
+                    new_elements.push(SketchElement::Line {
+                        id: next,
+                        p1: lp[i],
+                        p2: lp[(i + 1) % lp.len()],
+                        construction: false,
+                    });
+                    next += 1;
+                }
+            }
+            let entity = Entity {
+                id,
+                name: name.clone().unwrap_or_else(|| "sketch_boolean".into()),
+                shape: Shape::Sketch {
+                    elements: new_elements.clone(),
+                    constraints: Vec::new(),
+                    next_element: next,
+                    next_constraint: 1,
+                    solved: true,
+                    residual: 0.0,
+                    dof: 0,
+                    over_constrained: false,
+                    diagnostics: Vec::new(),
+                },
+                mesh: sketch::display_mesh(&new_elements),
+                translation,
+                rotation_deg,
+                scale,
+                color: [0.15, 0.55, 0.85, 1.0],
+                geom_key: rebuild::sketch_key(&new_elements),
+            };
+            d.state.entities.insert(id, entity);
+            Ok(CommandResult::SketchBuilt {
+                doc: *doc,
+                sketch: id,
+                name: name.clone().unwrap_or_else(|| "sketch_boolean".into()),
+                elements: new_elements.len(),
+                constraints: 0,
+                closed_loops: loops.len(),
+                solved: true,
+                residual: 0.0,
+                dof: 0,
+                reference: None,
+            })
         },
 
         Command::AddSketchCurves { doc, name, plane, elements, constraints } => {
@@ -4697,6 +5376,8 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
                     // is driven by radius/diameter constraints instead.
                     (Some(SketchElement::Arc { center, start_deg, .. }), 1) => *start_deg = angle(*center),
                     (Some(SketchElement::Arc { center, end_deg, .. }), 2) => *end_deg = angle(*center),
+                    (Some(SketchElement::Ellipse { center, .. }), 0) => *center = *to,
+                    (Some(SketchElement::Point { point: p, .. }), 0) => *p = *to,
                     (Some(SketchElement::Spline { points, .. }), p) => {
                         if let Some(q) = points.get_mut(*p as usize) {
                             *q = *to;
@@ -5042,7 +5723,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
             })
         },
 
-        Command::Sweep { doc, sketch, path, segments, name, color } => {
+        Command::Sweep { doc, sketch, path, segments, twist_deg, scale_end, name, color } => {
             let (loops, placement) = sketch_profile(d, *doc, *sketch)?;
             let (translation, rotation_deg, scale) = placement;
             // The sketch only supplies the profile and its in-plane X; the
@@ -5051,12 +5732,20 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
                 .iter()
                 .map(|lp| lp.iter().map(|p| [p[0] * scale[0], p[1] * scale[1]]).collect())
                 .collect();
+            let twist = match twist_deg {
+                Some(v) => d.resolve(v)?,
+                None => 0.0,
+            };
+            let scale_end = match scale_end {
+                Some(v) => d.resolve(v)?,
+                None => 1.0,
+            };
             let path = sweep::path_points(path, *segments, |v| d.resolve(v))?;
             let sketch_transform = mat4::compose(translation, rotation_deg, [1.0; 3]);
             let x_ref = mat4::transform_direction(&sketch_transform, [1.0, 0.0, 0.0]);
-            let key = rebuild::sweep_key(&scaled, x_ref, &path);
+            let key = rebuild::sweep_key_tapered(&scaled, x_ref, &path, twist, scale_end);
             let cached = d.cached_geometry(key, |_| {
-                let world = sweep::sweep(&scaled, x_ref, &path)?;
+                let world = sweep::sweep_tapered(&scaled, x_ref, &path, twist, scale_end)?;
                 let (mesh, center) = recenter(&world);
                 Ok(rebuild::CachedGeometry {
                     mesh,
@@ -5098,38 +5787,148 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
                     "loft needs at least 2 sketches (hint: sketches=[a, b])".into(),
                 ));
             }
-            let mut rings = Vec::with_capacity(sketches.len());
+            // Collect the raw loops/placement first. The single-loop path is
+            // byte-for-byte the original loft (the committed differential
+            // example depends on it); the multi-loop path normalizes the
+            // contours so holes can be paired across profiles.
+            let mut raw: Vec<(Vec<Vec<[f64; 2]>>, (Vec3, Vec3, Vec3))> = Vec::new();
             for &sketch in sketches {
-                let (loops, (translation, rotation_deg, scale)) = sketch_profile(d, *doc, sketch)?;
-                if loops.len() != 1 {
-                    return Err(Error::Invalid(format!(
-                        "loft sketch {sketch} has {} closed loops; loft supports one outer loop per \
-                         sketch (hint: remove holes or split the sketch)",
-                        loops.len()
-                    )));
-                }
-                let m = mat4::compose(translation, rotation_deg, scale);
-                let ring: Vec<Vec3> = loops[0]
-                    .iter()
-                    .map(|p| {
-                        let w = mat4::transform_point(&m, [p[0] as f32, p[1] as f32, 0.0]);
-                        [w[0] as f64, w[1] as f64, w[2] as f64]
-                    })
-                    .collect();
-                rings.push(ring);
+                raw.push(sketch_profile(d, *doc, sketch)?);
             }
             let segments = segments.unwrap_or(64).clamp(8, 512);
-            let key = rebuild::loft_key(&rings, segments);
-            let cached = d.cached_geometry(key, |_| {
-                let world = loft::loft(&rings, segments)?;
-                let (mesh, center) = recenter(&world);
-                Ok(rebuild::CachedGeometry {
-                    mesh,
-                    volume: Some(fillet::signed_volume(&world)),
-                    edges: None,
-                    center: Some(center),
-                })
-            })?;
+            let simple = raw.iter().all(|(loops, _)| loops.len() == 1);
+            let (key, cached) = if simple {
+                let mut rings = Vec::with_capacity(raw.len());
+                for (loops, (translation, rotation_deg, scale)) in &raw {
+                    let m = mat4::compose(*translation, *rotation_deg, *scale);
+                    let ring: Vec<Vec3> = loops[0]
+                        .iter()
+                        .map(|p| {
+                            let w = mat4::transform_point(&m, [p[0] as f32, p[1] as f32, 0.0]);
+                            [w[0] as f64, w[1] as f64, w[2] as f64]
+                        })
+                        .collect();
+                    rings.push(ring);
+                }
+                let key = rebuild::loft_key(&rings, segments);
+                let cached = d.cached_geometry(key, |_| {
+                    let world = loft::loft(&rings, segments)?;
+                    let (mesh, center) = recenter(&world);
+                    Ok(rebuild::CachedGeometry {
+                        mesh,
+                        volume: Some(fillet::signed_volume(&world)),
+                        edges: None,
+                        center: Some(center),
+                    })
+                })?;
+                (key, cached)
+            } else {
+                let mut profiles: Vec<(Vec<Vec<Vec3>>, Vec<Vec<Vec3>>)> = Vec::new();
+                for (loops, (translation, rotation_deg, scale)) in &raw {
+                    let polys = solid::normalize(loops)?;
+                    let m = mat4::compose(*translation, *rotation_deg, *scale);
+                    let mut outers: Vec<Vec<Vec3>> = Vec::new();
+                    let mut holes: Vec<Vec<Vec3>> = Vec::new();
+                    for poly in &polys {
+                        let pts2: Vec<[f64; 2]> = poly.iter().map(|p| [p.x, p.y]).collect();
+                        let ring: Vec<Vec3> = pts2
+                            .iter()
+                            .map(|p| {
+                                let w = mat4::transform_point(&m, [p[0] as f32, p[1] as f32, 0.0]);
+                                [w[0] as f64, w[1] as f64, w[2] as f64]
+                            })
+                            .collect();
+                        if poly_signed_area(&pts2) >= 0.0 {
+                            outers.push(ring);
+                        } else {
+                            holes.push(ring);
+                        }
+                    }
+                    outers.sort_by(|a, b| ring_area(b).total_cmp(&ring_area(a)));
+                    holes.sort_by(|a, b| ring_area(b).total_cmp(&ring_area(a)));
+                    profiles.push((outers, holes));
+                }
+                let n_out = profiles[0].0.len();
+                let n_hole = profiles[0].1.len();
+                for (i, (outers, holes)) in profiles.iter().enumerate() {
+                    if outers.len() != n_out || holes.len() != n_hole {
+                        return Err(Error::Invalid(format!(
+                            "loft profile {i} has {} outer loop(s) and {} hole(s); every profile must \
+                             have the same structure as the first ({} and {})",
+                            outers.len(),
+                            holes.len(),
+                            n_out,
+                            n_hole
+                        )));
+                    }
+                }
+                if n_out == 0 {
+                    return Err(Error::Invalid("loft profiles enclose no area".into()));
+                }
+                let mut all_rings: Vec<Vec<Vec3>> = Vec::new();
+                for k in 0..n_out {
+                    all_rings.extend(profiles.iter().map(|(outers, _)| outers[k].clone()));
+                }
+                for k in 0..n_hole {
+                    all_rings.extend(profiles.iter().map(|(_, holes)| holes[k].clone()));
+                }
+                let key = rebuild::loft_profiles_key(&all_rings, n_out, n_hole, segments);
+                let cached = d.cached_geometry(key, |_| {
+                    let mut outers = Vec::new();
+                    for k in 0..n_out {
+                        let rings: Vec<Vec<Vec3>> =
+                            profiles.iter().map(|(outers, _)| outers[k].clone()).collect();
+                        outers.push(loft::loft(&rings, segments)?);
+                    }
+                    let mut world = if outers.len() == 1 {
+                        outers.remove(0)
+                    } else {
+                        boolean::boolean(BooleanOp::Union, &outers)?
+                    };
+                    // Holes are subtracted as tubes that overshoot both caps,
+                    // so the caps get real openings without a special cap
+                    // mesher.
+                    for k in 0..n_hole {
+                        let mut rings: Vec<Vec<Vec3>> =
+                            profiles.iter().map(|(_, holes)| holes[k].clone()).collect();
+                        let first = loft_centroid(&rings[0]);
+                        let last = loft_centroid(rings.last().unwrap());
+                        let up = [
+                            last[0] - first[0],
+                            last[1] - first[1],
+                            last[2] - first[2],
+                        ];
+                        let span = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+                        let up = if span > 1e-9 {
+                            [up[0] / span, up[1] / span, up[2] / span]
+                        } else {
+                            [0.0, 0.0, 1.0]
+                        };
+                        let margin = (span * 0.02).max(0.1);
+                        for p in rings.first_mut().unwrap() {
+                            for i in 0..3 {
+                                p[i] -= up[i] * margin;
+                            }
+                        }
+                        let n = rings.len();
+                        for p in rings[n - 1].iter_mut() {
+                            for i in 0..3 {
+                                p[i] += up[i] * margin;
+                            }
+                        }
+                        let hole = loft::loft(&rings, segments)?;
+                        world = boolean::boolean(BooleanOp::Difference, &[world, hole])?;
+                    }
+                    let (mesh, center) = recenter(&world);
+                    Ok(rebuild::CachedGeometry {
+                        mesh,
+                        volume: Some(fillet::signed_volume(&world)),
+                        edges: None,
+                        center: Some(center),
+                    })
+                })?;
+                (key, cached)
+            };
             let center = cached.center.unwrap_or([0.0; 3]);
             let volume = cached.volume.unwrap_or(0.0);
             let tris = cached.mesh.indices.len() / 3;
@@ -5285,6 +6084,7 @@ fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
                 .iter()
                 .filter(|(_, e)| match &e.shape {
                     Shape::Extrude { sketch, .. }
+                    | Shape::Thicken { sketch, .. }
                     | Shape::Revolve { sketch, .. }
                     | Shape::Sweep { sketch } => *sketch == *entity,
                     Shape::Loft { sketches } => sketches.contains(entity),
@@ -5551,7 +6351,9 @@ fn collect_drawing(
                 add_sketch_curves(&mut out, &e.name, id, elements, mode)?;
                 sources += 1;
             },
-            Shape::Extrude { sketch, .. } | Shape::Revolve { sketch, .. } => {
+            Shape::Extrude { sketch, .. }
+            | Shape::Thicken { sketch, .. }
+            | Shape::Revolve { sketch, .. } => {
                 add_source_profiles(&mut out, doc, d, &e.name, id, &[*sketch])?;
                 sources += 1;
             },
@@ -5566,7 +6368,7 @@ fn collect_drawing(
             _ => {
                 return Err(Error::Invalid(format!(
                     "entity {id} ('{}', {}) has no 2D sketch profile to export (hint: 2D export \
-                     covers sketches and solids built from one — extrude, revolve, sweep or loft; \
+                     covers sketches and solids built from one — extrude, revolve,                      thicken, sweep or loft; \
                      use export_stl/export_3mf for tessellated solids)",
                     e.name,
                     e.shape.kind()
@@ -5659,6 +6461,19 @@ fn add_sketch_curves(
                     }
                     (*construction, CurveKind::Polyline { points: pts, closed: *closed })
                 },
+                SketchElement::Ellipse {
+                    center, rx, ry, rotation_deg, start_deg, end_deg, construction, ..
+                } => {
+                    if rx.abs() <= 0.0 || ry.abs() <= 0.0 {
+                        continue;
+                    }
+                    let closed = start_deg.is_none() && end_deg.is_none();
+                    let (s, e) = (start_deg.unwrap_or(0.0), end_deg.unwrap_or(360.0));
+                    let sweep = sketch::arc_sweep(s, e);
+                    let pts = sketch::ellipse_points(*center, *rx, *ry, *rotation_deg, s, s + sweep);
+                    (*construction, CurveKind::Polyline { points: pts, closed: closed || sweep >= 359.999 })
+                },
+                SketchElement::Point { .. } => continue,
             };
             let layer = if construction { construction_layer } else { drawing_layer };
             out.curves.push(Curve { layer, kind });
@@ -5753,6 +6568,7 @@ fn reshape(
     kind: fillet::Kind,
     edges: Option<&EdgeFilter>,
     min_angle_deg: Option<f64>,
+    extent: Option<[f64; 2]>,
 ) -> Result<CommandResult> {
     let min_angle_deg = min_angle_deg.unwrap_or(30.0);
     let (input_key, placement, transform) = {
@@ -5772,7 +6588,7 @@ fn reshape(
 
     let empty = EdgeFilter::default();
     let filter = edges.unwrap_or(&empty);
-    let key = rebuild::reshape_key(input_key, placement, kind, filter, min_angle_deg);
+    let key = rebuild::reshape_key(input_key, placement, kind, filter, min_angle_deg, extent);
 
     // Resolve the selector against the live geometry even on a cache hit:
     // the mesh may be memoized, but the reference report and its drift check
@@ -5793,7 +6609,7 @@ fn reshape(
     let cached = d.cached_geometry(key, |d| {
         let e = d.state.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
         let world = transform_mesh(&e.mesh, &transform);
-        let (world, edges) = fillet::apply(&world, kind, filter, min_angle_deg)?;
+        let (world, edges) = fillet::apply(&world, kind, filter, min_angle_deg, extent)?;
         let volume = fillet::signed_volume(&world);
 
         let inv = mat4::inverse(&transform).ok_or_else(|| {
@@ -5845,9 +6661,7 @@ fn bind_edge_expect(d: &mut Document, report: &ReferenceReport) {
     ) = d.state.program.get_mut(step)
     {
         if filter.expect.is_none() {
-            filter.expect = Some(expect);
-        }
-    }
+            filter.expect = Some(expect);}}
 }
 
 /// Store what a face-plane selector resolved to in its `add_sketch` step.
@@ -5880,6 +6694,9 @@ fn rebuild_dependents(d: &mut Document, doc: DocId, sketch: EntityId) -> Result<
         let kind = match d.state.entities.get(&id) {
             Some(e) => match e.shape {
                 Shape::Extrude { sketch: s, distance } if s == sketch => Some(ExtrudeKind::Extrude(distance)),
+                Shape::Thicken { sketch: s, thickness } if s == sketch => {
+                    Some(ExtrudeKind::Extrude(thickness))
+                },
                 Shape::Revolve { sketch: s, angle_deg, axis, segments } if s == sketch => {
                     Some(ExtrudeKind::Revolve(angle_deg, axis, segments))
                 },
@@ -5998,6 +6815,39 @@ fn refresh_sketch(d: &mut Document, doc: DocId, sketch: EntityId) -> Result<sket
 enum SketchOutcome {
     Element(DocId, EntityId, u64),
     Constraint(DocId, EntityId, u64, sketch::SolveReport),
+}
+
+fn edited_result(
+    d: &Document,
+    doc: DocId,
+    sketch: EntityId,
+    edit: sketch::SketchEdit,
+) -> CommandResult {
+    use crate::sketch::SketchEdit;
+    let SketchEdit { created, removed, modified } = edit;
+    let (solved, residual, dof, diagnostics) = match d.state.entities.get(&sketch).map(|e| &e.shape) {
+        Some(Shape::Sketch { solved, residual, dof, diagnostics, .. }) => {
+            (*solved, *residual, *dof, diagnostics.clone())
+        },
+        _ => (true, 0.0, 0, Vec::new()),
+    };
+    CommandResult::SketchEdited {
+        doc,
+        sketch,
+        created,
+        removed,
+        modified,
+        solved,
+        residual,
+        dof,
+        diagnostics,
+    }
+}
+
+fn nc_ref_remap(value: &mut u64, pair: &(u64, u64)) {
+    if *value == pair.0 {
+        *value = pair.1;
+    }
 }
 
 fn sketch_result(outcome: SketchOutcome) -> CommandResult {
@@ -6270,6 +7120,37 @@ pub(crate) fn transform_mesh(mesh: &Mesh, m: &Mat4) -> Mesh {
 /// Compute a mesh's bounding-box center and shift positions so the box is
 /// centered on the origin. Returns `(mesh, center)` where `center` is the
 /// translation that undoes the shift (i.e. the original center).
+fn poly_signed_area(pts: &[[f64; 2]]) -> f64 {
+    let mut a = 0.0;
+    for i in 0..pts.len() {
+        let p = pts[i];
+        let q = pts[(i + 1) % pts.len()];
+        a += p[0] * q[1] - q[0] * p[1];
+    }
+    a * 0.5
+}
+
+fn ring_area(ring: &[Vec3]) -> f64 {
+    let mut a = 0.0;
+    for i in 0..ring.len() {
+        let p = ring[i];
+        let q = ring[(i + 1) % ring.len()];
+        a += p[0] * q[1] - q[0] * p[1];
+    }
+    a.abs() * 0.5
+}
+
+fn loft_centroid(ring: &[Vec3]) -> Vec3 {
+    let mut c = [0.0; 3];
+    for p in ring {
+        for i in 0..3 {
+            c[i] += p[i];
+        }
+    }
+    let n = ring.len().max(1) as f64;
+    [c[0] / n, c[1] / n, c[2] / n]
+}
+
 pub(crate) fn recenter(mesh: &Mesh) -> (Mesh, Vec3) {
     let mut min = [f64::MAX; 3];
     let mut max = [f64::MIN; 3];
@@ -6353,6 +7234,7 @@ fn add_entity(
         | Shape::Revolve { .. }
         | Shape::Sweep { .. }
         | Shape::Loft { .. }
+        | Shape::Thicken { .. }
         | Shape::Thread
         | Shape::Copy { .. }
         | Shape::Mesh
@@ -9413,7 +10295,7 @@ mod tests {
 
         let text = String::from_utf8(first).unwrap();
         assert!(text.contains("\"format\": \"wright-document\""));
-        assert!(text.contains("\"version\": 7"));
+        assert!(text.contains("\"version\": 8"));
         assert!(text.contains("print('hi')"), "the embedded source is preserved");
         // The file is the program, not the geometry.
         assert!(!text.contains("\"mesh\""));
@@ -9823,9 +10705,10 @@ mod tests {
                 doc: 1,
                 entity: id,
                 radius: num(2.0),
+                radius_end: None,
+                extent: None,
                 edges: None,
-                min_angle_deg: None,
-            })
+                min_angle_deg: None,})
             .unwrap(),
         );
         assert_eq!(entity, id, "the entity is reshaped, not replaced");
@@ -9887,9 +10770,10 @@ mod tests {
                 doc: 1,
                 entity: id,
                 radius: Scalar::Expression("r".into()),
+                radius_end: None,
+                extent: None,
                 edges: Some(EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() }),
-                min_angle_deg: None,
-            })
+                min_angle_deg: None,})
             .unwrap(),
         );
         assert_eq!(edges, 4, "only the vertical corners");
@@ -9940,9 +10824,9 @@ mod tests {
                 doc: 1,
                 entity: id,
                 distance: num(2.0),
+                distance2: None,
                 edges: Some(EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() }),
-                min_angle_deg: None,
-            })
+                min_angle_deg: None,})
             .unwrap(),
         );
         assert_eq!(edges, 4);
@@ -9971,9 +10855,10 @@ mod tests {
                 doc: 1,
                 entity: s,
                 radius: num(1.0),
+                radius_end: None,
+                extent: None,
                 edges: None,
-                min_angle_deg: None,
-            })
+                min_angle_deg: None,})
             .unwrap_err();
         assert!(err.to_string().contains("sketch"), "{err}");
 
@@ -9983,9 +10868,10 @@ mod tests {
                 doc: 1,
                 entity: id,
                 radius: num(0.0),
+                radius_end: None,
+                extent: None,
                 edges: None,
-                min_angle_deg: None,
-            })
+                min_angle_deg: None,})
             .unwrap_err();
         assert!(err.to_string().contains("positive"), "{err}");
 
@@ -9994,9 +10880,10 @@ mod tests {
                 doc: 1,
                 entity: id,
                 radius: num(1.0),
+                radius_end: None,
+                extent: None,
                 edges: Some(EdgeFilter { near: Some([0.0, 0.0, 0.0]), ..Default::default() }),
-                min_angle_deg: None,
-            })
+                min_angle_deg: None,})
             .unwrap_err();
         assert!(err.to_string().contains("near_radius"), "{err}");
 
@@ -10016,9 +10903,10 @@ mod tests {
                 doc: 1,
                 entity: id,
                 radius: num(1.0),
+                radius_end: None,
+                extent: None,
                 edges: None,
-                min_angle_deg: None,
-            })
+                min_angle_deg: None,})
             .unwrap(),
         );
         assert_eq!(edges, 12);
@@ -10049,9 +10937,10 @@ mod tests {
             doc: 1,
             entity: id,
             radius: num(2.0),
+                radius_end: None,
+                extent: None,
             edges: Some(EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() }),
-            min_angle_deg: None,
-        })
+            min_angle_deg: None,})
         .unwrap();
         let saved = entity_snapshot(&mut a, id).mesh;
         a.execute(Command::SaveDocument { doc: 1, path: path_s.clone(), source: None }).unwrap();
@@ -10221,9 +11110,10 @@ mod tests {
             doc: 1,
             entity: fused,
             radius: num(1.0),
+                radius_end: None,
+                extent: None,
             edges: Some(EdgeFilter { normals: Some(vec![[0.0, 0.0, 1.0]]), ..Default::default() }),
-            min_angle_deg: None,
-        })
+            min_angle_deg: None,})
         .unwrap();
 
         match e
@@ -11035,9 +11925,10 @@ mod tests {
                 doc: 1,
                 entity: id,
                 radius: num(radius),
+                radius_end: None,
+                extent: None,
                 edges: None,
-                min_angle_deg: None,
-            })
+                min_angle_deg: None,})
             .unwrap()
         {
             CommandResult::EntityModified { entity, .. } => entity,
@@ -11385,9 +12276,10 @@ mod tests {
                     doc: 1,
                     entity: 1,
                     radius: num(1.5),
+                radius_end: None,
+                extent: None,
                     edges: Some(edge_filter()),
-                    min_angle_deg: Some(30.0),
-                },
+                    min_angle_deg: Some(30.0),},
             ],
         ));
         cases.push((
@@ -11398,9 +12290,9 @@ mod tests {
                     doc: 1,
                     entity: 1,
                     distance: num(1.0),
+                distance2: None,
                     edges: Some(edge_filter()),
-                    min_angle_deg: Some(30.0),
-                },
+                    min_angle_deg: Some(30.0),},
             ],
         ));
         cases.push((
@@ -11542,9 +12434,10 @@ mod tests {
                         pitch: num(4.0),
                         turns: num(1.0),
                         hand: Hand::Right,
-                        segments_per_turn: Some(6),
-                    },
+                        segments_per_turn: Some(6)},
                     segments: Some(6),
+                    twist_deg: None,
+                    scale_end: None,
                     name: None,
                     color: None,
                 },
@@ -12021,9 +12914,10 @@ mod tests {
                     pitch: num(8.0),
                     turns: num(1.0),
                     hand: Hand::Right,
-                    segments_per_turn: Some(16),
-                },
+                    segments_per_turn: Some(16)},
                 segments: None,
+                twist_deg: None,
+                scale_end: None,
                 name: Some("spring".into()),
                 color: None,
             })
@@ -12548,9 +13442,10 @@ mod tests {
                 doc: 1,
                 entity: id,
                 radius: num(1.0),
+                radius_end: None,
+                extent: None,
                 edges: Some(vertical.selector.clone()),
-                min_angle_deg: None,
-            })
+                min_angle_deg: None,})
             .unwrap();
         let reference = match first {
             CommandResult::EntityModified { reference, .. } => {
@@ -12572,8 +13467,7 @@ mod tests {
             .unwrap();
         match &doc.state.program[step] {
             Command::Fillet { edges: Some(filter), .. } => {
-                assert!(filter.expect.is_some(), "the live command binds");
-            },
+                assert!(filter.expect.is_some(), "the live command binds");},
             other => panic!("unexpected program step {other:?}"),
         }
 
@@ -12621,9 +13515,10 @@ mod tests {
             doc: 1,
             entity: id,
             radius: num(1.0),
+                radius_end: None,
+                extent: None,
             edges: Some(edge),
-            min_angle_deg: None,
-        })
+            min_angle_deg: None,})
         .unwrap();
 
         // Simulate a document whose recorded binding no longer describes the
@@ -12632,8 +13527,7 @@ mod tests {
             let d = e.doc_mut(1).unwrap();
             let step = d.state.program.iter().position(|c| matches!(c, Command::Fillet { .. })).unwrap();
             if let Command::Fillet { edges: Some(filter), .. } = &mut d.state.program[step] {
-                filter.expect.as_mut().unwrap().fingerprint = "0".repeat(16);
-            }
+                filter.expect.as_mut().unwrap().fingerprint = "0".repeat(16);}
             d.replay().unwrap();
         }
         let checks = match e.execute(Command::Validate { doc: 1, entities: None, min_wall_mm: None, overhang_angle_deg: None, layer_height_mm: None, min_feature_mm: None, bridge_angle_deg: None }).unwrap() {
@@ -12674,9 +13568,10 @@ mod tests {
                 doc,
                 entity: id,
                 radius: num(1.0),
+                radius_end: None,
+                extent: None,
                 edges: Some(selector),
-                min_angle_deg: None,
-            })
+                min_angle_deg: None,})
             .unwrap();
         };
         build(2, [0.0, 0.0, 0.0]);
@@ -12793,9 +13688,10 @@ mod tests {
             doc: 1,
             entity: id,
             radius: num(1.0),
+                radius_end: None,
+                extent: None,
             edges: Some(edge),
-            min_angle_deg: None,
-        })
+            min_angle_deg: None,})
         .unwrap();
         a.execute(Command::SaveDocument { doc: 1, path: p1s.clone(), source: None }).unwrap();
 
@@ -13029,9 +13925,10 @@ mod tests {
             doc: 1,
             entity: fused,
             radius: num(1.5),
+                radius_end: None,
+                extent: None,
             edges: Some(EdgeFilter { convex: Some(true), ..Default::default() }),
-            min_angle_deg: None,
-        })
+            min_angle_deg: None,})
         .unwrap();
         assert_eq!(program_of(&mut e).0.len(), 4);
         let filleted_volume = volume_of(&mut e, fused);
@@ -13206,9 +14103,10 @@ mod tests {
             doc: 1,
             entity: plate,
             radius: num(1.0),
+                radius_end: None,
+                extent: None,
             edges: None,
-            min_angle_deg: None,
-        })
+            min_angle_deg: None,})
         .unwrap();
         let rounded = volume_of(&mut e, plate);
 
@@ -13239,8 +14137,7 @@ mod tests {
         assert!((volume_of(&mut e, 3) - rounded).abs() < 1e-6);
         match &program_of(&mut e).0[3] {
             Command::Fillet { entity, .. } => assert_eq!(*entity, 3),
-            other => panic!("step 3 should be the fillet, got {other:?}"),
-        }
+            other => panic!("step 3 should be the fillet, got {other:?}"),}
 
         // More copies: everything downstream renumbers again.
         e.execute(Command::SetParameter {
@@ -13259,8 +14156,7 @@ mod tests {
         assert!((volume_of(&mut e, 5) - rounded).abs() < 1e-6);
         match &program_of(&mut e).0[3] {
             Command::Fillet { entity, .. } => assert_eq!(*entity, 5),
-            other => panic!("step 3 should be the fillet, got {other:?}"),
-        }
+            other => panic!("step 3 should be the fillet, got {other:?}"),}
     }
 
     #[test]
@@ -13274,9 +14170,10 @@ mod tests {
             doc: 1,
             entity: box_id,
             radius: num(1.0),
+                radius_end: None,
+                extent: None,
             edges: None,
-            min_angle_deg: None,
-        })
+            min_angle_deg: None,})
         .unwrap();
         patch(&mut a, vec![insert_box(0, "extra", 4.0)], false);
         a.execute(Command::Suppress { doc: 1, steps: vec![0], suppress: true }).unwrap();
@@ -13287,8 +14184,7 @@ mod tests {
         assert_eq!(program.len(), 3);
         match &program[2] {
             Command::Fillet { entity, .. } => assert_eq!(*entity, 1),
-            other => panic!("step 2 should be the fillet, got {other:?}"),
-        }
+            other => panic!("step 2 should be the fillet, got {other:?}"),}
         let signature = scene_sig(&a);
         a.execute(Command::SaveDocument { doc: 1, path: p1s.clone(), source: None }).unwrap();
 
@@ -14167,4 +15063,703 @@ mod tests {
         e.execute(Command::ApplyConfig { doc: 1, name: Some("last-off".into()) }).unwrap();
         assert_eq!(entity_ids(&mut e), vec![1, 2, 3]);
     }
+    // --- M27 sketch & solid vocabulary ---------------------------------
+
+    fn new_sketch(e: &mut Engine, name: &str) -> EntityId {
+        match e.execute(Command::AddSketch { doc: 1, name: name.into(), plane: None }).unwrap() {
+            CommandResult::EntityCreated { entity, .. } => entity,
+            r => panic!("unexpected result {r:?}"),
+        }
+    }
+
+    fn line(e: &mut Engine, sketch: EntityId, a: (f64, f64), b: (f64, f64)) -> u64 {
+        match e
+            .execute(Command::AddSketchLine {
+                doc: 1,
+                sketch,
+                p1: [num(a.0), num(a.1)],
+                p2: [num(b.0), num(b.1)],
+                construction: false,
+            })
+            .unwrap()
+        {
+            CommandResult::SketchElementCreated { element, .. } => element,
+            r => panic!("unexpected result {r:?}"),
+        }
+    }
+
+    fn sketch_extrude(e: &mut Engine, sketch: EntityId, distance: f64) -> (EntityId, f64) {
+        match e
+            .execute(Command::Extrude {
+                doc: 1,
+                sketch,
+                distance: num(distance),
+                name: None,
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::SolidCreated { entity, volume, .. } => (entity, volume),
+            r => panic!("unexpected result {r:?}"),
+        }
+    }
+
+    #[test]
+    fn ellipse_and_point_are_first_class_sketch_geometry() {
+        let mut e = engine();
+        let s = new_sketch(&mut e, "disc");
+        match e
+            .execute(Command::AddSketchEllipse {
+                doc: 1,
+                sketch: s,
+                center: [num(0.0), num(0.0)],
+                rx: num(20.0),
+                ry: num(10.0),
+                rotation_deg: Some(num(0.0)),
+                start_deg: None,
+                end_deg: None,
+                construction: false,
+            })
+            .unwrap()
+        {
+            CommandResult::SketchElementCreated { element, .. } => assert_eq!(element, 1),
+            r => panic!("unexpected result {r:?}"),
+        }
+        let p = match e
+            .execute(Command::AddSketchPoint {
+                doc: 1,
+                sketch: s,
+                point: [num(0.0), num(0.0)],
+                construction: true,
+            })
+            .unwrap()
+        {
+            CommandResult::SketchElementCreated { element, .. } => element,
+            r => panic!("unexpected result {r:?}"),
+        };
+        match e
+            .execute(Command::Constrain {
+                doc: 1,
+                sketch: s,
+                kind: wright_protocol::ConstraintKind::Coincident,
+                refs: vec![
+                    wright_protocol::SketchRef { element: 1, point: Some(0) },
+                    wright_protocol::SketchRef { element: p, point: Some(0) },
+                ],
+                value: None,
+            })
+            .unwrap()
+        {
+            CommandResult::ConstraintCreated { solved, .. } => assert!(solved),
+            r => panic!("unexpected result {r:?}"),
+        }
+        let (_, v) = sketch_extrude(&mut e, s, 5.0);
+        let expected = std::f64::consts::PI * 20.0 * 10.0 * 5.0;
+        assert!((v - expected).abs() / expected < 0.01, "volume {v} vs {expected}");
+    }
+
+    #[test]
+    fn sketch_fillet_and_chamfer_close_the_corner() {
+        let mut e = engine();
+        let s = new_sketch(&mut e, "plate");
+        for (a, b) in [
+            ((0.0, 0.0), (40.0, 0.0)),
+            ((40.0, 0.0), (40.0, 40.0)),
+            ((40.0, 40.0), (0.0, 40.0)),
+            ((0.0, 40.0), (0.0, 0.0)),
+        ] {
+            line(&mut e, s, a, b);
+        }
+        match e
+            .execute(Command::SketchFillet {
+                doc: 1,
+                sketch: s,
+                at: [num(0.0), num(0.0)],
+                radius: num(5.0),
+            })
+            .unwrap()
+        {
+            CommandResult::SketchEdited { created, modified, .. } => {
+                assert_eq!(created.len(), 1);
+                assert_eq!(modified.len(), 2);
+            },
+            r => panic!("unexpected result {r:?}"),
+        }
+        let (_, v) = sketch_extrude(&mut e, s, 10.0);
+        let area = 40.0 * 40.0 - (25.0 - std::f64::consts::PI * 25.0 / 4.0);
+        assert!((v - area * 10.0).abs() / (area * 10.0) < 0.01, "volume {v}");
+
+        // A chamfer on a fresh square keeps a closed profile with the same
+        // corner treatment, just without the arc.
+        let s2 = new_sketch(&mut e, "plate2");
+        for (a, b) in [
+            ((0.0, 0.0), (40.0, 0.0)),
+            ((40.0, 0.0), (40.0, 40.0)),
+            ((40.0, 40.0), (0.0, 40.0)),
+            ((0.0, 40.0), (0.0, 0.0)),
+        ] {
+            line(&mut e, s2, a, b);
+        }
+        e.execute(Command::SketchChamfer {
+            doc: 1,
+            sketch: s2,
+            at: [num(40.0), num(40.0)],
+            distance: num(5.0),
+        })
+        .unwrap();
+        let (_, v2) = sketch_extrude(&mut e, s2, 10.0);
+        let area2 = 40.0 * 40.0 - 12.5;
+        assert!((v2 - area2 * 10.0).abs() / (area2 * 10.0) < 0.01, "volume {v2}");
+    }
+
+    #[test]
+    fn sketch_pattern_repeats_elements_and_their_constraints() {
+        let mut e = engine();
+        let s = new_sketch(&mut e, "rows");
+        let a = line(&mut e, s, (0.0, 0.0), (10.0, 0.0));
+        line(&mut e, s, (10.0, 0.0), (10.0, 10.0));
+        match e
+            .execute(Command::SketchPattern {
+                doc: 1,
+                sketch: s,
+                elements: vec![a],
+                kind: wright_protocol::SketchPatternKind::Linear {
+                    direction: [num(1.0), num(0.0)],
+                    spacing: num(20.0),
+                    count: num(3.0),
+                },
+            })
+            .unwrap()
+        {
+            CommandResult::SketchEdited { created, .. } => assert_eq!(created.len(), 2),
+            r => panic!("unexpected result {r:?}"),
+        }
+        let snap = match e.execute(Command::GetScene { doc: 1 }).unwrap() {
+            CommandResult::Scene { mut entities, .. } => entities.remove(0),
+            r => panic!("unexpected result {r:?}"),
+        };
+        let sketch = snap.sketch.unwrap();
+        assert_eq!(sketch.elements.len(), 4);
+    }
+
+    #[test]
+    fn sketch_boolean_unions_and_subtracts_regions() {
+        let mut e = engine();
+        let a = new_sketch(&mut e, "a");
+        e.execute(Command::AddSketchCircle {
+            doc: 1,
+            sketch: a,
+            center: [num(0.0), num(0.0)],
+            radius: num(10.0),
+            construction: false,
+        })
+        .unwrap();
+        let b = new_sketch(&mut e, "b");
+        e.execute(Command::AddSketchCircle {
+            doc: 1,
+            sketch: b,
+            center: [num(10.0), num(0.0)],
+            radius: num(10.0),
+            construction: false,
+        })
+        .unwrap();
+        let union = match e
+            .execute(Command::SketchBoolean {
+                doc: 1,
+                op: BooleanOp::Union,
+                sketches: vec![a, b],
+                name: Some("both".into()),
+            })
+            .unwrap()
+        {
+            CommandResult::SketchBuilt { sketch, closed_loops, .. } => {
+                assert_eq!(closed_loops, 1);
+                sketch
+            },
+            r => panic!("unexpected result {r:?}"),
+        };
+        let (_, v) = sketch_extrude(&mut e, union, 2.0);
+        let overlap = 200.0 * (0.5f64).acos() - 5.0 * 300.0f64.sqrt();
+        let expected = (2.0 * std::f64::consts::PI * 100.0 - overlap) * 2.0;
+        assert!((v - expected).abs() / expected < 0.02, "union volume {v} vs {expected}");
+        let diff = match e
+            .execute(Command::SketchBoolean {
+                doc: 1,
+                op: BooleanOp::Difference,
+                sketches: vec![a, b],
+                name: Some("left".into()),
+            })
+            .unwrap()
+        {
+            CommandResult::SketchBuilt { sketch, .. } => sketch,
+            r => panic!("unexpected result {r:?}"),
+        };
+        let (_, vd) = sketch_extrude(&mut e, diff, 2.0);
+        assert!(vd > 100.0 && vd < v, "difference volume {vd}");
+    }
+
+    #[test]
+    fn text_becomes_extrudable_profiles() {
+        let mut e = engine();
+        let s = new_sketch(&mut e, "label");
+        match e
+            .execute(Command::AddSketchText {
+                doc: 1,
+                sketch: s,
+                text: "HI".into(),
+                origin: [num(0.0), num(0.0)],
+                height: num(10.0),
+                stroke: Some(num(1.2)),
+                rotation_deg: None,
+                construction: false,
+            })
+            .unwrap()
+        {
+            CommandResult::SketchEdited { created, .. } => assert!(!created.is_empty()),
+            r => panic!("unexpected result {r:?}"),
+        }
+        let (_, v) = sketch_extrude(&mut e, s, 2.0);
+        assert!(v > 0.0 && v < 200.0, "text volume {v}");
+    }
+
+    #[test]
+    fn split_halves_sum_to_the_original_volume() {
+        let mut e = engine();
+        let b = add_box(&mut e, [0.0, 0.0, 5.0], [40.0, 20.0, 10.0]);
+        let (other, va, vb) = match e
+            .execute(Command::Split {
+                doc: 1,
+                entity: b,
+                plane: WorkPlane::Datum {
+                    plane: wright_protocol::DatumPlane::Yz,
+                    offset: Some(num(0.0)),
+                },
+                name: None,
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::SolidSplit { other, volume, other_volume, .. } => {
+                (other, volume, other_volume)
+            },
+            r => panic!("unexpected result {r:?}"),
+        };
+        assert!((va - 4000.0).abs() < 20.0, "{va}");
+        assert!((vb - 4000.0).abs() < 20.0, "{vb}");
+        assert_eq!(entity_ids(&mut e), vec![b, other]);
+    }
+
+    #[test]
+    fn offset_draft_thicken_rib_and_emboss_change_the_body() {
+        let mut e = engine();
+        let b = add_box(&mut e, [0.0, 0.0, 10.0], [40.0, 40.0, 20.0]);
+        let base = volume_of(&mut e, b);
+        match e
+            .execute(Command::OffsetSolid { doc: 1, entity: b, distance: num(2.0) })
+            .unwrap()
+        {
+            CommandResult::SolidModified { volume, .. } => assert!(volume > base, "{volume} vs {base}"),
+            r => panic!("unexpected result {r:?}"),
+        }
+        e.execute(Command::Undo { doc: 1 }).unwrap();
+        match e
+            .execute(Command::Draft {
+                doc: 1,
+                entity: b,
+                angle_deg: num(-10.0),
+                plane: Some(WorkPlane::Datum {
+                    plane: wright_protocol::DatumPlane::Xy,
+                    offset: Some(num(0.0)),
+                }),
+            })
+            .unwrap()
+        {
+            CommandResult::SolidModified { volume, .. } => assert!(volume < base, "{volume} vs {base}"),
+            r => panic!("unexpected result {r:?}"),
+        }
+        e.execute(Command::Undo { doc: 1 }).unwrap();
+
+        // Thicken a profile into a plate.
+        let s = new_sketch(&mut e, "gasket");
+        e.execute(Command::AddSketchCircle {
+            doc: 1,
+            sketch: s,
+            center: [num(0.0), num(0.0)],
+            radius: num(10.0),
+            construction: false,
+        })
+        .unwrap();
+        match e
+            .execute(Command::Thicken {
+                doc: 1,
+                sketch: s,
+                thickness: num(2.0),
+                name: None,
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::SolidBuilt { volume, kind, .. } => {
+                assert_eq!(kind, "thicken");
+                assert!(volume > 600.0, "{volume}");
+            },
+            r => panic!("unexpected result {r:?}"),
+        }
+
+        // Rib along a line on the top face, unioned into the box.
+        let r = new_sketch(&mut e, "web");
+        match e
+            .execute(Command::AddSketch {
+                doc: 1,
+                name: "web".into(),
+                plane: Some(SketchPlane::Datum {
+                    plane: wright_protocol::DatumPlane::Xy,
+                    offset: Some(num(20.0)),
+                }),
+            })
+            .unwrap()
+        {
+            CommandResult::EntityCreated { entity, .. } => {
+                line(&mut e, entity, (-10.0, 0.0), (10.0, 0.0));
+                match e
+                    .execute(Command::Rib {
+                        doc: 1,
+                        sketch: entity,
+                        thickness: num(2.0),
+                        distance: num(5.0),
+                        entity: Some(b),
+                        name: None,
+                        color: None,
+                    })
+                    .unwrap()
+                {
+                    CommandResult::SolidModified { volume, operation, .. } => {
+                        assert_eq!(operation, "rib");
+                        assert!(volume > base, "{volume}");
+                    },
+                    r => panic!("unexpected result {r:?}"),
+                }
+            },
+            r => panic!("unexpected result {r:?}"),
+        }
+        e.execute(Command::Undo { doc: 1 }).unwrap();
+        let _ = r;
+
+        // Emboss a disc on the top face, then engrave it.
+        let top = new_sketch(&mut e, "badge");
+        match e
+            .execute(Command::AddSketch {
+                doc: 1,
+                name: "badge".into(),
+                plane: Some(SketchPlane::Datum {
+                    plane: wright_protocol::DatumPlane::Xy,
+                    offset: Some(num(20.0)),
+                }),
+            })
+            .unwrap()
+        {
+            CommandResult::EntityCreated { entity, .. } => {
+                e.execute(Command::AddSketchCircle {
+                    doc: 1,
+                    sketch: entity,
+                    center: [num(0.0), num(0.0)],
+                    radius: num(5.0),
+                    construction: false,
+                })
+                .unwrap();
+                match e
+                    .execute(Command::Emboss {
+                        doc: 1,
+                        entity: b,
+                        sketch: entity,
+                        height: num(3.0),
+                        engrave: false,
+                    })
+                    .unwrap()
+                {
+                    CommandResult::SolidModified { volume, operation, .. } => {
+                        assert_eq!(operation, "emboss");
+                        assert!(volume > base, "{volume} vs {base}");
+                    },
+                    r => panic!("unexpected result {r:?}"),
+                }
+                match e
+                    .execute(Command::Emboss {
+                        doc: 1,
+                        entity: b,
+                        sketch: entity,
+                        height: num(3.0),
+                        engrave: true,
+                    })
+                    .unwrap()
+                {
+                    CommandResult::SolidModified { volume, operation, .. } => {
+                        assert_eq!(operation, "engrave");
+                        assert!(volume < base, "{volume} vs {base}");
+                    },
+                    r => panic!("unexpected result {r:?}"),
+                }
+            },
+            r => panic!("unexpected result {r:?}"),
+        }
+        let _ = top;
+    }
+
+    #[test]
+    fn variable_partial_fillets_and_asymmetric_chamfers_build_solids() {
+        let mut e = engine();
+        let b = add_box(&mut e, [0.0, 0.0, 5.0], [40.0, 40.0, 10.0]);
+        match e
+            .execute(Command::Fillet {
+                doc: 1,
+                entity: b,
+                radius: num(2.0),
+                radius_end: Some(num(4.0)),
+                extent: None,
+                edges: None,
+                min_angle_deg: None,
+            })
+            .unwrap()
+        {
+            CommandResult::EntityModified { volume, .. } => assert!(volume > 0.0),
+            r => panic!("unexpected result {r:?}"),
+        }
+        let check = e.execute(Command::Validate { doc: 1, entities: None, min_wall_mm: None, overhang_angle_deg: None, layer_height_mm: None, min_feature_mm: None, bridge_angle_deg: None }).unwrap();
+        let _ = check;
+
+        let b2 = add_box(&mut e, [80.0, 0.0, 5.0], [40.0, 40.0, 10.0]);
+        match e
+            .execute(Command::Chamfer {
+                doc: 1,
+                entity: b2,
+                distance: num(2.0),
+                distance2: Some(num(5.0)),
+                edges: None,
+                min_angle_deg: None,
+            })
+            .unwrap()
+        {
+            CommandResult::EntityModified { volume, .. } => assert!(volume > 0.0),
+            r => panic!("unexpected result {r:?}"),
+        }
+
+        let b3 = add_box(&mut e, [160.0, 0.0, 5.0], [40.0, 40.0, 10.0]);
+        match e
+            .execute(Command::Fillet {
+                doc: 1,
+                entity: b3,
+                radius: num(2.0),
+                radius_end: None,
+                extent: Some([0.0, 0.5]),
+                edges: Some(EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() }),
+                min_angle_deg: None,
+            })
+            .unwrap()
+        {
+            CommandResult::EntityModified { edges, volume, .. } => {
+                assert_eq!(edges, 4);
+                assert!(volume > 0.0);
+            },
+            r => panic!("unexpected result {r:?}"),
+        }
+    }
+
+    #[test]
+    fn loft_through_profiles_with_holes_keeps_the_hole() {
+        let mut e = engine();
+        let a = new_sketch(&mut e, "a");
+        for (p, q) in [
+            ((-20.0, -20.0), (20.0, -20.0)),
+            ((20.0, -20.0), (20.0, 20.0)),
+            ((20.0, 20.0), (-20.0, 20.0)),
+            ((-20.0, 20.0), (-20.0, -20.0)),
+        ] {
+            line(&mut e, a, p, q);
+        }
+        e.execute(Command::AddSketchCircle {
+            doc: 1,
+            sketch: a,
+            center: [num(0.0), num(0.0)],
+            radius: num(6.0),
+            construction: false,
+        })
+        .unwrap();
+        let b = match e
+            .execute(Command::AddSketch {
+                doc: 1,
+                name: "b".into(),
+                plane: Some(SketchPlane::Datum {
+                    plane: wright_protocol::DatumPlane::Xy,
+                    offset: Some(num(20.0)),
+                }),
+            })
+            .unwrap()
+        {
+            CommandResult::EntityCreated { entity, .. } => entity,
+            r => panic!("unexpected result {r:?}"),
+        };
+        for (p, q) in [
+            ((-20.0, -20.0), (20.0, -20.0)),
+            ((20.0, -20.0), (20.0, 20.0)),
+            ((20.0, 20.0), (-20.0, 20.0)),
+            ((-20.0, 20.0), (-20.0, -20.0)),
+        ] {
+            line(&mut e, b, p, q);
+        }
+        e.execute(Command::AddSketchCircle {
+            doc: 1,
+            sketch: b,
+            center: [num(0.0), num(0.0)],
+            radius: num(6.0),
+            construction: false,
+        })
+        .unwrap();
+        let volume = match e
+            .execute(Command::Loft {
+                doc: 1,
+                sketches: vec![a, b],
+                segments: Some(48),
+                name: None,
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::SolidBuilt { volume, .. } => volume,
+            r => panic!("unexpected result {r:?}"),
+        };
+        let solid = 40.0 * 40.0 * 20.0;
+        assert!(volume > solid * 0.7 && volume < solid, "loft volume {volume}");
+    }
+
+    #[test]
+    fn sweep_twist_and_taper_are_deterministic_solids() {
+        let mut e = engine();
+        let s = new_sketch(&mut e, "profile");
+        for (p, q) in [
+            ((-5.0, -5.0), (5.0, -5.0)),
+            ((5.0, -5.0), (5.0, 5.0)),
+            ((5.0, 5.0), (-5.0, 5.0)),
+            ((-5.0, 5.0), (-5.0, -5.0)),
+        ] {
+            line(&mut e, s, p, q);
+        }
+        let path = wright_protocol::SweepPath::Polyline {
+            points: vec![
+                [num(0.0), num(0.0), num(0.0)],
+                [num(0.0), num(0.0), num(20.0)],
+            ],
+            closed: false,
+        };
+        let volume = match e
+            .execute(Command::Sweep {
+                doc: 1,
+                sketch: s,
+                path: path.clone(),
+                segments: None,
+                twist_deg: Some(num(90.0)),
+                scale_end: Some(num(0.5)),
+                name: None,
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::SolidBuilt { volume, .. } => volume,
+            r => panic!("unexpected result {r:?}"),
+        };
+        assert!(volume > 600.0 && volume < 1500.0, "tapered volume {volume}");
+        let again = match e
+            .execute(Command::Sweep {
+                doc: 1,
+                sketch: s,
+                path,
+                segments: None,
+                twist_deg: Some(num(90.0)),
+                scale_end: Some(num(0.5)),
+                name: None,
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::SolidBuilt { volume, .. } => volume,
+            r => panic!("unexpected result {r:?}"),
+        };
+        assert!((again - volume).abs() < 1e-6, "replay must be deterministic");
+    }
+
+    #[test]
+    fn the_m27_vocabulary_survives_save_and_replay() {
+        let mut e = engine();
+        let plate = add_box(&mut e, [0.0, 0.0, 5.0], [40.0, 40.0, 10.0]);
+        let s = new_sketch(&mut e, "cap");
+        e.execute(Command::AddSketchEllipse {
+            doc: 1,
+            sketch: s,
+            center: [num(0.0), num(0.0)],
+            rx: num(12.0),
+            ry: num(7.0),
+            rotation_deg: Some(num(20.0)),
+            start_deg: None,
+            end_deg: None,
+            construction: false,
+        })
+        .unwrap();
+        e.execute(Command::AddSketchText {
+            doc: 1,
+            sketch: s,
+            text: "OK".into(),
+            origin: [num(-10.0), num(-12.0)],
+            height: num(5.0),
+            stroke: None,
+            rotation_deg: None,
+            construction: true,
+        })
+        .unwrap();
+        e.execute(Command::Extrude {
+            doc: 1,
+            sketch: s,
+            distance: num(4.0),
+            name: None,
+            color: None,
+        })
+        .unwrap();
+        e.execute(Command::Split {
+            doc: 1,
+            entity: plate,
+            plane: WorkPlane::Datum {
+                plane: wright_protocol::DatumPlane::Yz,
+                offset: Some(num(0.0)),
+            },
+            name: None,
+            color: None,
+        })
+        .unwrap();
+        e.execute(Command::Draft {
+            doc: 1,
+            entity: plate,
+            angle_deg: num(-3.0),
+            plane: None,
+        })
+        .unwrap();
+
+        let before = entity_ids(&mut e);
+        let snapshots: Vec<EntitySnapshot> =
+            before.iter().map(|id| entity_snapshot(&mut e, *id)).collect();
+        let (path, path_s) = temp_file("wright_m27.wcad");
+        e.execute(Command::SaveDocument { doc: 1, path: path_s.clone(), source: None }).unwrap();
+
+        let mut reopened = Engine::new();
+        reopened
+            .execute(Command::OpenDocument { path: path_s.clone(), name: None })
+            .unwrap();
+        assert_eq!(entity_ids(&mut reopened), before);
+        for (id, old) in before.iter().zip(snapshots) {
+            let new = entity_snapshot(&mut reopened, *id);
+            assert_eq!(new.mesh.indices, old.mesh.indices, "entity {id} replayed differently");
+            for (a, b) in new.mesh.positions.iter().zip(&old.mesh.positions) {
+                assert_eq!(a, b, "entity {id} moved on reopen");
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
 }

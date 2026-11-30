@@ -104,9 +104,9 @@ Commands, grouped by intent:
   `close_document`, `clear_document` (reset in place, keeping id and name)
 - **Primitives**: `add_box`, `add_sphere`, `add_cylinder`
 - **Modelling**: `boolean`, `transform`, `set_color`, `set_material`, `delete`,
-  `fillet`, `chamfer`
+  `fillet`, `chamfer`, `split`, `offset_solid`, `draft`, `emboss`
 - **Shape leverage**: `linear_pattern`, `circular_pattern`, `mirror`,
-  `shell`, `hole`, `sweep`, `loft`, `thread`
+  `shell`, `hole`, `sweep`, `loft`, `thread`, `thicken`, `rib`
 - **Assemblies**: `import_part`, `add_part`, `add_instance`, `add_connector`,
   `move_instance`, `mate`, `bill_of_materials`, `check_interference`
 - **Parameters**: `set_parameter`, `remove_parameter`, `get_parameters`
@@ -120,9 +120,11 @@ Commands, grouped by intent:
   with an id map and scene diff), `suppress` (turn steps off without deleting
   them), `batch` (run commands as one unit, optionally atomic)
 - **Sketches and solids**: `add_sketch`, `add_sketch_line`,
-  `add_sketch_circle`, `add_sketch_arc`, `add_sketch_spline`, `constrain`,
+  `add_sketch_circle`, `add_sketch_arc`, `add_sketch_spline`,
+  `add_sketch_ellipse`, `add_sketch_point`, `add_sketch_text`, `constrain`,
   `remove_constraint`, `move_sketch_point`, `delete_sketch_element`,
-  `trim_sketch`, `extend_sketch`, `offset_sketch`, `extrude`, `revolve`
+  `trim_sketch`, `extend_sketch`, `offset_sketch`, `sketch_fillet`,
+  `sketch_chamfer`, `sketch_pattern`, `sketch_boolean`, `extrude`, `revolve`
 - **Interoperability**: `import_mesh` (STL/OBJ/3MF → solid), `add_mesh` (raw
   triangles; the baked program step import records)
 - **Import → parametric**: `import_dxf`/`import_svg` (2D drawing → sketch),
@@ -141,7 +143,8 @@ suppressed step indexes, the named configurations, the named datums and any
 embedded authoring source — the complete handoff for the script-as-source
 workflow.
 
-`fillet{entity,radius,edges?}` and `chamfer{entity,distance,edges?}` reshape a
+`fillet{entity,radius,radius_end?,extent?,edges?}` and
+`chamfer{entity,distance,distance2?,edges?}` reshape a
 solid **in place** (same id, name, color, transform) and replay with the
 program. `edges` is a geometric filter rather than an index — an AND of
 `direction` (+`angle_tol_deg`), `near` (+`near_radius`), `normals` (one face
@@ -501,6 +504,23 @@ element kind: line `0`=start, `1`=end; circle `0`=center; arc `0`=center,
 `1`=start, `2`=end; spline `i`=point `i`. `distance` also accepts a point and a
 whole line.
 
+Ellipses and conic arcs come from `add_sketch_ellipse{center,rx,ry,
+rotation_deg?,start_deg?,end_deg?}`; omit both angles for a closed ellipse.
+`add_sketch_point{point}` adds a constraint handle with no area, and
+`add_sketch_text{text,origin,height,stroke?,rotation_deg?}` turns text into
+closed loops with a built-in single-stroke font (lowercase maps to the
+uppercase drawing alphabet). Because the result is ordinary lines, text
+extrudes, lofts and booleans like any other drawing.
+
+The sketch vocabulary also edits itself. `sketch_fillet{at,radius}` rounds the
+corner of two lines meeting at `at` (the lines are trimmed, a tangent arc is
+inserted, and constraints that pinned the old corner are dropped);
+`sketch_chamfer{at,distance}` does the same with a straight bevel.
+`sketch_pattern{elements,kind}` repeats elements in 2D — linear
+`direction`/`spacing` or circular `center`/`angle_deg` — copying constraints
+whose refs are all selected. `sketch_boolean{op,sketches}` booleans the closed
+regions of coplanar sketches and returns a new sketch of polyline loops.
+
 **Construction geometry** is solved and displayed at half width but excluded
 from the extrudable profile. **Editing**: `trim_sketch{element,at}` removes the
 piece containing the point (a circle needs two cuts and becomes an arc);
@@ -536,13 +556,28 @@ knob still replays them.
   countersink_angle_deg?}` drills in place. `center` is a point on the entry
   surface and `normal` points out of the material; the hole runs along
   `-normal`. Omit `depth` (or pass a negative value) for a through-hole.
-- **Sweep and helix.** `sweep{sketch, path}` carries a closed profile along a
-  polyline or a helix (`radius`, `pitch`, `turns`, `hand?`, `origin?`, `axis?`,
-  `segments_per_turn?`); the profile plane re-orients at every station.
+- **Sweep and helix.** `sweep{sketch, path, twist_deg?, scale_end?}` carries a
+  closed profile along a polyline or a helix (`radius`, `pitch`, `turns`,
+  `hand?`, `origin?`, `axis?`, `segments_per_turn?`); the profile plane
+  re-orients at every station, `twist_deg` rotates the profile along the sweep
+  and `scale_end` tapers it.
 - **Loft.** `loft{sketches, segments?}` morphs between two or more closed
   profiles. Profiles are resampled to a common vertex count and aligned, so a
   square lofts smoothly into a circle; each sketch may sit on a different plane.
-  One outer loop per sketch: holes are not lofted yet.
+  Matching outer loops and holes are lofted together, so a tube with a bore
+  stays a tube.
+- **Split, offset, thicken.** `split{entity,plane}` cuts a solid in place: the
+  source keeps its id as the positive half and a new entity gets the negative
+  half. `offset_solid{entity,distance}` offsets the surface (positive grows,
+  negative shrinks), and `thicken{sketch,thickness}` turns a closed profile
+  into a thin plate.
+- **Draft, rib, emboss.** `draft{entity,angle_deg,plane?}` tapers walls about a
+  neutral plane (the plane normal is the pull direction); `rib{sketch,thickness,
+  distance,entity?}` thickens a sketch's lines/curves into a web and can union
+  it into a body; `emboss{entity,sketch,height,engrave?}` unions or subtracts a
+  profile. `fillet` takes `radius_end` (variable radius) and `extent` (a
+  fraction range along the edge); `chamfer` takes `distance2` for an asymmetric
+  bevel.
 - **Thread.** `thread{major_diameter, pitch, length, minor_diameter?, hand?,
   flank_angle_deg?, segments_per_turn?, origin?}` is a real screw thread: a
   minor-diameter core with a helical V-ridge, axis +Z, ends cut flat. The minor
@@ -1208,20 +1243,19 @@ editing is deliberately not a goal: replay is deterministic and
       first-class: sketches, `section`/`project`, `mirror` and a mate's fixed
       side can reference them, and their components are expressions that follow
       the knobs.
-
-### Next
-
-The next milestone gives the script a richer everyday vocabulary: conics,
-text, split, thicken, draft and variable fillets.
-
-The remaining milestones, in dependency order:
-
-- [ ] **M27 — Sketch & solid vocabulary**: sketches gain ellipses/conics,
+- [x] **M27 — Sketch & solid vocabulary**: sketches gain ellipses/conics,
       points, sketch fillet/chamfer, sketch patterns and 2D profile booleans,
       plus text as profiles; solids gain split-by-plane, thicken/offset, draft,
       rib, emboss/engrave, variable and partial fillets, asymmetric chamfers,
       lofts with inner loops and sweeps with twist/scale. These are the
       everyday moves a parametric part needs before the script can stay small.
+
+### Next
+
+The next milestone makes assemblies checkable rather than only placeable.
+
+The remaining milestones, in dependency order:
+
 - [ ] **M28 — Assembly maturity**: mates solve as a system with DOF and
       conflict reporting instead of only sequentially; gear/rack/cam mates;
       `refresh_part` re-syncs a snapshot from its source document; exploded
@@ -1246,13 +1280,14 @@ The remaining milestones, in dependency order:
 
 ## Status
 
-Milestone 26 is complete: one script serves a family. Named configurations
-apply parameter overrides and suppression sets, list and diff their resolved
-values, and export one row at a time; parameters carry ranges, units and
-read-only derived values; the expression language has deterministic functions,
-comparisons and unit suffixes; and named datum planes, axes and points are
-first-class references for sketches and mates. The suite is **357 tests** (327
-core + 6 protocol + 7 server + 17 viewer), covering the solver and sketches,
+Milestone 27 is complete: the sketch and solid vocabulary is broad enough for
+everyday parts. Sketches have ellipses and conic arcs, points, corner
+fillet/chamfer, 2D patterns, profile booleans and text as closed profiles.
+Solids split by plane, offset their surfaces, thicken profiles, draft walls,
+build ribs and emboss/engrave profiles; fillets vary along an edge or cover
+part of one, chamfers can be asymmetric, lofts carry inner loops and sweeps
+twist and taper. The suite is **375 tests** (345 core + 6 protocol + 7 server
++ 17 viewer), covering the solver and sketches,
 solids/booleans/edges, persistence and export, picking and script-as-source,
 validation and scene diffs, stable face/edge references, incremental rebuilds,
 program patching and suppression, parametric pattern counts, shape leverage,
@@ -1266,9 +1301,12 @@ mass properties and clearance fits), visual verification (image/mesh
 reference masks, calibration, multi-view and per-region mismatch), and
 variants (safe expression functions and units, bounded and derived parameters,
 configuration switching/diffing/suppression, per-variant exports, named datums
-and datum mates) — including byte-stable saves and exports, cold-replay
-determinism, and self-contained assemblies that reopen without their part
-files.
+and datum mates), and the M27 vocabulary (ellipses and points, corner
+fillet/chamfer, 2D patterns and booleans, text loops, split/offset/thicken/
+draft/rib/emboss, variable and partial fillets, asymmetric chamfers, holed
+lofts, twisted/tapered sweeps) — including byte-stable saves and exports,
+cold-replay determinism, and self-contained assemblies that reopen without
+their part files.
 
 End-to-end printable examples: `examples/printable_bracket.py`,
 `revolve_bushing.py`, `face_sketch.py`, `sketch_complete.py`, `pick.py`,
@@ -1276,12 +1314,16 @@ End-to-end printable examples: `examples/printable_bracket.py`,
 `stable_references.py`, `program_edit.py`, `shape_leverage.py`,
 `cross_block.py`, `save_load.py`, `incremental_rebuild.py`, `import_mesh.py`,
 `import_parametric.py`, `export_2d.py`, `step_export.py`,
-`assembly_drawing.py`, `variants.py`, and `visual_verify.py`. Each runs profile → solid →
-validate → render → export; `cross_block.py` is the picture-to-part loop above,
+`assembly_drawing.py`, `variants.py`, `m27_sketch.py`, `m27_solids.py`, and
+`visual_verify.py`. Each runs profile → solid → validate → render → export; `cross_block.py` is the picture-to-part loop above,
 and `visual_verify.py` turns that loop into a score. `differential.py` is an
 assembly demo: an open car differential with visible bevel side/spider gears,
 a crown ring gear and drive pinion, and an open carrier cage; its artifacts
-live in `examples/differential/`.
+live in `examples/differential/`. The two M27 samples are a nameplate
+(`m27_sketch.py`: ellipse, point constraint, engraved text, rounded pocket,
+patterned holes, 2D boolean keyhole) and a shelf of solid moves
+(`m27_solids.py`: draft, split, rib, emboss, variable/partial fillets,
+asymmetric chamfer, holed loft, twisted/tapered sweep, thicken and offset).
 
 ## What agents say
 
