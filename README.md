@@ -1031,18 +1031,37 @@ client:
 .venv/bin/wright-mcp        # or: python -m wright.mcp_server
 ```
 
-Three tools (one per *intent*, not per command — MCP round-trips are
+Four tools (one per *intent*, not per command — MCP round-trips are
 expensive):
 
 | Tool | What it does |
 |---|---|
+| `wright_help` | Start here. Quickstart, command index by intent and short topic guides; no document needed |
 | `wright_execute` | Batch of bus commands in one call; stops at the first error with a recovery hint |
 | `wright_scene` | Compact state: parameters + entities with placement and mesh stats (no raw meshes — token economy) |
 | `wright_render` | Headless PNG render, returned inline so the agent can see what it built |
 
 The initialize handshake returns **server instructions** that MCP hosts inject
 into the agent's system prompt — the agent learns the command language from the
-server itself, no README required.
+server itself, no README required. They open with a start-here pointer so a
+new agent knows the one cheap call to make.
+
+Discovery is part of the interface, not an afterthought:
+
+- `wright_help` answers `{}` with a short index, `{topic:"start"}` with a
+  quickstart, `{topic:"commands"}` with every bus method grouped by intent, and
+  topic guides for `modeling`, `sketch`, `program`, `print`, `assembly`,
+  `measure`, `import`, `render`, `python`, `mcp` and `errors`. A near-miss
+  topic (`skecth`) returns the closest guide instead of an error.
+- The Python client has the same text: `cad.help()`, `cad.help("sketch")`, or
+  the module-level `wright.help()`. It needs no engine, so it works before the
+  first document exists. `cad.call("help")` is accepted too, so an agent that
+  guesses `wright.help` inside a batch gets documentation rather than an
+  unknown-method error.
+- A wrong command name is answered with the closest real one: `add_cylindr`
+  suggests `add_cylinder` and points back at the command index. The index is
+  checked against `Command::meta()` by a test, so a new bus command cannot
+  silently go missing from discovery.
 
 ### opencode
 
@@ -1104,6 +1123,7 @@ with Wright.open() as cad:              # shared viewer if one is running
     doc = cad.document("bracket", reset=True)
     base = cad.add_box(doc, name="base", center=(0, 0, 5), size=(80, 40, 10))
     boss = cad.add_cylinder(doc, name="boss", center=(20, 0, 12), radius=8, height=14)
+    cad.help("sketch")     # quickstart/topics; module-level `wright.help()` too
     cad.undo(doc)          # everything on the bus is reversible
 ```
 

@@ -488,7 +488,7 @@ footer{padding:0 0 48px}
 <section id="mcp" class="alt">
   <div class="wrap">
     <h2>Plug it into your agent</h2>
-    <p class="intro">The MCP server is another adapter over the bus. It has no dependencies, and it exposes three tools, one per intent, to keep round trips cheap. The handshake returns instructions that teach the agent the command language, so no README is needed.</p>
+    <p class="intro">The MCP server is another adapter over the bus. It has no dependencies, and it exposes four tools, one per intent, to keep round trips cheap. The handshake returns instructions that teach the agent the command language, so no README is needed.</p>
 
     <div class="cols">
       <div>
@@ -500,7 +500,7 @@ footer{padding:0 0 48px}
     }
   }
 }</pre>
-        <p><code>wright_execute</code> runs a batch of bus commands and stops at the first error with a recovery hint. <code>wright_scene</code> returns a compact state without raw meshes. <code>wright_render</code> returns a deterministic PNG inline so the agent can see what it built.</p>
+        <p><code>wright_help</code> is the start-here tool: a quickstart, a command index by intent and short topic guides, available before any document exists (the Python client mirrors it as <code>cad.help()</code> and <code>wright.help()</code>). <code>wright_execute</code> runs a batch of bus commands and stops at the first error with a recovery hint; a wrong command name suggests the closest real one. <code>wright_scene</code> returns a compact state without raw meshes. <code>wright_render</code> returns a deterministic PNG inline so the agent can see what it built.</p>
       </div>
       <div>
         <h3>Watch the agent draw</h3>

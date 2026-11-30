@@ -423,7 +423,11 @@ fn handle_line(
         Err(err) => {
             // serde reports unknown methods as "unknown variant".
             let code = if err.to_string().contains("unknown variant") {
-                RpcError::method_not_found(format!("unknown method: {}", req.method))
+                RpcError::method_not_found(format!(
+                    "unknown method: {} (hint: the command reference is in README.md; \
+                     MCP agents can call wright_help, Python clients cad.help())",
+                    req.method
+                ))
             } else {
                 RpcError::invalid_params(err.to_string())
             };
@@ -462,6 +466,18 @@ mod tests {
         let value: Value = serde_json::from_str(line).expect("notification json");
         assert_eq!(value["method"], "scene_changed");
         value["params"].get("doc").and_then(Value::as_u64)
+    }
+
+    #[test]
+    fn unknown_method_error_points_at_the_command_reference() {
+        let engine = Mutex::new(Engine::new());
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"help","params":{}}"#;
+        let (response, _) = handle_line(&engine, line, None).expect("response");
+        let value: Value = serde_json::from_str(&response).expect("json");
+        let message = value["error"]["message"].as_str().expect("message");
+        assert!(message.contains("unknown method: help"));
+        assert!(message.contains("README"));
+        assert!(message.contains("wright_help"));
     }
 
     #[test]

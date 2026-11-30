@@ -31,6 +31,12 @@ Keep the `README.md` and `index.html` in synch with the code.
 - Do not run `cargo fmt` repo-wide: the tree is not rustfmt-clean and it would
   reformat unrelated code. Clippy has pre-existing warnings. There is no CI,
   so neither is a gate.
+- `python/wright/guide.py` is the agent-facing discovery layer (quickstart,
+  command index by intent, topic guides). Its command groups must match
+  `Command::meta()`; `python/tests/test_help.py` parses the Rust source and
+  fails on drift. The MCP `wright_help` tool, `Wright.help()` and module-level
+  `wright.help()` all serve the same text, and unknown-method errors point at
+  the closest real command — keep those paths consistent when adding commands.
 - Keep `python/wright` stdlib-only (`pyproject.toml` has no dependencies).
 - Python client regressions: `.venv/bin/python -m unittest discover -s python/tests`.
 

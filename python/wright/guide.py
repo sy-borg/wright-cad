@@ -1,0 +1,681 @@
+"""Agent-facing help: the discovery layer for Wright, shipped with the client.
+
+The full command reference lives in ``README.md`` and in the MCP
+``wright_execute`` description. Both are long, and an agent that does not yet
+know the vocabulary has no cheap way to look something up. This module is the
+answer to "``wright.help``": a short quickstart, a command index grouped by
+intent, and topic guides short enough to read in one go.
+
+It is stdlib-only and needs no engine, so it works before the first document
+exists. The MCP server exposes it as the ``wright_help`` tool; the Python
+client exposes it as ``Wright.help()`` and ``wright.help()``; and the
+``unknown method`` error hint points back here.
+"""
+from __future__ import annotations
+
+import difflib
+import re
+
+__all__ = [
+    "TOPICS",
+    "TOPIC_ORDER",
+    "COMMAND_GROUPS",
+    "COMMANDS",
+    "help_text",
+    "help_payload",
+    "suggest_error",
+    "suggest_command",
+]
+
+
+# --- command index -----------------------------------------------------------
+#
+# Keep this in step with `Command::meta()` in crates/protocol/src/lib.rs.
+# python/tests/test_help.py parses the Rust source and fails when the two
+# disagree, so a new bus command cannot silently go missing from discovery.
+
+COMMAND_GROUPS: "dict[str, tuple[str, ...]]" = {
+    "documents and history": (
+        "initialize", "list_documents", "create_document", "close_document",
+        "clear_document", "get_scene", "get_parameters", "get_program",
+        "list_materials", "undo", "redo",
+    ),
+    "parameters, variants and datums": (
+        "set_parameter", "remove_parameter", "set_config", "remove_config",
+        "apply_config", "get_configs", "diff_configs", "set_datum",
+        "remove_datum", "get_datums",
+    ),
+    "primitives and modelling": (
+        "add_box", "add_sphere", "add_cylinder", "boolean", "transform",
+        "set_color", "set_material", "delete", "fillet", "chamfer", "split",
+        "offset_solid", "draft", "emboss",
+    ),
+    "shape leverage": (
+        "linear_pattern", "circular_pattern", "mirror", "shell", "hole",
+        "sweep", "loft", "thread", "thicken", "rib",
+    ),
+    "sketches and solids": (
+        "add_sketch", "add_sketch_line", "add_sketch_circle", "add_sketch_arc",
+        "add_sketch_spline", "add_sketch_ellipse", "add_sketch_point",
+        "add_sketch_text", "constrain", "remove_constraint",
+        "move_sketch_point", "delete_sketch_element", "trim_sketch",
+        "extend_sketch", "offset_sketch", "sketch_fillet", "sketch_chamfer",
+        "sketch_pattern", "sketch_boolean", "extrude", "revolve",
+    ),
+    "assemblies and drawings": (
+        "import_part", "add_part", "add_instance", "add_connector",
+        "move_instance", "mate", "bill_of_materials", "check_interference",
+        "export_drawing",
+    ),
+    "interoperability and import": (
+        "import_mesh", "add_mesh", "import_dxf", "import_svg",
+        "add_sketch_curves", "section", "project", "primitives", "repair_mesh",
+    ),
+    "queries, measurement and export": (
+        "pick", "faces", "edges", "validate", "suggest_orientation", "arrange",
+        "fit", "measure", "mass_properties", "clearance", "diff_scene",
+        "export_stl", "export_3mf", "export_step", "export_dxf", "export_svg",
+        "render_offscreen", "compare_render", "set_calibration",
+        "save_document", "open_document",
+    ),
+    "program editing": ("patch_program", "suppress", "batch"),
+}
+
+COMMANDS: "tuple[str, ...]" = tuple(
+    name for group in COMMAND_GROUPS.values() for name in group
+)
+
+# Common guesses that are not bus methods. Mapping them to the real command
+# makes the first mistake cheap, which is the whole point of this module.
+ALIASES = {
+    "help": "help",
+    "docs": "help",
+    "documentation": "help",
+    "wright.help": "help",
+    "wright_help": "help",
+    "add_cube": "add_box",
+    "add_rect": "add_box",
+    "cube": "add_box",
+    "box": "add_box",
+    "cylinder": "add_cylinder",
+    "sphere": "add_sphere",
+    "union": "boolean",
+    "subtract": "boolean",
+    "difference": "boolean",
+    "combine": "boolean",
+    "merge": "boolean",
+    "move": "transform",
+    "rotate": "transform",
+    "scale": "transform",
+    "round": "fillet",
+    "bevel": "chamfer",
+    "mirror_entity": "mirror",
+    "pattern": "linear_pattern",
+    "revolve_solid": "revolve",
+    "render": "render_offscreen",
+    "scene": "get_scene",
+    "params": "get_parameters",
+    "list_params": "get_parameters",
+    "save": "save_document",
+    "open": "open_document",
+    "load": "open_document",
+    "export": "export_stl",
+    "stl": "export_stl",
+    "3mf": "export_3mf",
+    "step": "export_step",
+    "svg": "export_svg",
+    "dxf": "export_dxf",
+    "clean": "repair_mesh",
+    "repair": "repair_mesh",
+    "measure_distance": "measure",
+    "mass": "mass_properties",
+    "interference": "check_interference",
+    "bom": "bill_of_materials",
+    "table": "get_configs",
+    "variant": "set_config",
+}
+
+
+# --- topic guides ------------------------------------------------------------
+
+START = """\
+WRIGHT: START HERE
+==================
+Wright CAD is a headless parametric CAD for 3D printing. You drive it with
+bus commands; every command is recorded in a document's program and can be
+replayed. Units are millimeters and degrees, Z is up.
+
+The 90% path
+1. create_document{name, doc?}       (doc is an explicit unused id >= 1)
+2. add primitives or sketch -> extrude, with expression dimensions
+3. set_parameter{doc,name,value}     to turn a knob; geometry rebuilds
+4. boolean{doc,op,entities}          to fuse/cut solids (sources are kept)
+5. wright_scene{doc}                 to check ids, placement and bboxes
+6. wright_render{doc}                to SEE the result
+7. validate{doc}                     to prove watertight/printable
+8. export_stl / export_3mf / save_document
+
+MCP: one wright_execute batch, then look and check
+{"commands":[
+  {"method":"create_document","name":"bracket","doc":1},
+  {"method":"add_box","doc":1,"name":"base","center":[0,0,5],"size":[40,20,10]},
+  {"method":"add_cylinder","doc":1,"name":"boss","center":[10,0,12],
+   "radius":6,"height":14},
+  {"method":"boolean","doc":1,"op":"union","entities":[1,2],"name":"body"}
+]}
+-> wright_scene{doc:1}
+-> wright_render{doc:1}
+
+Python (same bus, typed wrappers)
+from wright import Wright
+cad = Wright.open()                  # join a running viewer, else private
+doc = cad.document("bracket", reset=True)
+base = cad.add_box(doc, name="base", center=(0, 0, 5), size=(40, 20, 10))
+cad.help("sketch")                   # same text as this tool
+
+Verify instead of guessing: wright_scene for ids/placement, wright_render for
+shape, validate for printability, measure for exact dimensions.
+Deeper: wright_help{topic:"commands"} lists every method by intent.
+"""
+
+INDEX = """\
+WRIGHT HELP
+===========
+Wright CAD: headless parametric CAD for 3D printing, driven by a JSON-RPC
+command bus. Documents hold a replayable program; parameters turn knobs.
+
+Start with: wright_help{topic:"start"}       quickstart + one MCP batch
+Then:       wright_help{topic:"commands"}    every bus method by intent
+Topics:     modeling, sketch, program, print, assembly, measure, import,
+            render, python, mcp, errors
+
+Workflow in one line: create_document -> add geometry -> set_parameter ->
+wright_scene -> wright_render -> validate -> export_stl / save_document.
+
+First calls that always work: {"method":"initialize"} and
+{"method":"list_documents"}. A document id comes from create_document.
+"""
+
+MODELING = """\
+MODELING
+========
+Primitives (world-space placement, all sizes in mm):
+  add_box{doc,name,center,size}
+  add_sphere{doc,name,center,radius,segments?}
+  add_cylinder{doc,name,center,radius,height,segments?}   extrudes along +Z
+Every numeric field accepts an expression over parameters: "wall*2", "pi/4".
+
+Combine: boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],
+name?,color?}. It creates a NEW entity; the sources are kept, so delete them
+when you only want the fused result. For difference the first entity is the
+base.
+
+Place and adjust: transform{doc,entity,translation?,rotation_deg?,scale?}.
+Only the fields you pass change.
+
+Edges: fillet{doc,entity,radius,edges?} and chamfer{doc,entity,distance,
+edges?} reshape IN PLACE (same id/name/color) and replay with the program.
+`edges` is a filter, not an index: {direction}, {near,near_radius},
+{normals:[[..]]} (one face normal = all its edges, two = the edge between
+them), {convex:true|false}. Omit it to take every sharp edge. Use
+faces{doc,entity} and edges{doc,entity} to list features and get ready-made
+selectors. Treat rims before vertical edges.
+
+Other shape tools: shell (hollow in place), hole (through/blind/counterbore/
+countersink), split, offset_solid, draft, emboss, thicken, rib.
+Repeat: linear_pattern/circular_pattern (count INCLUDES the original), mirror.
+Carry a profile: sweep (polyline or helix); blend profiles: loft; cut threads:
+thread.
+
+Undo the last command with undo{doc}; redo{doc} restores it.
+"""
+
+SKETCH = """\
+SKETCHES
+========
+A sketch is a 2D constraint-solved drawing placed in 3D by its entity
+transform. Create it with add_sketch{doc,name,plane?}; plane may be omitted
+(XY at the origin) or:
+  {datum:{plane:"xy"|"xz"|"yz",offset?}}   standard datum plane
+  {custom:{origin,normal,x_axis?}}          any plane
+  {face:{entity:id,normal?,near?}}          a planar face of a solid
+A face sketch's normal is the OUTWARD face normal: positive extrude adds a
+boss, negative extrude cuts into the body (then boolean difference removes it).
+
+Draw: add_sketch_line{doc,sketch,p1,p2}, add_sketch_circle{center,radius},
+add_sketch_arc{center,radius,start_deg,end_deg} (CCW), add_sketch_spline{
+points,closed?}, add_sketch_ellipse, add_sketch_point, add_sketch_text.
+Construction geometry guides constraints but is excluded from the profile.
+
+Constrain{doc,sketch,kind,refs,value?}: coincident, horizontal, vertical,
+parallel, perpendicular, distance, radius, diameter, equal, concentric,
+symmetric, angle, point_on_line, tangent. Point refs are
+{"element":id,"point":i}; whole-element refs are {"element":id}. The result
+reports solved/residual/dof and names unsatisfied or redundant constraints.
+Edit with move_sketch_point, delete_sketch_element, trim_sketch, extend_sketch,
+offset_sketch, sketch_fillet, sketch_chamfer, sketch_pattern, sketch_boolean.
+
+Solid: extrude{doc,sketch,distance,name?,color?} needs a CLOSED profile; nested
+loops become holes; a negative distance extrudes the other way. revolve{doc,
+sketch,angle_deg?,axis?:"x"|"y"} sweeps a profile around an in-plane axis.
+Later sketch edits rebuild the solid.
+"""
+
+PROGRAM = """\
+PROGRAM, PARAMETERS AND SAVING
+==============================
+The program is the function; your script is the source of truth. Every
+modeling command is a step in it, so save/open replays deterministically.
+
+Parameters: set_parameter{doc,name,value,description?,min?,max?,step?,unit?,
+derived?}. `value` may be a number or an expression ("wall*2", "width/3").
+Expressions support + - * / %, comparisons, &&/||, unit suffixes (mm/in/deg),
+pi/tau/e and sin cos tan asin acos atan atan2 sqrt abs min max clamp if floor
+ceil round sign pow hypot rad deg. derived:true makes a read-only value that
+follows its inputs. set_parameter reports rebuilt vs reused features and any
+renumbered entity ids.
+
+Variants: set_config{doc,name,overrides:{param:value|expr},suppressed?:[step]}
+defines a row; apply_config{doc,name?} installs it (omit the name to return to
+base); get_configs/diff_configs inspect it.
+
+Save: save_document{doc,path,source:{language:"python",text:...}}. The .wcad is
+the program plus current parameter values; the source is embedded as the
+canonical recipe and never executed. save -> open -> save is byte-stable.
+open_document{path} replays it as a NEW document. get_program{doc} returns
+program + parameters + configs + datums + source: the complete handoff.
+
+Edit the program without a feature tree:
+  patch_program{doc,ops,dry_run?}  insert/remove/replace/reorder steps;
+                                   dry_run reports surviving/renumbered ids
+  suppress{doc,steps,suppress?}    turn steps off without deleting them
+  batch{commands,atomic?}          run commands as one unit, optionally
+                                   atomic (a failure rolls everything back)
+
+Scripts: use Wright.open() (join a running viewer) and
+cad.document(name, reset=True) to rerun in place with the same document id.
+Wright.spawn() is the isolated/CI mode.
+"""
+
+PRINT = """\
+PRINTABILITY AND DELIVERY
+=========================
+Trust first: validate{doc,entities?,min_wall_mm?} checks watertight, open and
+non-manifold edges, degenerate triangles, self-intersections, signed volume,
+bbox and thinnest wall. Add print parameters to get a printability report:
+overhang_angle_deg, layer_height_mm, min_feature_mm, bridge_angle_deg.
+`ok` is mesh trust; `printable` is the print answer.
+
+Preflight actions:
+  suggest_orientation{doc,entities?,overhang_angle_deg?,layer_height_mm?,
+    bed_width_mm?,bed_height_mm?}   scores stable orientations; each carries
+                                    rotation_deg + translation for transform
+  arrange{doc,entities?,bed_width_mm?,bed_height_mm?,spacing_mm?,center?}
+                                    shelf-pack onto the bed, one undo step
+  fit{doc,class:"free"|"sliding"|"snug"|"press",nominal_mm?|hole_mm?,
+    material?,hole_shrink_mm?,elephant_foot_mm?}
+                                    nominal size -> modeled hole/shaft
+  set_material{doc,entity,material}  pla/petg/abs/asa/tpu/nylon/resin, or a
+                                    custom density/price; feeds BOM mass/cost
+  list_materials{}                  built-in presets
+
+Deliver: export_stl{doc,path,entities?,config?} (binary, world space),
+export_3mf{doc,path,entities?,config?} (one named, colored object per solid;
+prefer it for multi-part/colored builds), export_step{doc,path} (faceted B-rep
+for other CAD), export_drawing{doc,path,format?,views?,dimensions?,balloons?,
+bom?,title?} (engineering sheet). Paths are absolute and on the server.
+"""
+
+ASSEMBLY = """\
+ASSEMBLIES AND DRAWINGS
+=======================
+Reuse whole parts instead of copying geometry:
+  import_part{doc,path?|from?:doc_id}   register a .wcad file or a snapshot of
+                                        an open document; nothing is placed yet
+  add_instance{doc,part,name,translation?,rotation_deg?,scale?,parameters?}
+                                        place it; members become
+                                        "<instance>.<member>" entities and
+                                        are returned with their ids
+  add_connector{doc,instance,name,point,axis?}
+                                        named attachment point (instance-local)
+  move_instance{doc,instance,translation?,rotation_deg?,scale?}
+  mate{doc,kind:"coincident"|"distance"|"parallel"|"angle",
+       a:{instance,connector},b:{instance,connector},offset?}
+                                        moves instance b; mates solve in
+                                        program order
+Instances are rigid (rotation + uniform scale); parameter overrides apply to
+one instance only and may be expressions over assembly parameters.
+
+Ask: bill_of_materials{doc} (quantity, volume, materials, mass, cost),
+check_interference{doc,instances?,entities?,tolerance?} (pairwise overlap with
+volume/bbox), export_drawing{doc,path,...} (front/top/right/iso, hidden lines,
+dimensions, balloons, BOM, title block). Both are session queries.
+"""
+
+MEASURE = """\
+MEASUREMENT
+===========
+Do not read dimensions off a render; ask.
+  measure{doc,a,b?,plane?}
+    a/b are {"kind":"point","point":[x,y,z]}, {"kind":"solid","entity":id}, or
+    {"kind":"face","entity":id,normal?,near?}. Exact for points, minimum
+    surface-to-surface approach for faces/solids, plus closest points, deltas,
+    angles and (with plane) cross-section area/perimeter/loops/centroid.
+  mass_properties{doc,entities?,material?,density_g_cm3?}
+    volume, surface area, centroid, bbox, inertia per solid + assembly roll-up;
+    mass comes from set_material / a preset / explicit density.
+  clearance{doc,a,b,class?,material?,printer_tolerance_mm?,hole_shrink_mm?}
+    closest approach, contact/interference volume, and the free/sliding/snug/
+    press table with required vs measured radial clearance.
+
+These change no state and are not program steps, so ask freely before cutting.
+"""
+
+IMPORT = """\
+IMPORT AND RE-AUTHOR
+====================
+Meshes: import_mesh{doc,path,name?,scale?,format?,smooth_angle_deg?,color?}
+reads STL (binary/ASCII), OBJ or 3MF from the SERVER filesystem (use absolute
+paths). 3MF units convert to mm; `scale` multiplies after. The cleaned
+triangles become an add_mesh program step, so save/open needs no source file.
+A non-watertight import is allowed: validate reports it and booleans reject
+it. repair_mesh{doc,entity,fill_holes?,fix_winding?,remove_non_manifold?} welds,
+orients shells outward, drops bad triangles and fills closed loops IN PLACE.
+
+2D drawings: import_dxf / import_svg{doc,path,name?,plane?,scale?,
+auto_constraints?} bring LINE/CIRCLE/ARC/POLYLINE (or SVG paths) in as a
+constraint-solved sketch; $INSUNITS / viewBox convert to mm. auto_constraints
+infers coincident, horizontal/vertical and approximate tangency.
+
+Drawing -> solid: section{doc,entity,plane?,name?} cuts a solid/mesh into a
+closed-loop sketch; project{doc,entity,plane?,name?} projects edges onto a
+plane. Then extrude the sketch.
+
+Re-author an imported part: primitives{doc,entity} lists planar faces, fitted
+cylinders (axis/center/radius/height/inner) and hole candidates, so you can
+rebuild it as a parametric sketch instead of only booleaning onto it.
+"""
+
+RENDER = """\
+SEE AND VERIFY
+==============
+wright_render{doc,width?,height?,eye?,target?,up?,fov_deg?,path?} returns a PNG
+inline; omit eye for an auto-framed 3/4 view. Orthographic views come from
+render_offscreen (ortho:true) or compare_render's `view`.
+
+wright_scene{doc} is the cheap text check: parameters plus each entity's id,
+name, placement, world_bbox and mesh stats (no raw meshes). Use it before
+referencing ids or positions.
+
+compare_render{doc,reference?,view?,views?,size?,regions?,tolerance?,min_iou?,
+volumetric?} scores a render against a reference PNG or STL/OBJ/3MF by
+silhouette IoU, aspect delta, pixel bbox and per-region mismatch. views=[...]
+checks several views so an inner feature cannot hide behind one silhouette.
+If it says needs_calibration, ask the user for one known length;
+set_calibration{doc,reference?,a?,b?,length_mm?,pixels?,mm_per_px?} binds the
+scale (silhouette scores still work without it).
+
+A human click in the viewer arrives as pick{doc,ray,tolerance?}; its `face`
+or `edge` selector is ready to pass to add_sketch/fillet/chamfer.
+"""
+
+PYTHON = """\
+PYTHON CLIENT
+=============
+from wright import Wright
+
+cad = Wright.open()        # join a running shared engine/viewer, else private
+cad = Wright.spawn()       # always private (CI, benchmarks)
+cad = Wright.connect()     # attach to a TCP engine at 127.0.0.1:7860
+
+doc = cad.document("bracket", reset=True)   # reuse the id, clear + rebuild
+box = cad.add_box(doc, name="base", center=(0, 0, 5), size=(10, 10, 10))
+print(box["entity"])                          # typed calls return result dicts
+
+cad.help()                 # this quickstart
+cad.help("sketch")         # a topic
+cad.call("measure", {"doc": doc, "a": [0, 0, 0], "b": [10, 0, 0]})
+                            # raw bus method + params, for anything not typed
+
+Every typed method maps 1:1 to a bus command. Errors are WrightError with an
+agent-readable hint. `cad.generation` changes when the client reconnected (a
+restarted engine is empty — replay your script). The client is stdlib-only.
+"""
+
+MCP = """\
+MCP TOOLS
+=========
+wright_help     this guide (no document needed); topic is optional
+wright_execute  batch of bus commands: {"commands":[{"method":...}, ...]}
+wright_scene    compact document state: parameters, entities, placement, bbox
+wright_render   deterministic PNG returned inline
+
+Rules that save round trips:
+- One execute call can create the document and populate it: pass an explicit
+  `doc` to create_document and use it in the same batch.
+- Commands run in order and stop at the first error. The result names the
+  failing step and a hint; fix it and send the remaining commands.
+- Mesh payloads are summarized (verts/tris/local_bbox). Use wright_scene's
+  world_bbox for placement; entity meshes are entity-local.
+- Results are engine state, so a server restart empties documents. A result
+  carrying `reconnected` lists the documents that survived; if yours is gone,
+  recreate it and replay the script.
+- wright_help{topic:"commands"} is the full method index.
+"""
+
+ERRORS = """\
+ERRORS AND RECOVERY
+===================
+"unknown method: X"      X is not a bus method. Check
+                         wright_help{topic:"commands"}; the closest real name
+                         is usually the fix (e.g. add_cylindr -> add_cylinder).
+"unknown document N"     Ids start at 1 and live in the engine. Run
+                         list_documents, then create_document or open_document.
+"stopped_early": true    The batch stopped at the failed step. Errors are
+                         reported with a hint; fix that step and resend the
+                         remaining commands (they did not run).
+"reconnected": {...}     The client rebuilt the transport. A restarted engine
+                         starts empty; if your doc id is missing, recreate it
+                         and replay your script. Old entity ids are gone.
+non-watertight / boolean rejected
+                         validate{doc} names the defect; repair_mesh can weld,
+                         orient, drop fins and fill closed loops.
+sketch profile is not closed
+                         Extrude needs a closed loop (or nested loops for
+                         holes). Check validate{doc} on the sketch, then
+                         constrain/trim the gap.
+selector ambiguous / missing / drift
+                         Re-list with faces{doc,entity} / edges{doc,entity} and
+                         pass a fresh selector; validate reports bindings.
+Empty or unparseable result
+                         Send {"method":"initialize"} then
+                         {"method":"list_documents"} to confirm the engine.
+"""
+
+TOPICS = {
+    "start": START,
+    "commands": "",  # filled below: generated from COMMAND_GROUPS
+    "modeling": MODELING,
+    "sketch": SKETCH,
+    "program": PROGRAM,
+    "print": PRINT,
+    "assembly": ASSEMBLY,
+    "measure": MEASURE,
+    "import": IMPORT,
+    "render": RENDER,
+    "python": PYTHON,
+    "mcp": MCP,
+    "errors": ERRORS,
+}
+
+TOPIC_ORDER = tuple(TOPICS)
+
+
+def _command_text() -> str:
+    lines = [
+        "COMMAND INDEX",
+        "=============",
+        "Every bus method, grouped by intent. Method names are the JSON-RPC",
+        "`method` tag; parameters are documented in README.md (and in the MCP",
+        "wright_execute tool description). All numeric fields accept expressions.",
+        "",
+    ]
+    for group, names in COMMAND_GROUPS.items():
+        lines.append(f"{group}:")
+        lines.append("  " + ", ".join(names))
+        lines.append("")
+    lines.append(
+        'Call wright_help{topic:"start"} for the quickstart, or a topic name '
+        "for a focused guide."
+    )
+    return "\n".join(lines) + "\n"
+
+
+TOPICS["commands"] = _command_text()
+
+
+# --- lookup ------------------------------------------------------------------
+
+
+def _norm(topic: str) -> str:
+    return re.sub(r"[\s_]+", "-", topic.strip().lower())
+
+
+def _topic_map() -> "dict[str, str]":
+    """Topic keys plus a few obvious synonyms."""
+    mapping = {_norm(key): key for key in TOPIC_ORDER}
+    mapping.update({
+        "quickstart": "start",
+        "getting-started": "start",
+        "intro": "start",
+        "solid": "modeling",
+        "primitives": "modeling",
+        "sketches": "sketch",
+        "constraints": "sketch",
+        "parameters": "program",
+        "save": "program",
+        "variants": "program",
+        "printing": "print",
+        "printability": "print",
+        "export": "print",
+        "assemblies": "assembly",
+        "drawing": "assembly",
+        "measurement": "measure",
+        "mass": "measure",
+        "imports": "import",
+        "mesh": "import",
+        "verification": "render",
+        "view": "render",
+        "api": "python",
+        "client": "python",
+        "tools": "mcp",
+        "troubleshooting": "errors",
+        "recovery": "errors",
+    })
+    return mapping
+
+
+def suggest_command(name: str) -> str | None:
+    """Best real command (or "help") for a guessed name, or None."""
+    key = name.strip().lower()
+    if key in ALIASES:
+        return ALIASES[key]
+    if key in COMMANDS:
+        return key
+    # Normalize separators: add-cylinder / addCylinder / add cylinder.
+    candidate = re.sub(r"[\s.\-]+", "_", key)
+    if candidate in ALIASES:
+        return ALIASES[candidate]
+    if candidate in COMMANDS:
+        return candidate
+    matches = difflib.get_close_matches(candidate, COMMANDS, n=1, cutoff=0.6)
+    if matches:
+        return matches[0]
+    # Last resort: a guessed family name such as "sketch_line" -> add_sketch_line.
+    prefixed = [f"add_{candidate}", f"{candidate}_properties"]
+    for name in prefixed:
+        if name in COMMANDS:
+            return name
+    return None
+
+
+def _topic_suggestion(key: str) -> str | None:
+    mapping = _topic_map()
+    if key in mapping:
+        return mapping[key]
+    matches = difflib.get_close_matches(key, list(mapping), n=1, cutoff=0.6)
+    if matches:
+        return mapping[matches[0]]
+    return None
+
+
+def help_text(topic: str | None = None) -> str:
+    """Return the quickstart (no topic), a topic guide, or the index.
+
+    An unknown topic falls back to the index with the closest topic's guide
+    appended, so a near-miss still answers the question.
+    """
+    if topic is None or not str(topic).strip():
+        return INDEX
+    key = _norm(str(topic))
+    resolved = _topic_suggestion(key)
+    if resolved is None:
+        return (
+            f"No help topic named {str(topic)!r}.\n\n"
+            f"{INDEX}\n"
+            f"Topics: {', '.join(TOPIC_ORDER)}\n"
+        )
+    body = TOPICS[resolved]
+    if key not in _topic_map():
+        return f"(Showing topic {resolved!r}.)\n\n{body}"
+    return body
+
+
+def help_payload(topic: str | None = None) -> dict:
+    """The bus-result-shaped form: {"result":"help", ...}.
+
+    `Wright.call("help")` returns this, so a help request travelling through
+    wright_execute looks like any other command result.
+    """
+    text = help_text(topic)
+    resolved = None
+    if topic is not None and str(topic).strip():
+        resolved = _topic_suggestion(_norm(str(topic)))
+    return {
+        "result": "help",
+        "topic": resolved,
+        "topics": list(TOPIC_ORDER),
+        "text": text,
+    }
+
+
+def suggest_error(message: str) -> str:
+    """Enrich a bus error with the nearest real command name.
+
+    Only the unknown-method case is handled here; the engine already writes
+    recovery hints for unknown documents and modeling failures.
+    """
+    match = re.search(r"unknown method:\s*([A-Za-z0-9_.\-]+)", message)
+    if match is None:
+        return message
+    guessed = match.group(1)
+    # The Rust server adds its own generic pointer; replace it with the
+    # specific suggestion so the agent sees one hint, not two.
+    base = re.sub(r"\s*\(hint:.*\)\s*$", "", message, flags=re.S)
+    suggestion = suggest_command(guessed)
+    if suggestion is None:
+        return (
+            f"{base}\n"
+            'hint: call wright_help{topic:"commands"} for the method index'
+        )
+    if suggestion == "help":
+        return (
+            f"{base}\n"
+            'hint: call wright_help{} for the quickstart '
+            "(in Python: cad.help())"
+        )
+    return (
+        f"{base}\n"
+        f"hint: did you mean `{suggestion}`? "
+        'Call wright_help{topic:"commands"} for the method index'
+    )

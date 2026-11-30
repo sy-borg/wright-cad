@@ -27,7 +27,14 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
+from .guide import help_payload, help_text, suggest_error
+
 __all__ = ["Wright", "WrightError", "WrightStdioTransport", "WrightTcpTransport"]
+
+# Names an agent might use for "how does this work". Answered locally (no
+# engine round trip) so the common first mistake produces documentation
+# instead of an unknown-method error.
+_HELP_METHODS = frozenset({"help", "wright.help", "wright_help", "?"})
 __version__ = "0.5.0"
 
 
@@ -649,7 +656,20 @@ class Wright:
     def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Public raw command invocation. Used by the MCP server and power
         users who want the full bus without typed wrappers."""
+        if method in _HELP_METHODS:
+            topic = params.get("topic") if isinstance(params, dict) else None
+            return help_payload(topic)
         return self._request(method, **(params or {}))
+
+    def help(self, topic: str | None = None) -> str:
+        """Wright's documentation, without touching the engine.
+
+        No argument returns the quickstart; a topic returns a short guide
+        (``commands`` lists every bus method by intent). This is the same
+        text the MCP server's ``wright_help`` tool returns. An unknown topic
+        falls back to the index plus the closest topic.
+        """
+        return help_text(topic)
 
     @staticmethod
     def _is_connection_error(e: WrightError) -> bool:
@@ -679,7 +699,7 @@ class Wright:
         self._t.send(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}))
         response = self._t.recv(rid)
         if "error" in response:
-            raise WrightError(response["error"]["message"])
+            raise WrightError(suggest_error(response["error"]["message"]))
         result = response["result"]
         # Results are externally tagged: {"entity_created": {...}}. Unwrap
         # the single key so callers work with plain dicts.

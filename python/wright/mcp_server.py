@@ -21,12 +21,19 @@ import sys
 from typing import Any
 
 from .client import Wright, WrightError
+from .guide import help_text
 
 SERVER_INFO = {"name": "wright", "version": "0.5.0"}
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 MAX_BATCH = 500
 
-INSTRUCTIONS = """Wright CAD is a headless parametric CAD for 3D printing.
+INSTRUCTIONS = """START HERE when you are new or unsure: call wright_help{} — no
+document needed. It returns a quickstart, a command index by intent and short
+topic guides (sketch, print, assembly, measure, import, errors, ...).
+wright_execute runs bus commands in batches; wright_scene and wright_render
+show you what you built.
+
+Wright CAD is a headless parametric CAD for 3D printing.
 A document holds a program: every modeling command is recorded, dimensions may be
 expressions over named parameters ("wall*2"). set_parameter replays the program
 deterministically (entity ids stay stable unless a pattern count expression
@@ -123,10 +130,14 @@ starts empty. When a tool result carries `reconnected`, the client rebuilt the
 connection: read its `open_documents` list, replay your script if your document
 is gone, and never assume old entity ids survived. The viewer reconnects and
 refreshes on its own.
-Failed commands report a hint; fix the named issue and retry."""
+Failed commands report a hint; fix the named issue and retry. For an unknown
+command name, the error suggests the closest real one; wright_help{topic:
+"commands"} lists them all."""
 
 EXECUTE_DESCRIPTION = """Batch-execute wright commands. Each command is an object:
 {"method": "<name>", ...params} or {"method": "<name>", "params": {...}}.
+New to Wright? Call wright_help{topic:"start"} first; the command reference
+below is also available as short topic guides via wright_help{topic:"..."}.
 Commands: initialize{}, list_documents{}, create_document{name,doc?}
   (doc is an unused id >= 1; omit it to allocate the next one — pass it to
   create+populate in a single batch), close_document{doc},
@@ -507,7 +518,26 @@ eye?/target?/up? as [x,y,z] camera vectors (omit eye for an auto-framed 3/4
 view of the whole scene), fov_deg? (default 40), path? to also save the PNG.
 Headless software render, deterministic; changes no state."""
 
+HELP_DESCRIPTION = """Start here. Wright's quickstart and topic guides, with no
+document or engine call needed. Omit `topic` for the index. Topics: start,
+commands (every bus method by intent), modeling, sketch, program, print,
+assembly, measure, import, render, python, mcp, errors. An unknown topic
+returns the index plus the closest match, so a near-miss still answers."""
+
 TOOLS = [
+    {
+        "name": "wright_help",
+        "description": HELP_DESCRIPTION,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "topic": {
+                    "type": "string",
+                    "description": "Topic name; omit for the index",
+                },
+            },
+        },
+    },
     {
         "name": "wright_execute",
         "description": EXECUTE_DESCRIPTION,
@@ -716,14 +746,33 @@ class McpServer:
     # -- tools -----------------------------------------------------------------
 
     def _dispatch_tool(self, name: Any, args: dict) -> dict:
+        if name in ("wright_help", "help", "wright.help"):
+            topic = args.get("topic")
+            return {
+                "content": [
+                    {"type": "text", "text": help_text(topic if isinstance(topic, str) else None)}
+                ]
+            }
         if name == "wright_execute":
             return self._tool_execute(args)
         if name == "wright_scene":
             return self._tool_scene(args)
         if name == "wright_render":
             return self._tool_render(args)
+        hint = ""
+        if "help" in str(name).lower():
+            hint = " Start with wright_help{} for the quickstart."
         return {
-            "content": [{"type": "text", "text": f"unknown tool: {name}"}],
+            "content": [
+                {
+                    "type": "text",
+                    "text": (
+                        f"unknown tool: {name}. Available tools: wright_help "
+                        f"(start here), wright_execute, wright_scene, wright_render."
+                        f"{hint}"
+                    ),
+                }
+            ],
             "isError": True,
         }
 
@@ -767,6 +816,12 @@ class McpServer:
             payload["stopped_early"] = True
             payload["remaining"] = len(commands) - len(results)
             hint = "fix the error in the last result, then re-send the remaining commands"
+            if "unknown method" in error:
+                hint = (
+                    'that method does not exist; the error names the closest real '
+                    'one. Call wright_help{topic:"commands"} for the full index, '
+                    "then re-send the remaining commands"
+                )
             if note is not None and "unknown document" in error:
                 # A restart is the usual reason a previously valid doc id
                 # vanished; say so instead of sending the agent in circles.
