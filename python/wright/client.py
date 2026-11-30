@@ -46,6 +46,7 @@ def _mirror_plane_payload(plane: Any) -> dict:
       * ``"xy" | "xz" | "yz"`` → a datum plane
       * ``{"plane": "xy", "offset": 5}`` → a datum plane
       * ``{"origin": [x, y, z], "normal": [x, y, z]}`` → any plane
+      * ``{"named": "deck"}`` → a named datum plane
       * ``{"datum": {...}}`` / ``{"custom": {...}}`` → wire form, passed through
     """
     if isinstance(plane, str):
@@ -54,6 +55,9 @@ def _mirror_plane_payload(plane: Any) -> dict:
         return {"datum": {"plane": plane}}
     if not isinstance(plane, dict):
         raise TypeError("mirror plane must be a string, a dict, or a wire-form dict")
+    if "named" in plane:
+        named = plane["named"]
+        return {"named": {"name": named["name"] if isinstance(named, dict) else named}}
     if "datum" in plane or "custom" in plane:
         return dict(plane)
     if "plane" in plane:
@@ -71,7 +75,8 @@ def _work_plane_payload(plane: Any) -> dict | None:
 
     Accepted forms mirror mirror planes: ``"xy" | "xz" | "yz"``,
     ``{"plane": "xy", "offset": 5}``, ``{"origin": [...], "normal": [...]}``,
-    or an already-normalized ``{"datum": ...}`` / ``{"custom": ...}`` dict.
+    ``{"named": "deck"}``, or an already-normalized ``{"datum": ...}`` /
+    ``{"custom": ...}`` dict.
     """
     if plane is None:
         return None
@@ -81,6 +86,9 @@ def _work_plane_payload(plane: Any) -> dict | None:
         return {"datum": {"plane": plane}}
     if not isinstance(plane, dict):
         raise TypeError("plane must be a string, a dict, or None")
+    if "named" in plane:
+        named = plane["named"]
+        return {"named": {"name": named["name"] if isinstance(named, dict) else named}}
     if "datum" in plane or "custom" in plane:
         return dict(plane)
     if "plane" in plane:
@@ -162,6 +170,7 @@ def _sketch_plane_payload(plane: Any, offset: float | str | None) -> dict | None
       * ``{"face": {...}}`` → a face (wire form, passed through)
       * ``{"origin": [...], "normal": [...], "x_axis": [...]}`` → a custom
         plane
+      * ``{"named": "deck"}`` → a named datum plane from :meth:`set_datum`
       * ``{"datum": {...}}`` / ``{"custom": {...}}`` → wire form, passed
         through
     """
@@ -187,6 +196,9 @@ def _sketch_plane_payload(plane: Any, offset: float | str | None) -> dict | None
         if offset is not None:
             payload["datum"] = {**payload["datum"], "offset": offset}
         return payload
+    if "named" in payload:
+        named = payload["named"]
+        return {"named": {"name": named["name"] if isinstance(named, dict) else named}}
     if "custom" in payload or "face" in payload:
         return payload
     if "plane" in payload:
@@ -746,6 +758,12 @@ class Wright:
         name: str,
         value: float | str,
         description: str | None = None,
+        *,
+        min: float | None = None,
+        max: float | None = None,
+        step: float | None = None,
+        unit: str | None = None,
+        derived: bool = False,
     ) -> dict[str, Any]:
         """Define or update a named parameter. ``value`` may be an
         expression over other parameters ("wall*2"). Changing a parameter
@@ -753,14 +771,133 @@ class Wright:
         ordinary knobs and remapped by feature identity when a structural
         change (a pattern count) moves them. The result reports ``rebuilt``
         and ``reused`` feature counts, the number of program ``steps``, and
-        any ``renumbered``/``created``/``removed`` entities."""
-        return self._request("set_parameter", doc=doc, name=name, value=value, description=description)
+        any ``renumbered``/``created``/``removed`` entities.
+
+        ``min``/``max``/``step`` are the knob's range and increment and
+        ``unit`` is a label (``"mm"``, ``"deg"``, ``"count"``). Pass
+        ``derived=True`` with an expression to create a **read-only** value
+        that recomputes whenever its inputs move; setting a derived
+        parameter directly is rejected.
+        """
+        return self._request(
+            "set_parameter",
+            doc=doc,
+            name=name,
+            value=value,
+            description=description,
+            min=min,
+            max=max,
+            step=step,
+            unit=unit,
+            derived=derived,
+        )
 
     def remove_parameter(self, doc: int, name: str) -> dict[str, Any]:
         return self._request("remove_parameter", doc=doc, name=name)
 
     def get_parameters(self, doc: int) -> list[dict[str, Any]]:
         return self._request("get_parameters", doc=doc)["params"]
+
+    # -- configurations (design-table variants) -------------------------------
+
+    def set_config(
+        self,
+        doc: int,
+        name: str,
+        *,
+        overrides: dict[str, float | str] | None = None,
+        suppressed: list[int] | None = None,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        """Define or update a named configuration (a design-table row).
+
+        ``overrides`` map parameter names to values or expressions over the
+        base parameters; ``suppressed`` is a set of 0-based program steps the
+        variant turns off. Defining a row does not apply it — use
+        :meth:`apply_config`, then export one variant at a time with the
+        ``config=`` argument on the export methods.
+        """
+        return self._request(
+            "set_config",
+            doc=doc,
+            name=name,
+            overrides=overrides or {},
+            suppressed=suppressed or [],
+            description=description,
+        )
+
+    def remove_config(self, doc: int, name: str) -> dict[str, Any]:
+        return self._request("remove_config", doc=doc, name=name)
+
+    def apply_config(self, doc: int, name: str | None = None) -> dict[str, Any]:
+        """Apply a configuration (``None`` returns to the base values).
+
+        Parameter overrides and suppression sets are installed, the program
+        replays, and the result reports the effective parameters, suppression,
+        rebuild counts and any entity id changes.
+        """
+        return self._request("apply_config", doc=doc, name=name)
+
+    def get_configs(self, doc: int) -> dict[str, Any]:
+        """List configurations: authored overrides, resolved parameter values,
+        suppression sets, the active row, and the base parameters."""
+        return self._request("get_configs", doc=doc)
+
+    def diff_configs(self, doc: int, b: str, a: str | None = None) -> dict[str, Any]:
+        """Compare configuration ``b`` with ``a`` (or the base when omitted).
+
+        Returns only the parameters whose values differ (including derived
+        knock-ons) and the suppression sets unique to each side.
+        """
+        return self._request("diff_configs", doc=doc, a=a, b=b)
+
+    # -- named datums ---------------------------------------------------------
+
+    def set_datum(
+        self,
+        doc: int,
+        name: str,
+        kind: str,
+        *,
+        origin: tuple[float | str, float | str, float | str] | None = None,
+        normal: tuple[float | str, float | str, float | str] | None = None,
+        x_axis: tuple[float | str, float | str, float | str] | None = None,
+        direction: tuple[float | str, float | str, float | str] | None = None,
+        position: tuple[float | str, float | str, float | str] | None = None,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        """Define a named world-space datum for sketch planes and mates.
+
+        ``kind`` is ``"plane"`` (``origin``, ``normal``, optional ``x_axis``),
+        ``"axis"`` (``origin``, ``direction``) or ``"point"`` (``position``).
+        Vector components may be expressions over parameters.
+        """
+        datum: dict[str, Any] = {"kind": kind}
+        if kind == "plane":
+            if origin is None or normal is None:
+                raise ValueError("a plane datum needs origin and normal")
+            datum.update(origin=list(origin), normal=list(normal))
+            if x_axis is not None:
+                datum["x_axis"] = list(x_axis)
+        elif kind == "axis":
+            if origin is None or direction is None:
+                raise ValueError("an axis datum needs origin and direction")
+            datum.update(origin=list(origin), direction=list(direction))
+        elif kind == "point":
+            if position is None:
+                raise ValueError("a point datum needs position")
+            datum["position"] = list(position)
+        else:
+            raise ValueError("datum kind must be 'plane', 'axis' or 'point'")
+        return self._request(
+            "set_datum", doc=doc, name=name, datum=datum, description=description
+        )
+
+    def remove_datum(self, doc: int, name: str) -> dict[str, Any]:
+        return self._request("remove_datum", doc=doc, name=name)
+
+    def get_datums(self, doc: int) -> list[dict[str, Any]]:
+        return self._request("get_datums", doc=doc)["datums"]
 
     # -- modeling -----------------------------------------------------------
     # Dimensions accept numbers or expression strings over document
@@ -1253,7 +1390,11 @@ class Wright:
 
     @staticmethod
     def _mate_ref(value: Any) -> dict[str, Any]:
+        if isinstance(value, str):
+            return {"datum": value}
         if isinstance(value, dict):
+            if "datum" in value and "instance" not in value:
+                return {"datum": value["datum"]}
             return {"instance": value["instance"], "connector": value["connector"]}
         instance, connector = value
         return {"instance": instance, "connector": connector}
@@ -1269,7 +1410,9 @@ class Wright:
         """Mate instance ``b`` to instance ``a`` through connectors.
 
         ``a`` and ``b`` are ``(instance, connector)`` pairs or
-        ``{"instance": id, "connector": "name"}`` dicts. Kinds:
+        ``{"instance": id, "connector": "name"}`` dicts. ``a`` may also be a
+        named datum (``"bed"`` or ``{"datum": "bed"}``) as a fixed world
+        reference; ``b`` must be an instance connector. Kinds:
         ``coincident`` (points together, axes anti-parallel), ``distance``
         (same, with a gap along a's axis), ``parallel`` (axes aligned, no
         translation) and ``angle`` (points together, b's axis at ``offset``
@@ -1335,7 +1478,9 @@ class Wright:
           same normal; the sketch origin is ``near`` projected onto the
           chosen face, or the face center when omitted;
         * ``{"origin": [x, y, z], "normal": [x, y, z], "x_axis": [...]}`` —
-          an explicit plane (``x_axis`` is optional and projected in-plane).
+          an explicit plane (``x_axis`` is optional and projected in-plane);
+        * ``{"named": "deck"}`` — a named datum plane defined with
+          :meth:`set_datum`.
 
         The datum frames are right-handed: ``xy`` has X=+X, Y=+Y, normal=+Z;
         ``xz`` has X=+X, Y=+Z, normal=-Y; ``yz`` has X=+Y, Y=+Z, normal=+X.
@@ -2127,11 +2272,13 @@ class Wright:
     def get_program(self, doc: int) -> dict[str, Any]:
         """Read-only view of the program, parameters and embedded source.
 
-        Returns ``name``, ``params``, ``program`` (the modeling commands with
-        expression arguments intact), ``suppressed`` (step indexes replay
-        skips) and, when the document was saved with one, ``source`` — the
-        authoring script that rode along in the ``.wcad`` snapshot. This is
-        exactly what :meth:`save_document` writes, available to any client.
+        Returns ``name``, ``params`` (effective), ``base_params``, ``program``
+        (the modeling commands with expression arguments intact),
+        ``suppressed`` (step indexes replay skips), ``configs``,
+        ``active_config``, ``datums`` and, when the document was saved with
+        one, ``source`` — the authoring script that rode along in the
+        ``.wcad`` snapshot. This is everything :meth:`save_document` writes,
+        available to any client.
 
         The script on disk is the source of truth. ``source`` is how a
         handoff recovers it without executing anything; use :meth:`get_script`
@@ -2234,14 +2381,36 @@ class Wright:
                 f.write(text)
         return text
 
-    def export_stl(self, doc: int, path: str, entities: list[int] | None = None) -> dict[str, Any]:
-        """Write a binary STL (world space) — a session command."""
-        return self._request("export_stl", doc=doc, path=path, entities=entities)
+    def export_stl(
+        self,
+        doc: int,
+        path: str,
+        entities: list[int] | None = None,
+        config: str | None = None,
+    ) -> dict[str, Any]:
+        """Write a binary STL (world space) — a session command.
 
-    def export_3mf(self, doc: int, path: str, entities: list[int] | None = None) -> dict[str, Any]:
+        ``config`` exports that named configuration without changing the
+        document's active configuration, so one script can write S/M/L in a
+        row.
+        """
+        return self._request(
+            "export_stl", doc=doc, path=path, entities=entities, config=config
+        )
+
+    def export_3mf(
+        self,
+        doc: int,
+        path: str,
+        entities: list[int] | None = None,
+        config: str | None = None,
+    ) -> dict[str, Any]:
         """Write a 3MF package (world space, multi-object with names and
-        per-object colors) — a session command."""
-        return self._request("export_3mf", doc=doc, path=path, entities=entities)
+        per-object colors) — a session command. ``config`` exports one
+        variant without changing the active one."""
+        return self._request(
+            "export_3mf", doc=doc, path=path, entities=entities, config=config
+        )
 
     def export_dxf(
         self,
@@ -2283,6 +2452,7 @@ class Wright:
         doc: int,
         path: str,
         entities: list[int] | None = None,
+        config: str | None = None,
     ) -> dict[str, Any]:
         """Write a STEP (AP214) faceted B-rep of solids — a session command.
 
@@ -2296,7 +2466,7 @@ class Wright:
         written.
         """
         return self._request(
-            "export_step", doc=doc, path=path, entities=entities
+            "export_step", doc=doc, path=path, entities=entities, config=config
         )
 
     @staticmethod
@@ -2323,6 +2493,7 @@ class Wright:
         bom: bool | None = None,
         title: str | None = None,
         annotations: list[Any] | None = None,
+        config: str | None = None,
     ) -> dict[str, Any]:
         """Write a multi-view engineering drawing — a session command.
 
@@ -2352,7 +2523,7 @@ class Wright:
         return self._request(
             "export_drawing", doc=doc, path=path, format=format, views=payload,
             scale=scale, hidden_lines=hidden_lines, dimensions=dimensions,
-            balloons=balloons, bom=bom, title=title, annotations=notes,
+            balloons=balloons, bom=bom, title=title, annotations=notes, config=config,
         )
 
     def pick(

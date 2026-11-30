@@ -499,15 +499,83 @@ pub enum Command {
     /// Define or update a parameter. The value itself may be an expression
     /// over *other* parameters (self-reference is rejected). Changing a
     /// parameter replays the document program.
+    ///
+    /// `min`/`max`/`step` are the knob's range and increment (mm or degrees,
+    /// matching the parameter's use); an explicit value outside `min..=max`
+    /// is rejected. `unit` is a free-form label (`mm`, `deg`, `count`) shown
+    /// to clients. `derived: true` makes the value a **read-only** expression:
+    /// it is re-evaluated whenever any parameter changes, cannot be set
+    /// directly, and cannot be overridden by a configuration. Omitting
+    /// `min`/`max`/`step`/`unit` keeps the existing metadata.
     SetParameter {
         doc: DocId,
         name: String,
         value: Scalar,
         #[serde(default)]
         description: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        derived: bool,
     },
     RemoveParameter { doc: DocId, name: String },
     GetParameters { doc: DocId },
+
+    /// Define or update a named **configuration** (a design-table row).
+    /// Overrides are parameter values or expressions resolved against the
+    /// base parameters; suppression steps are program indexes. Defining a
+    /// configuration does not apply it — call `apply_config`.
+    SetConfig {
+        doc: DocId,
+        name: String,
+        #[serde(default)]
+        description: Option<String>,
+        /// Parameter overrides. Keys must be existing, non-derived
+        /// parameters. Values may be expressions over the base parameters.
+        #[serde(default)]
+        overrides: std::collections::BTreeMap<String, Scalar>,
+        /// Program steps this variant suppresses (0-based indexes).
+        #[serde(default)]
+        suppressed: std::collections::BTreeSet<usize>,
+    },
+    RemoveConfig { doc: DocId, name: String },
+    /// Apply a configuration: resolve its overrides on top of the base
+    /// parameters, install its suppression set and replay the program. Omit
+    /// `name` (or pass null) to return to the base configuration.
+    ApplyConfig {
+        doc: DocId,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    GetConfigs { doc: DocId },
+    /// Compare two configurations (or a configuration against the base when
+    /// `a` is omitted). Reports changed parameter values and suppression
+    /// differences only.
+    DiffConfigs {
+        doc: DocId,
+        #[serde(default)]
+        a: Option<String>,
+        b: String,
+    },
+
+    /// Define or update a named datum: a world-space plane, axis or point
+    /// that sketches, working planes and mates can reference by name.
+    /// Degrees and millimetres; vector components may be expressions.
+    SetDatum {
+        doc: DocId,
+        name: String,
+        #[serde(default)]
+        description: Option<String>,
+        datum: DatumKind,
+    },
+    RemoveDatum { doc: DocId, name: String },
+    GetDatums { doc: DocId },
 
     Undo { doc: DocId },
     Redo { doc: DocId },
@@ -691,6 +759,10 @@ pub enum Command {
         /// Free annotation text placed in sheet millimeters.
         #[serde(default)]
         annotations: Option<Vec<DrawingAnnotation>>,
+        /// Export a named configuration without changing the document's
+        /// active configuration (default: the current state).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<String>,
     },
 
     /// Cast a world-space ray at the document's solids and report what it
@@ -720,6 +792,9 @@ pub enum Command {
         path: String,
         #[serde(default)]
         entities: Option<Vec<EntityId>>,
+        /// Export a named configuration without changing the active one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<String>,
     },
 
     /// Write a 3MF package of the selected entities' **world-space**
@@ -735,6 +810,9 @@ pub enum Command {
         path: String,
         #[serde(default)]
         entities: Option<Vec<EntityId>>,
+        /// Export a named configuration without changing the active one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<String>,
     },
 
     /// Write a 2D ASCII DXF (R12) drawing of sketches. Coordinates are the
@@ -792,6 +870,9 @@ pub enum Command {
         path: String,
         #[serde(default)]
         entities: Option<Vec<EntityId>>,
+        /// Export a named configuration without changing the active one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<String>,
     },
 
     /// Write the document to a `.wcad` file: its program plus the current
@@ -1687,6 +1768,16 @@ impl Command {
                 CommandMeta::session("remove_parameter", Some(*doc))
             },
             Command::GetParameters { doc } => CommandMeta::query("get_parameters", Some(*doc)),
+            Command::SetConfig { doc, .. } => CommandMeta::session("set_config", Some(*doc)),
+            Command::RemoveConfig { doc, .. } => {
+                CommandMeta::session("remove_config", Some(*doc))
+            },
+            Command::ApplyConfig { doc, .. } => CommandMeta::session("apply_config", Some(*doc)),
+            Command::GetConfigs { doc } => CommandMeta::query("get_configs", Some(*doc)),
+            Command::DiffConfigs { doc, .. } => CommandMeta::query("diff_configs", Some(*doc)),
+            Command::SetDatum { doc, .. } => CommandMeta::session("set_datum", Some(*doc)),
+            Command::RemoveDatum { doc, .. } => CommandMeta::session("remove_datum", Some(*doc)),
+            Command::GetDatums { doc } => CommandMeta::query("get_datums", Some(*doc)),
             Command::Undo { doc } => CommandMeta::session("undo", Some(*doc)),
             Command::Redo { doc } => CommandMeta::session("redo", Some(*doc)),
             Command::GetScene { doc } => CommandMeta::query("get_scene", Some(*doc)),
@@ -1834,6 +1925,14 @@ impl Command {
             | Command::SetParameter { doc: d, .. }
             | Command::RemoveParameter { doc: d, .. }
             | Command::GetParameters { doc: d }
+            | Command::SetConfig { doc: d, .. }
+            | Command::RemoveConfig { doc: d, .. }
+            | Command::ApplyConfig { doc: d, .. }
+            | Command::GetConfigs { doc: d }
+            | Command::DiffConfigs { doc: d, .. }
+            | Command::SetDatum { doc: d, .. }
+            | Command::RemoveDatum { doc: d, .. }
+            | Command::GetDatums { doc: d }
             | Command::Undo { doc: d }
             | Command::Redo { doc: d }
             | Command::GetScene { doc: d }
@@ -3092,8 +3191,17 @@ impl std::fmt::Display for MateKind {
 /// One side of a mate: an instance and one of its named connectors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MateRef {
+    /// Instance id. Ignored when `datum` is set (kept at 0 by the default).
+    #[serde(default)]
     pub instance: u64,
+    /// Connector name on `instance`. Ignored when `datum` is set.
+    #[serde(default)]
     pub connector: String,
+    /// A named datum used as a fixed world reference (`a` only): a point
+    /// contributes its position, an axis its origin and direction, a plane
+    /// its origin and normal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub datum: Option<String>,
 }
 
 /// A drawing sheet format. Both reuse the existing deterministic 2D writers.
@@ -3287,6 +3395,8 @@ pub enum MirrorPlane {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         offset: Option<Scalar>,
     },
+    /// A named datum plane defined with `set_datum`.
+    Named { name: String },
     /// Any plane given by an origin and a non-zero normal.
     Custom { origin: SVec3, normal: [f64; 3] },
 }
@@ -3367,8 +3477,12 @@ pub enum CommandResult {
     MateSolved {
         doc: DocId,
         kind: MateKind,
+        #[serde(default)]
         a_instance: u64,
+        #[serde(default)]
         b_instance: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a_datum: Option<String>,
         /// The connectors the mate resolved to.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference: Option<ReferenceReport>,
@@ -3553,6 +3667,52 @@ pub enum CommandResult {
     },
     ParameterRemoved { doc: DocId, name: String },
     Parameters { doc: DocId, params: Vec<ParamInfo> },
+    /// A configuration was defined or updated.
+    ConfigSet {
+        doc: DocId,
+        name: String,
+        active: bool,
+        overrides: usize,
+        suppressed: usize,
+    },
+    ConfigRemoved { doc: DocId, name: String },
+    ConfigApplied {
+        doc: DocId,
+        /// `None` after returning to the base configuration.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<String>,
+        params: Vec<ParamInfo>,
+        suppressed: Vec<usize>,
+        #[serde(default)]
+        rebuilt: usize,
+        #[serde(default)]
+        reused: usize,
+        #[serde(default)]
+        steps: usize,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        renumbered: Vec<IdChange>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        created: Vec<EntityId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        removed: Vec<EntityId>,
+    },
+    Configs {
+        doc: DocId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active: Option<String>,
+        configs: Vec<ConfigInfo>,
+        /// Base parameters (what "base" resolves to).
+        parameters: Vec<ParamInfo>,
+        suppressed: Vec<usize>,
+    },
+    ConfigCompared(ConfigDiff),
+    DatumSet {
+        doc: DocId,
+        name: String,
+        kind: String,
+    },
+    DatumRemoved { doc: DocId, name: String },
+    Datums { doc: DocId, datums: Vec<DatumInfo> },
     Undone { doc: DocId },
     Redone { doc: DocId },
     Scene { doc: DocId, entities: Vec<EntitySnapshot> },
@@ -3744,6 +3904,17 @@ pub enum CommandResult {
         /// recover the recipe without executing anything.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<SourceDoc>,
+        /// Base parameter table (what configurations override).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        base_params: Vec<ParamInfo>,
+        /// Named configurations, with their resolved parameter values.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        configs: Vec<ConfigInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        active_config: Option<String>,
+        /// Named datum planes, axes and points.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        datums: Vec<DatumInfo>,
     },
     Rendered {
         doc: DocId,
@@ -3994,8 +4165,26 @@ pub struct DocumentSnapshot {
     pub program: Vec<Command>,
     /// Program steps that replay skips, by 0-based index. Kept sorted; an
     /// empty set is not written, so unchanged documents keep their shape.
+    /// This is the **effective** set; `base_suppressed` is the base one.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub suppressed: std::collections::BTreeSet<usize>,
+    /// Named configurations (design-table rows). Empty for an ordinary
+    /// document, which keeps existing files byte-identical.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub configs: std::collections::BTreeMap<String, SavedConfig>,
+    /// The configuration currently applied, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_config: Option<String>,
+    /// The base parameter values that configurations override. Only written
+    /// when `configs` is non-empty; otherwise `parameters` is the base.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_parameters: Option<std::collections::BTreeMap<String, SavedParameter>>,
+    /// The base suppression set when a configuration is active.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub base_suppressed: std::collections::BTreeSet<usize>,
+    /// Named datum planes, axes and points, keyed by name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub datums: std::collections::BTreeMap<String, Datum>,
     /// Authoring source: the canonical recipe that produced this instance.
     /// Opening a document replays `program`; it never executes `source`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4008,6 +4197,70 @@ pub struct SavedParameter {
     pub value: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// The defining expression for a derived parameter. Present only for
+    /// read-only derived values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+}
+
+/// One saved configuration: overrides plus the program steps it suppresses.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub overrides: std::collections::BTreeMap<String, Scalar>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub suppressed: std::collections::BTreeSet<usize>,
+}
+
+/// A configuration as reported by `get_configs`: authored overrides plus the
+/// fully resolved parameter values it would apply.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigInfo {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Overrides exactly as authored (values may be expressions).
+    pub overrides: std::collections::BTreeMap<String, Scalar>,
+    /// Effective parameter values, including derived parameters.
+    pub parameters: std::collections::BTreeMap<String, f64>,
+    pub suppressed: Vec<usize>,
+    pub active: bool,
+}
+
+/// One changed parameter between two configurations.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigParameterDiff {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub a: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub derived: bool,
+}
+
+/// Difference between two configurations (or a configuration and the base).
+/// Only differences are listed; `derived` marks a read-only value that moved
+/// because an upstream parameter did.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigDiff {
+    pub a: String,
+    pub b: String,
+    pub parameters: Vec<ConfigParameterDiff>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suppressed_only_a: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suppressed_only_b: Vec<usize>,
 }
 
 /// The authoring script for a document: the durable source of truth. It rides
@@ -4133,6 +4386,63 @@ impl DatumPlane {
     }
 }
 
+/// A named, world-space datum. Vectors may be expressions over document
+/// parameters, so a datum follows the knobs like any other geometry.
+///
+/// Wire forms:
+///
+/// ```json
+/// {"kind": "plane", "origin": [0,0,10], "normal": [0,0,1], "x_axis": [1,0,0]}
+/// {"kind": "axis",  "origin": [0,0,0],  "direction": [0,0,1]}
+/// {"kind": "point", "position": [10,20,0]}
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DatumKind {
+    Plane {
+        origin: SVec3,
+        /// Non-zero plane normal (does not need to be unit length).
+        normal: SVec3,
+        /// In-plane X; derived from the normal when omitted (same rule as
+        /// [`SketchPlane::Custom`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x_axis: Option<SVec3>,
+    },
+    Axis {
+        origin: SVec3,
+        /// Non-zero axis direction.
+        direction: SVec3,
+    },
+    Point { position: SVec3 },
+}
+
+/// A named datum plus its human-readable description.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Datum {
+    #[serde(flatten)]
+    pub kind: DatumKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// A resolved named datum, as reported by `get_datums`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DatumInfo {
+    pub name: String,
+    /// `plane`, `axis` or `point`.
+    pub kind: String,
+    /// Plane origin, axis origin or point position.
+    pub origin: Vec3,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<Vec3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_axis: Option<Vec3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Vec3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
 /// Where a new sketch plane sits, in world space.
 ///
 /// Wire forms (externally tagged):
@@ -4168,6 +4478,10 @@ pub enum SketchPlane {
     /// face and a negative one cuts into the body. The in-plane X follows
     /// the same world-axis rule as [`SketchPlane::Custom`] — a plane has no
     /// intrinsic X, so a rotated body still gets a stable, predictable one.
+    /// A named datum plane defined with `set_datum`. The sketch's local +Z
+    /// is the datum normal; local +X follows the datum's `x_axis` (or the
+    /// custom-plane rule when it was omitted).
+    Named { name: String },
     Face {
         entity: EntityId,
         /// World-space point used to pick between parallel faces with the
@@ -4210,6 +4524,8 @@ pub enum WorkPlane {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         offset: Option<Scalar>,
     },
+    /// A named datum plane defined with `set_datum`.
+    Named { name: String },
     /// Any plane given by a world-space origin and normal.
     Custom {
         origin: SVec3,
@@ -4322,6 +4638,20 @@ pub struct ParamInfo {
     pub value: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// True for a read-only derived parameter.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub derived: bool,
+    /// The defining expression for a derived parameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
 }
 
 /// Triangle mesh in entity-local space (millimeters). Geometry is baked
@@ -4524,8 +4854,9 @@ mod tests {
                 bom: None,
                 title: None,
                 annotations: None,
+                config: None,
             },
-            Command::Export3mf { doc: 1, path: "/tmp/a.3mf".into(), entities: None },
+            Command::Export3mf { doc: 1, path: "/tmp/a.3mf".into(), entities: None, config: None },
             Command::ExportDxf {
                 doc: 1,
                 path: "/tmp/a.dxf".into(),
@@ -4538,7 +4869,7 @@ mod tests {
                 entities: None,
                 curves: CurveMode::Elements,
             },
-            Command::ExportStep { doc: 1, path: "/tmp/a.step".into(), entities: None },
+            Command::ExportStep { doc: 1, path: "/tmp/a.step".into(), entities: None, config: None },
             Command::ListDocuments,
         ];
         for command in &commands {

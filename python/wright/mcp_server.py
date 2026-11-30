@@ -132,9 +132,26 @@ Commands: initialize{}, list_documents{}, create_document{name,doc?}
   create+populate in a single batch), close_document{doc},
 clear_document{doc} (reset program/parameters/geometry in place, keeping the
   id and name; undoable),
-set_parameter{doc,name,value(number|string expression),description?} (returns
-  rebuilt/reused geometry-feature counts and total program steps),
+set_parameter{doc,name,value(number|string expression),description?,min?,max?,
+  step?,unit?,derived?} (returns rebuilt/reused geometry-feature counts and
+  total program steps. min/max/step/unit describe the knob; derived:true makes
+  the value a read-only expression that follows its inputs. Expressions support
+  + - * / %, comparisons, &&/||, unit suffixes (mm/in/deg/...), constants
+  pi/tau/e and deterministic functions sin cos tan asin acos atan atan2 sqrt
+  abs min max clamp if floor ceil round sign pow hypot rad deg),
 remove_parameter{doc,name}, get_parameters{doc},
+set_config{doc,name,overrides?:{param:value|expr},suppressed?:[step,...],
+  description?} (define/update a design-table row; does not apply it),
+remove_config{doc,name},
+apply_config{doc,name?} (install a row's overrides + suppression and replay;
+  omit name to return to the base),
+get_configs{doc} (rows, resolved parameters, active row, base parameters),
+diff_configs{doc,b,a?} (changed parameter values incl. derived knock-ons and
+  suppression differences; a omitted means compare against the base),
+set_datum{doc,name,datum:{kind:"plane",origin,normal,x_axis?} |
+  {kind:"axis",origin,direction} | {kind:"point",position},description?}
+  (named world-space datum; components may be expressions),
+remove_datum{doc,name}, get_datums{doc},
 add_box{doc,name,center:[x,y,z],size:[w,d,h],color?},
 add_sphere{doc,name,center,radius,segments?,color?},
 add_cylinder{doc,name,center,radius,height,segments?,color?} (extruded along
@@ -309,12 +326,13 @@ check_interference{doc,instances?,entities?,tolerance?=0.001} (pairwise
   to check specific solids. Returns ok, checked and hits with intersection
   volume/bbox; session query),
 export_drawing{doc,path,format?:"svg"|"dxf",views?,scale?,hidden_lines?,
-  dimensions?,balloons?,bom?,title?,annotations?} (multi-view engineering
+  dimensions?,balloons?,bom?,title?,annotations?,config?} (multi-view engineering
   drawing: default front/top/right/iso in third-angle layout, feature +
   silhouette edges, hidden-line removal, overall dimensions in true model mm,
   part balloons, BOM table, title block. A view is "front"/"top"/"right"/
   "left"/"back"/"bottom"/"iso" or {view,at:[x,y],dimensions?} in sheet mm;
-  annotations are {text,at:[x,y]}; session command),
+  annotations are {text,at:[x,y]}; config renders a named variant on a scratch
+  copy without changing the active row; session command),
 save_document{doc,path,source?} (writes a .wcad JSON file: the program plus
   the current parameter values; geometry is rebuilt by replay, so the file stays
   small and diffable. source={language,text} embeds the authoring script as the
@@ -323,9 +341,10 @@ save_document{doc,path,source?} (writes a .wcad JSON file: the program plus
   remembered on the document, so get_program returns it immediately too),
 open_document{path,name?} (loads a .wcad file as a NEW document and replays it;
   returns doc, name, counts; the stored name is used unless name overrides),
-get_program{doc} (read-only program + parameters + embedded source — the
-  complete handoff: the source is the canonical script; the program is the
-  replayable IR. `suppressed` lists step indexes replay skips),
+get_program{doc} (read-only program + effective/base parameters + configs +
+  active_config + datums + embedded source — the complete handoff: the source
+  is the canonical script; the program is the replayable IR. `suppressed`
+  lists step indexes replay skips),
 patch_program{doc,ops,dry_run?} (edit the program in place. Each op is
   {op:"insert",at,command}, {op:"remove",at}, {op:"replace",at,command} or
   {op:"reorder",from,to}; indexes are 0-based and ops apply in order. Commands
@@ -413,10 +432,10 @@ diff_scene{doc,against?:doc_id,path?:".wcad"} (compare two revisions by
   volume/triangle deltas, unchanged count, parameter changes, program change,
   references whose binding changed, and stable scene signatures. Use it to
   prove a rebuild did what you meant),
-export_stl{doc,path,entities?} (binary STL, world space, absolute path — a
+export_stl{doc,path,entities?,config?} (binary STL, world space, absolute path — a
   slicer-ready file; not part of the program, changes no state; sketches are
   display-only and skipped),
-export_3mf{doc,path,entities?} (3MF package, world space, absolute path — one
+export_3mf{doc,path,entities?,config?} (3MF package, world space, absolute path — one
   named object per solid with its display color, millimeter unit; prefer it
   over STL when the build has several parts or colors; session command),
 export_dxf{doc,path,entities?,curves?: "elements"|"profiles"|"both"} (2D ASCII
@@ -428,13 +447,13 @@ export_dxf{doc,path,entities?,curves?: "elements"|"profiles"|"both"} (2D ASCII
 export_svg{doc,path,entities?,curves?} (same selection and coordinates as
   export_dxf, but an SVG with an mm viewBox: Y flipped upright, construction
   geometry dashed, profile loops on their own group; session command),
-export_step{doc,path,entities?} (STEP ISO 10303-21 AP214, world space: an
+export_step{doc,path,entities?,config?} (STEP ISO 10303-21 AP214, world space: an
   explicit FACETED B-rep, one planar FACE_SURFACE per triangle with welded
   shared points. Closed edge-manifold pieces become FACETED_BREP solids; open
   or non-manifold pieces become SHELL_BASED_SURFACE_MODEL surfaces. Returns
   entities/solids/surfaces/faces/bytes. Analytic cylinders/cones are NOT
   reconstructed, and STEP import is not supported — use STL/OBJ/3MF for
-  incoming meshes; session command),
+  incoming meshes; config renders a named variant; session command),
 render_offscreen{doc,width?,height?,eye?,target?,up?,fov_deg?,ortho?,background?,path?}
   (headless PNG; prefer the wright_render tool, which returns the image inline.
   ortho:true gives a parallel projection for front/top/side views).

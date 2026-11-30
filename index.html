@@ -463,7 +463,7 @@ footer{padding:0 0 48px}
     cad.set_parameter(doc, <span class="s">"wall"</span>, 4.0)
     <span class="c"># only downstream features rebuild; ids unchanged</span>
     cad.undo(doc)</pre>
-        <p>The expression grammar is tiny and safe: <code>+ - * /</code>, parentheses, identifiers. A typo lists the valid parameter names.</p>
+        <p>The expression grammar stays small and safe: arithmetic, comparisons, deterministic functions (<code>sin cos sqrt abs min max clamp if</code>), constants, and <code>mm</code>/<code>in</code>/<code>deg</code> unit suffixes — no assignment, no strings, no injection surface. Parameters carry ranges and units, and read-only derived values follow their inputs. A typo lists the valid names.</p>
       </div>
     </div>
 
@@ -473,6 +473,7 @@ footer{padding:0 0 48px}
       <div><h3>Printability preflight</h3><p><code>validate</code> adds overhangs, bridge spans, first-layer contact, minimum feature, shells/floating islands, trapped cavities with drainage suggestions and cups. <code>suggest_orientation</code> scores faces and axes, <code>arrange</code> packs the bed, <code>fit</code> maps clearance classes to modeled holes/shafts, and material presets give the BOM mass and cost.</p></div>
       <div><h3>Measurement and mass</h3><p><code>measure</code> answers exact or closest distance with the closest points, face angles and plane cross-section area, perimeter and loops. <code>mass_properties</code> rolls up surface area, centroid and inertia per solid and assembly, with mass from a material density; <code>clearance</code> classifies a measured gap against the same free/sliding/snug/press fits.</p></div>
       <div><h3>Visual verification</h3><p><code>compare_render</code> scores a render against a reference PNG or STL/OBJ/3MF: silhouette IoU, aspect delta, pixel bbox, per-region missing/extra material and optional volume. <code>views</code> checks several directions with their own references, and <code>set_calibration</code> turns a known length into millimeters — no scale means the agent asks for one instead of guessing.</p></div>
+      <div><h3>Variants and datums</h3><p><code>set_config</code> adds design-table rows that override parameters and suppress steps; <code>apply_config</code> switches, <code>diff_configs</code> compares, and every mesh export takes <code>config:</code> to write one row without disturbing the active document. Named datum planes, axes and points from <code>set_datum</code> place sketches, sections, mirrors and a mate's fixed side, with expression-driven positions.</p></div>
       <div><h3>Program editing</h3><p><code>patch_program</code> inserts, removes, replaces and reorders steps; its dry run reports surviving and renumbered ids plus a scene diff. <code>suppress</code> flips features for A/B variants, pattern counts are parameter-driven, and <code>batch{atomic:true}</code> never leaves half a model behind.</p></div>
       <div><h3>Shape leverage</h3><p>Patterns, <code>mirror</code>, <code>shell</code>, <code>hole</code>, <code>sweep</code>, <code>loft</code> and <code>thread</code> cover the repetitive printable moves without manual copies.</p></div>
       <div><h3>Interoperability</h3><p><code>import_mesh</code> reads STL/OBJ/3MF, welds and repairs the mesh, and bakes it into an <code>add_mesh</code> step so the <code>.wcad</code> reopens without the source file.</p></div>
@@ -579,12 +580,12 @@ python3 -m venv .venv
           <li><b>M23 Printability preflight</b> <span>overhangs, bridges, cavities, orientation, bed layout, fits, material mass</span></li>
           <li><b>M24 Measurement and mass</b> <span>distance, clearance, section area, centroid, inertia</span></li>
           <li><b>M25 Visual verification</b> <span>silhouette IoU, calibration, per-region and multi-view checks</span></li>
+          <li><b>M26 Variants and expressions</b> <span>design tables, bounded/derived parameters, safe functions and units, named datums</span></li>
         </ul>
       </div>
       <div>
         <h3>Next</h3>
         <ul>
-          <li><b>M26 Variants and expressions</b> <span>configurations, units, functions, named datums</span></li>
           <li><b>M27 Sketch and solid vocabulary</b> <span>conics, text, split, thicken, draft, variable fillets</span></li>
           <li><b>M28 Assembly maturity</b> <span>mate solve, DOF, gear mates, exploded views</span></li>
           <li><b>M29 Drawing maturity</b> <span>sections, feature dimensions, tolerances, PDF</span></li>
@@ -604,7 +605,7 @@ python3 -m venv .venv
       <div><small>Project</small><span class="big">Wright CAD</span></div>
       <div><small>Licence</small><a href="https://github.com/sy-borg/wright-cad/blob/master/LICENSE">MIT</a></div>
       <div><small>Source</small><a href="https://github.com/sy-borg/wright-cad">sy-borg/wright-cad</a></div>
-      <div><small>Status</small>Milestone 25 · Visual verification</div>
+      <div><small>Status</small>Milestone 26 · Variants and expressions</div>
     </div>
   </div>
 </footer>

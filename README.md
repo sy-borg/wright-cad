@@ -110,6 +110,12 @@ Commands, grouped by intent:
 - **Assemblies**: `import_part`, `add_part`, `add_instance`, `add_connector`,
   `move_instance`, `mate`, `bill_of_materials`, `check_interference`
 - **Parameters**: `set_parameter`, `remove_parameter`, `get_parameters`
+  (values may be plain numbers, expressions, or read-only derived values;
+  `min`/`max`/`step`/`unit` describe the knob)
+- **Variants and datums**: `set_config`, `remove_config`, `apply_config`,
+  `get_configs`, `diff_configs` (design-table rows with parameter overrides
+  and suppression sets), `set_datum`, `remove_datum`, `get_datums` (named
+  world-space planes, axes and points)
 - **Program editing**: `patch_program` (insert/remove/replace/reorder, dry run
   with an id map and scene diff), `suppress` (turn steps off without deleting
   them), `batch` (run commands as one unit, optionally atomic)
@@ -130,9 +136,10 @@ Commands, grouped by intent:
   `compare_render`, `set_calibration`, `save_document`, `open_document`
 - **History**: `undo`, `redo`
 
-`get_program` returns the program, the parameters, the suppressed step indexes
-and any embedded authoring source — the complete handoff for the
-script-as-source workflow.
+`get_program` returns the program, the parameters (effective and base), the
+suppressed step indexes, the named configurations, the named datums and any
+embedded authoring source — the complete handoff for the script-as-source
+workflow.
 
 `fillet{entity,radius,edges?}` and `chamfer{entity,distance,edges?}` reshape a
 solid **in place** (same id, name, color, transform) and replay with the
@@ -264,17 +271,84 @@ The user describes intent; **the agent authors a parametric program**:
    the features downstream of it, while independent features reuse their
    cached meshes. The full replay stays the correctness oracle.
 
-The expression grammar is deliberately tiny and safe (`+ - * /`, parentheses,
-identifiers, unary minus) — no functions, no injection surface. Errors are
-agent-shaped: a typo lists the valid parameter names.
+The expression grammar stays small, deterministic and safe:
+
+- arithmetic `+ - * / %`, parentheses, unary `+`/`-`/`!`
+- comparisons `== != < <= > >=`, logical `&&`/`||`
+- constants `pi` (a half turn, 180°), `tau` (360°), `e`, `true`, `false`
+- functions `sin cos tan asin acos atan atan2 sqrt abs min max clamp if
+  floor ceil round sign pow hypot rad deg`
+- unit suffixes on numbers: `mm cm dm m um nm in ft mil thou "` convert to
+  millimetres, `deg ° rad turn` to degrees
+- `if(cond, a, b)` is lazy: only the chosen arm is evaluated, so
+  `if(n != 0, x/n, 0)` is safe
+
+There is no assignment, no string syntax and no name lookup outside the
+parameter table, so expressions cannot inject anything. Errors are
+agent-shaped: a typo lists the valid parameter names and a bad function lists
+the available ones. Angles are degrees (`sin(30)` = 0.5, `sin(pi/2)` = 1).
 
 ```python
 cad.set_parameter(doc, "wall", 2.0, description="plate thickness [mm]")
 cad.set_parameter(doc, "plate_len", 80.0)
+cad.set_parameter(doc, "margin", "0.25in", unit="mm", min=2, max=20, step=0.5)
+cad.set_parameter(doc, "area", "plate_len*wall*2", derived=True, unit="mm^2")
 base = cad.add_box(doc, "base", center=(0, 0, "wall/2"),
                    size=("plate_len", 40, "wall*2"))
 cad.set_parameter(doc, "wall", 4.0)   # downstream features rebuild; ids unchanged
 ```
+
+Parameters may carry `min`/`max`/`step` and a `unit` label. An explicit value
+outside the range is rejected with the bound in the message; `step` is
+advisory (it tells an agent or UI how to move the knob). `derived:true` marks a
+**read-only** value defined by an expression: it recomputes whenever any input
+moves, cannot be set directly, and cannot be overridden by a variant. Derived
+parameters are ordered by their dependencies, so a cycle fails with the names
+involved instead of silently keeping whichever value happened to be there.
+
+### Variants: one script, a family
+
+`set_config` adds a named row to the document's design table. A row overrides
+base parameters and may suppress program steps; `apply_config` installs one
+(omit the name to return to the base). Overrides may be expressions over the
+base parameters, so a variant can say "the same wall, twice as long" rather
+than freezing today's numbers. Switching rows never compounds: editing a knob
+while a row is active edits that row, not the base.
+
+```python
+cad.set_config(doc, "S", overrides={"plate_len": 60, "wall": 2})
+cad.set_config(doc, "L", overrides={"plate_len": "base_len*1.5"},
+               suppressed=[3])          # the lightening cut is off in L
+cad.apply_config(doc, "S")              # effective params + suppression, replay
+cad.get_configs(doc)                    # rows, resolved params, active row
+cad.diff_configs(doc, "L", a="S")       # changed values + derived knock-ons
+cad.export_stl(doc, "large.stl", config="L")   # export one row, active stays
+```
+
+Suppression belongs to the row: `suppress` while a variant is active records
+the toggle in that row, so switching back cannot leak an A/B edit. Saves keep
+the base table, every row and the active row; reopening restores them. The
+mesh exports (`export_stl`, `export_3mf`, `export_step`, `export_drawing`)
+accept `config:` to render a named row on a scratch copy without disturbing the
+active document, so one script writes S/M/L in a loop.
+
+### Named datums
+
+`set_datum` defines a world-space **plane**, **axis** or **point** once and
+references it by name. Vector components are expressions, so a datum follows the
+knobs:
+
+```json
+{"method":"set_datum","params":{"doc":1,"name":"deck",
+  "datum":{"kind":"plane","origin":[0,0,"height"],"normal":[0,0,1]}}}
+{"method":"add_sketch","params":{"doc":1,"name":"badge",
+  "plane":{"named":{"name":"deck"}}}}
+```
+
+`get_datums` reports the resolved origin/normal/x-axis or direction.
+`add_sketch`, `section`/`project` and `mirror` accept named planes; a mate's
+fixed side (`a`) may be a named datum (`{"datum":"socket"}`), using a point as
+its position, an axis as origin + direction, or a plane as origin + normal.
 
 Every geometry-producing step memoizes its result under a key folded from its
 resolved arguments **and the keys of the geometry it consumes** (an extrude
@@ -385,7 +459,13 @@ cad.suppress(doc, [3], suppress=False)
   "plane":{"custom":{"origin":[0,0,10],"normal":[0,1,1],"x_axis":[1,0,0]}}}}
 {"method":"add_sketch","params":{"doc":1,"name":"pocket",
   "plane":{"face":{"entity":1,"normal":[0,0,1],"near":[0,0,20]}}}}
+{"method":"add_sketch","params":{"doc":1,"name":"badge",
+  "plane":{"named":{"name":"deck"}}}}
 ```
+
+The last form uses a named datum plane from `set_datum` (see
+[Variants](#variants-one-script-a-family)); its origin, normal and in-plane X
+come from the datum, so the sketch follows a parameter-driven work plane.
 
 Each datum frame is right-handed, and the sketch's local +Z is its outward
 normal: `xy` has X=+X, Y=+Y, normal=+Z; `xz` has X=+X, Y=+Z, normal=-Y; `yz` has
@@ -522,10 +602,13 @@ cad.mate(asm, "distance", (base["instance"], "top"),
 
 `coincident` puts the points together and makes the axes anti-parallel;
 `distance` adds a gap along A's axis; `parallel` only aligns axes; `angle`
-puts the points together and tilts B's axis `offset` degrees from A's. Mates are
-solved sequentially in program order — each is a rigid motion of B — so they
-replay deterministically rather than solving a global system. `move_instance` is
-the direct placement override.
+puts the points together and tilts B's axis `offset` degrees from A's. The fixed
+side A may instead be a named datum, which lets a part mate to a document-level
+fixture or work plane: `cad.mate(asm, "coincident", "socket", (top["instance"],
+"bottom"))` uses the datum's point (a plane contributes its origin and normal,
+an axis its origin and direction). Mates are solved sequentially in program
+order — each is a rigid motion of B — so they replay deterministically rather
+than solving a global system. `move_instance` is the direct placement override.
 
 `bill_of_materials` groups instances by part into item-numbered rows with
 quantity, current member count, total world volume, material(s), mass and cost
@@ -1110,22 +1193,29 @@ editing is deliberately not a goal: replay is deterministic and
       into `mm_per_px`, and a comparison without a scale reports
       `needs_calibration` so the agent asks for one known dimension instead of
       guessing. The picture→part loop is now a deterministic number.
+- [x] **M26 — Variants & expressions**: `set_config` defines design-table rows
+      that override base parameters and suppress program steps;
+      `apply_config` installs one (or the base), and `get_configs` /
+      `diff_configs` list and compare resolved values and derived knock-ons.
+      `export_stl`, `export_3mf`, `export_step` and `export_drawing` take
+      `config:` and render a row on a scratch copy, so one script writes S/M/L
+      without changing the active document. Parameters gained
+      `min`/`max`/`step`, units and read-only `derived` expressions with
+      dependency ordering and cycle diagnostics. The expression grammar grew
+      deterministic trig/rounding/clamp/`if`, comparisons and logical
+      operators, constants, and mm/degree unit suffixes while keeping the
+      no-injection property. `set_datum` makes named planes, axes and points
+      first-class: sketches, `section`/`project`, `mirror` and a mate's fixed
+      side can reference them, and their components are expressions that follow
+      the knobs.
 
 ### Next
 
-The next milestone makes one script serve a family: named configurations,
-table-driven variants and a richer, safe expression language.
+The next milestone gives the script a richer everyday vocabulary: conics,
+text, split, thicken, draft and variable fillets.
 
 The remaining milestones, in dependency order:
 
-- [ ] **M26 — Variants & expressions**: named configurations (design tables)
-      apply parameter overrides and suppression sets, list and diff them, and
-      export one variant at a time — families like S/M/L or left/right without
-      re-authoring. Parameters gain `min`/`max`/`step`, units and read-only
-      derived values; the expression grammar grows deterministic
-      `sin/cos/sqrt/abs/min/max/clamp/if` and unit suffixes while keeping the
-      no-injection property; and named datum planes, axes and points become
-      first-class references for sketches and mates.
 - [ ] **M27 — Sketch & solid vocabulary**: sketches gain ellipses/conics,
       points, sketch fillet/chamfer, sketch patterns and 2D profile booleans,
       plus text as profiles; solids gain split-by-plane, thicken/offset, draft,
@@ -1156,11 +1246,13 @@ The remaining milestones, in dependency order:
 
 ## Status
 
-Milestone 25 is complete: the engine answers "does it match the reference?" as
-a deterministic number — silhouette IoU, aspect, region mismatch and, for a
-mesh reference, volume — instead of leaving the picture→part loop to the
-agent's judgement. The suite is **331 tests** (315 engine + 1 server + 15
-viewer), covering the solver and sketches,
+Milestone 26 is complete: one script serves a family. Named configurations
+apply parameter overrides and suppression sets, list and diff their resolved
+values, and export one row at a time; parameters carry ranges, units and
+read-only derived values; the expression language has deterministic functions,
+comparisons and unit suffixes; and named datum planes, axes and points are
+first-class references for sketches and mates. The suite is **357 tests** (327
+core + 6 protocol + 7 server + 17 viewer), covering the solver and sketches,
 solids/booleans/edges, persistence and export, picking and script-as-source,
 validation and scene diffs, stable face/edge references, incremental rebuilds,
 program patching and suppression, parametric pattern counts, shape leverage,
@@ -1170,10 +1262,13 @@ projections, primitive discovery and mesh repair), assemblies and drawing
 sheets, printability preflight (overhangs, bridges, bed contact, shells,
 cavities/cups, orientation scoring, bed layout, fit compensation and material
 mass/cost), measurement (exact/closest distance, face angles, section area,
-mass properties and clearance fits), and visual verification (image/mesh
-reference masks, calibration, multi-view and per-region mismatch) — including
-byte-stable saves and exports, cold-replay determinism, and self-contained
-assemblies that reopen without their part files.
+mass properties and clearance fits), visual verification (image/mesh
+reference masks, calibration, multi-view and per-region mismatch), and
+variants (safe expression functions and units, bounded and derived parameters,
+configuration switching/diffing/suppression, per-variant exports, named datums
+and datum mates) — including byte-stable saves and exports, cold-replay
+determinism, and self-contained assemblies that reopen without their part
+files.
 
 End-to-end printable examples: `examples/printable_bracket.py`,
 `revolve_bushing.py`, `face_sketch.py`, `sketch_complete.py`, `pick.py`,
@@ -1181,7 +1276,7 @@ End-to-end printable examples: `examples/printable_bracket.py`,
 `stable_references.py`, `program_edit.py`, `shape_leverage.py`,
 `cross_block.py`, `save_load.py`, `incremental_rebuild.py`, `import_mesh.py`,
 `import_parametric.py`, `export_2d.py`, `step_export.py`,
-`assembly_drawing.py`, and `visual_verify.py`. Each runs profile → solid →
+`assembly_drawing.py`, `variants.py`, and `visual_verify.py`. Each runs profile → solid →
 validate → render → export; `cross_block.py` is the picture-to-part loop above,
 and `visual_verify.py` turns that loop into a score. `differential.py` is an
 assembly demo: an open car differential with visible bevel side/spider gears,

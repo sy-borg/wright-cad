@@ -52,11 +52,12 @@ pub mod threemf;
 pub mod thread;
 pub mod validate;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use wright_protocol::{
-    Arrangement, Bbox, BooleanOp, Command, CommandResult, CurveMode, DocId, DocInfo,
+    Arrangement, Bbox, BooleanOp, Command, CommandResult, CurveMode, ConfigInfo, DatumInfo, DocId,
+    DocInfo,
     DocumentSnapshot, DrawingFormat, EdgeFilter, EntityChange, EntityId, EntitySnapshot,
     EntitySummary, IdChange, Mat4, MaterialSpec, Mesh, MirrorPlane,
     OrientationCandidate, OrientationReport, ParamInfo, ParameterChange, ProgramOp,
@@ -108,9 +109,106 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Param {
     pub value: f64,
     pub description: Option<String>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub unit: Option<String>,
+    /// The defining expression for a read-only derived parameter. `None` for
+    /// ordinary knobs.
+    pub expression: Option<String>,
+}
+
+impl Param {
+    pub fn plain(value: f64, description: Option<String>) -> Self {
+        Self { value, description, min: None, max: None, step: None, unit: None, expression: None }
+    }
+
+    pub fn derived(expression: String, description: Option<String>) -> Self {
+        Self {
+            value: 0.0,
+            description,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            expression: Some(expression),
+        }
+    }
+
+    pub fn is_derived(&self) -> bool {
+        self.expression.is_some()
+    }
 }
 
 pub type ParamMap = BTreeMap<String, Param>;
+
+/// A named configuration: parameter overrides resolved against the base
+/// parameters, plus the program steps this variant suppresses.
+#[derive(Debug, Clone, Default)]
+struct Config {
+    description: Option<String>,
+    overrides: BTreeMap<String, Scalar>,
+    suppressed: BTreeSet<usize>,
+}
+
+/// Validate a knob's optional range metadata.
+fn validate_param_meta(
+    name: &str,
+    min: Option<f64>,
+    max: Option<f64>,
+    step: Option<f64>,
+) -> Result<()> {
+    for (label, value) in [("min", min), ("max", max), ("step", step)] {
+        if let Some(value) = value {
+            if !value.is_finite() {
+                return Err(Error::Invalid(format!(
+                    "parameter '{name}' {label} must be finite"
+                )));
+            }
+        }
+    }
+    if let (Some(min), Some(max)) = (min, max) {
+        if min > max {
+            return Err(Error::Invalid(format!(
+                "parameter '{name}' has min {min} > max {max}"
+            )));
+        }
+    }
+    if let Some(step) = step {
+        if step <= 0.0 {
+            return Err(Error::Invalid(format!(
+                "parameter '{name}' step must be > 0 (got {step})"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Reject an explicit value outside its parameter's advertised range.
+fn check_bounds(name: &str, value: f64, p: &Param) -> Result<()> {
+    if !value.is_finite() {
+        return Err(Error::Invalid(format!(
+            "parameter '{name}' resolved to a non-finite value"
+        )));
+    }
+    if let Some(min) = p.min {
+        if value < min {
+            return Err(Error::Invalid(format!(
+                "parameter '{name}' value {value} is below its minimum {min} (hint: adjust the \
+                 value or raise set_parameter's min)"
+            )));
+        }
+    }
+    if let Some(max) = p.max {
+        if value > max {
+            return Err(Error::Invalid(format!(
+                "parameter '{name}' value {value} is above its maximum {max} (hint: adjust the \
+                 value or raise set_parameter's max)"
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// All document state that undo restores — one atomic unit.
 ///
@@ -135,6 +233,17 @@ struct DocState {
     /// can be toggled for an A/B variant without rewriting the steps.
     suppressed: std::collections::BTreeSet<usize>,
     params: ParamMap,
+    /// The authored parameter table that configurations override. `params`
+    /// is always the effective table (base or base + active config).
+    base_params: ParamMap,
+    /// Suppression applied when no configuration is active.
+    base_suppressed: std::collections::BTreeSet<usize>,
+    /// Named design-table rows.
+    configs: BTreeMap<String, Config>,
+    /// The configuration currently applied, if any.
+    active_config: Option<String>,
+    /// Named world-space datums (planes, axes, points).
+    datums: BTreeMap<String, wright_protocol::Datum>,
     /// Print materials by entity id, rebuilt by replaying `set_material`
     /// steps. Derived from the program, never saved separately.
     materials: BTreeMap<EntityId, MaterialSpec>,
@@ -461,6 +570,319 @@ impl Document {
         Ok([self.resolve(&v[0])?, self.resolve(&v[1])?, self.resolve(&v[2])?])
     }
 
+    fn param_info(name: &str, p: &Param) -> ParamInfo {
+        ParamInfo {
+            name: name.to_string(),
+            value: p.value,
+            description: p.description.clone(),
+            min: p.min,
+            max: p.max,
+            step: p.step,
+            unit: p.unit.clone(),
+            derived: p.is_derived(),
+            expression: p.expression.clone(),
+        }
+    }
+
+    fn param_infos(&self) -> Vec<ParamInfo> {
+        self.state
+            .params
+            .iter()
+            .map(|(name, p)| Document::param_info(name, p))
+            .collect()
+    }
+
+    fn saved_param(p: &Param) -> SavedParameter {
+        SavedParameter {
+            value: p.value,
+            description: p.description.clone(),
+            min: p.min,
+            max: p.max,
+            step: p.step,
+            unit: p.unit.clone(),
+            expression: p.expression.clone(),
+        }
+    }
+
+    fn saved_params(params: &ParamMap) -> BTreeMap<String, SavedParameter> {
+        params.iter().map(|(name, p)| (name.clone(), Self::saved_param(p))).collect()
+    }
+
+    fn param_from_saved(p: &SavedParameter) -> Param {
+        Param {
+            value: p.value,
+            description: p.description.clone(),
+            min: p.min,
+            max: p.max,
+            step: p.step,
+            unit: p.unit.clone(),
+            expression: p.expression.clone(),
+        }
+    }
+
+    /// Re-evaluate every derived parameter in dependency order. A cycle is
+    /// reported instead of silently converging on whichever value happened to
+    /// be there first.
+    fn recompute_derived(params: &mut ParamMap) -> Result<()> {
+        let derived: Vec<String> = params
+            .iter()
+            .filter(|(_, p)| p.is_derived())
+            .map(|(name, _)| name.clone())
+            .collect();
+        if derived.is_empty() {
+            return Ok(());
+        }
+        let mut deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for name in &derived {
+            let expression = params[name]
+                .expression
+                .clone()
+                .expect("derived parameters always carry an expression");
+            let all = expr::dependencies(&expression).map_err(Error::Invalid)?;
+            deps.insert(
+                name.clone(),
+                all.into_iter()
+                    .filter(|dep| params.get(dep).is_some_and(Param::is_derived))
+                    .collect(),
+            );
+        }
+        let mut remaining = deps;
+        let mut order = Vec::with_capacity(derived.len());
+        while !remaining.is_empty() {
+            let ready: Vec<String> = remaining
+                .iter()
+                .filter(|(_, deps)| deps.is_empty())
+                .map(|(name, _)| name.clone())
+                .collect();
+            if ready.is_empty() {
+                let cycle: Vec<String> = remaining.keys().cloned().collect();
+                return Err(Error::Invalid(format!(
+                    "derived parameters form a cycle: {} (hint: a derived value may only \
+                     reference other parameters that do not eventually reference it)",
+                    cycle.join(", ")
+                )));
+            }
+            for name in ready {
+                remaining.remove(&name);
+                for deps in remaining.values_mut() {
+                    deps.remove(&name);
+                }
+                order.push(name);
+            }
+        }
+        for name in order {
+            let expression = params[&name]
+                .expression
+                .clone()
+                .expect("derived parameters always carry an expression");
+            let mut env = params.clone();
+            env.remove(&name);
+            let value = expr::eval(&expression, &env).map_err(Error::Invalid)?;
+            let p = params.get_mut(&name).expect("derived name exists");
+            check_bounds(&name, value, p)?;
+            p.value = value;
+        }
+        Ok(())
+    }
+
+    /// Resolve a configuration (or the base when `name` is `None`) without
+    /// touching the document. Overrides are evaluated in name order against
+    /// the base table, so an override expression may read base parameters and
+    /// any override that sorts before it.
+    fn resolve_config(&self, name: Option<&str>) -> Result<(ParamMap, BTreeSet<usize>)> {
+        let mut params = self.state.base_params.clone();
+        Self::recompute_derived(&mut params)?;
+        let mut suppressed = self.state.base_suppressed.clone();
+        let Some(name) = name else { return Ok((params, suppressed)) };
+        let config = self.state.configs.get(name).ok_or_else(|| {
+            let valid: Vec<&str> = self.state.configs.keys().map(String::as_str).collect();
+            Error::Invalid(format!(
+                "no configuration '{name}' (defined: {}; hint: set_config adds one)",
+                if valid.is_empty() { "none".to_string() } else { valid.join(", ") }
+            ))
+        })?;
+        for (param_name, scalar) in &config.overrides {
+            let Some(p) = params.get(param_name) else {
+                return Err(Error::Invalid(format!(
+                    "configuration '{name}' overrides unknown parameter '{param_name}' (hint: \
+                     parameters must exist on the base before a variant can override them)"
+                )));
+            };
+            if p.is_derived() {
+                return Err(Error::Invalid(format!(
+                    "configuration '{name}' cannot override derived parameter '{param_name}' \
+                     (hint: derived values are read-only; override the parameters they read)"
+                )));
+            }
+            let value = match scalar {
+                Scalar::Number(v) => *v,
+                Scalar::Expression(expression) => {
+                    let deps = expr::dependencies(expression).map_err(Error::Invalid)?;
+                    if deps.contains(param_name) {
+                        return Err(Error::Invalid(format!(
+                            "configuration '{name}' override for '{param_name}' references \
+                             itself (hint: an override may read base parameters and earlier \
+                             overrides, not its own value)"
+                        )));
+                    }
+                    expr::eval(expression, &params).map_err(Error::Invalid)?
+                },
+            };
+            check_bounds(param_name, value, p)?;
+            params.get_mut(param_name).expect("checked above").value = value;
+        }
+        Self::recompute_derived(&mut params)?;
+        for step in &config.suppressed {
+            if *step >= self.state.program.len() {
+                return Err(Error::Invalid(format!(
+                    "configuration '{name}' suppresses program step {step}, but the program has \
+                     {} steps (0..{}; hint: get_program lists the current steps)",
+                    self.state.program.len(),
+                    self.state.program.len()
+                )));
+            }
+        }
+        suppressed = config.suppressed.clone();
+        Ok((params, suppressed))
+    }
+
+    /// Install a configuration's effective parameters and suppression without
+    /// replaying. `None` means the base configuration.
+    fn install_config_state(&mut self, name: Option<&str>) -> Result<()> {
+        let (params, suppressed) = self.resolve_config(name)?;
+        self.state.params = params;
+        self.state.suppressed = suppressed;
+        self.state.active_config = name.map(str::to_string);
+        Ok(())
+    }
+
+    /// Install a configuration and replay. `None` means the base.
+    fn apply_config_state(&mut self, name: Option<&str>) -> Result<()> {
+        self.install_config_state(name)?;
+        self.replay()
+    }
+
+    fn datum_kind_name(kind: &wright_protocol::DatumKind) -> &'static str {
+        match kind {
+            wright_protocol::DatumKind::Plane { .. } => "plane",
+            wright_protocol::DatumKind::Axis { .. } => "axis",
+            wright_protocol::DatumKind::Point { .. } => "point",
+        }
+    }
+
+    /// Resolve a named datum plane into a sketch/work frame.
+    fn resolve_datum_frame(&self, name: &str) -> Result<plane::Frame> {
+        let datum = self.state.datums.get(name).ok_or_else(|| {
+            let valid: Vec<&str> = self.state.datums.keys().map(String::as_str).collect();
+            Error::Invalid(format!(
+                "no datum '{name}' (defined: {}; hint: set_datum defines planes, axes and points)",
+                if valid.is_empty() { "none".to_string() } else { valid.join(", ") }
+            ))
+        })?;
+        match &datum.kind {
+            wright_protocol::DatumKind::Plane { origin, normal, x_axis } => {
+                let origin = self.resolve3(origin)?;
+                let normal = self.resolve3(normal)?;
+                let x_axis = x_axis.as_ref().map(|v| self.resolve3(v)).transpose()?;
+                plane::custom_frame(origin, normal, x_axis)
+            },
+            other => Err(Error::Invalid(format!(
+                "datum '{name}' is a {}, not a plane (hint: a sketch or working plane needs a \
+                 plane datum)",
+                Self::datum_kind_name(other)
+            ))),
+        }
+    }
+
+    /// Resolve a named datum as a fixed point plus optional axis/normal.
+    pub(crate) fn resolve_datum_reference(&self, name: &str) -> Result<(Vec3, Option<Vec3>)> {
+        let datum = self.state.datums.get(name).ok_or_else(|| {
+            let valid: Vec<&str> = self.state.datums.keys().map(String::as_str).collect();
+            Error::Invalid(format!(
+                "no datum '{name}' (defined: {}; hint: set_datum defines planes, axes and points)",
+                if valid.is_empty() { "none".to_string() } else { valid.join(", ") }
+            ))
+        })?;
+        match &datum.kind {
+            wright_protocol::DatumKind::Point { position } => {
+                Ok((self.resolve3(position)?, None))
+            },
+            wright_protocol::DatumKind::Axis { origin, direction } => {
+                let origin = self.resolve3(origin)?;
+                let direction = self.resolve3(direction)?;
+                let len = (direction[0] * direction[0]
+                    + direction[1] * direction[1]
+                    + direction[2] * direction[2])
+                    .sqrt();
+                if !len.is_finite() || len < 1e-12 {
+                    return Err(Error::Invalid(format!(
+                        "datum '{name}' has a zero axis direction"
+                    )));
+                }
+                Ok((origin, Some([direction[0] / len, direction[1] / len, direction[2] / len])))
+            },
+            wright_protocol::DatumKind::Plane { .. } => {
+                let frame = self.resolve_datum_frame(name)?;
+                Ok((frame.origin, Some(frame.normal)))
+            },
+        }
+    }
+
+    fn config_infos(&self) -> Result<Vec<ConfigInfo>> {
+        self.state
+            .configs
+            .iter()
+            .map(|(name, config)| {
+                let (params, _) = self.resolve_config(Some(name))?;
+                Ok(ConfigInfo {
+                    name: name.clone(),
+                    description: config.description.clone(),
+                    overrides: config.overrides.clone(),
+                    parameters: params
+                        .iter()
+                        .map(|(name, p)| (name.clone(), p.value))
+                        .collect(),
+                    suppressed: config.suppressed.iter().copied().collect(),
+                    active: self.state.active_config.as_deref() == Some(name.as_str()),
+                })
+            })
+            .collect()
+    }
+
+    fn datum_infos(&self) -> Result<Vec<DatumInfo>> {
+        self.state
+            .datums
+            .iter()
+            .map(|(name, datum)| {
+                let mut info = DatumInfo {
+                    name: name.clone(),
+                    kind: Self::datum_kind_name(&datum.kind).to_string(),
+                    origin: [0.0; 3],
+                    normal: None,
+                    x_axis: None,
+                    direction: None,
+                    description: datum.description.clone(),
+                };
+                match &datum.kind {
+                    wright_protocol::DatumKind::Plane { .. } => {
+                        let frame = self.resolve_datum_frame(name)?;
+                        info.origin = frame.origin;
+                        info.normal = Some(frame.normal);
+                        info.x_axis = Some(frame.x_axis);
+                    },
+                    wright_protocol::DatumKind::Axis { origin, direction } => {
+                        info.origin = self.resolve3(origin)?;
+                        info.direction = Some(self.resolve3(direction)?);
+                    },
+                    wright_protocol::DatumKind::Point { position } => {
+                        info.origin = self.resolve3(position)?;
+                    },
+                }
+                Ok(info)
+            })
+            .collect()
+    }
+
     /// Re-execute the program from an empty scene. Deterministic: ids,
     /// meshes and transforms come out identical when parameters didn't
     /// change.
@@ -676,20 +1098,38 @@ impl Document {
         for cmd in &mut program {
             cmd.set_doc(1);
         }
+        let has_configs = !self.state.configs.is_empty();
         DocumentSnapshot {
             format: DOCUMENT_FORMAT.to_string(),
             version: DOCUMENT_VERSION,
             protocol: PROTOCOL_VERSION,
             name: self.name.clone(),
-            parameters: self
-                .state.params
-                .iter()
-                .map(|(name, p)| {
-                    (name.clone(), SavedParameter { value: p.value, description: p.description.clone() })
-                })
-                .collect(),
+            parameters: Self::saved_params(&self.state.params),
             program,
             suppressed: self.state.suppressed.iter().copied().collect(),
+            configs: self
+                .state
+                .configs
+                .iter()
+                .map(|(name, config)| {
+                    (
+                        name.clone(),
+                        wright_protocol::SavedConfig {
+                            description: config.description.clone(),
+                            overrides: config.overrides.clone(),
+                            suppressed: config.suppressed.clone(),
+                        },
+                    )
+                })
+                .collect(),
+            active_config: self.state.active_config.clone(),
+            base_parameters: has_configs.then(|| Self::saved_params(&self.state.base_params)),
+            base_suppressed: if has_configs {
+                self.state.base_suppressed.clone()
+            } else {
+                BTreeSet::new()
+            },
+            datums: self.state.datums.clone(),
             source: source.or_else(|| self.state.source.clone()),
         }
     }
@@ -701,19 +1141,60 @@ impl Document {
     /// the document into the engine).
     pub(crate) fn from_snapshot(snapshot: DocumentSnapshot, id: DocId, name: String) -> Result<Self> {
         let mut d = Document::new(id, name);
-        d.state.params = snapshot
-            .parameters
+        let DocumentSnapshot {
+            parameters,
+            configs,
+            active_config,
+            base_parameters,
+            base_suppressed,
+            datums,
+            suppressed,
+            source,
+            program,
+            ..
+        } = snapshot;
+        d.state.params = parameters
             .iter()
-            .map(|(k, p)| {
-                (k.clone(), Param { value: p.value, description: p.description.clone() })
+            .map(|(k, p)| (k.clone(), Document::param_from_saved(p)))
+            .collect();
+        d.state.base_params = base_parameters
+            .unwrap_or_else(|| parameters.clone())
+            .iter()
+            .map(|(k, p)| (k.clone(), Document::param_from_saved(p)))
+            .collect();
+        d.state.configs = configs
+            .into_iter()
+            .map(|(name, config)| {
+                (
+                    name,
+                    Config {
+                        description: config.description,
+                        overrides: config.overrides,
+                        suppressed: config.suppressed,
+                    },
+                )
             })
             .collect();
-        d.state.source = snapshot.source;
-        d.state.program = snapshot.program;
-        d.state.suppressed = snapshot.suppressed;
+        if let Some(active) = &active_config {
+            if !d.state.configs.contains_key(active) {
+                return Err(Error::Document(format!(
+                    "document '{}' was saved with active configuration '{active}', but no \
+                     configuration by that name is stored",
+                    d.name
+                )));
+            }
+        }
+        d.state.active_config = active_config;
+        d.state.base_suppressed = base_suppressed;
+        d.state.datums = datums;
+        d.state.source = source;
+        d.state.program = program;
+        d.state.suppressed = suppressed;
         for cmd in &mut d.state.program {
             cmd.set_doc(id);
         }
+        Document::recompute_derived(&mut d.state.base_params)?;
+        Document::recompute_derived(&mut d.state.params)?;
         d.replay()?;
         Ok(d)
     }
@@ -980,9 +1461,33 @@ fn patch_program(d: &mut Document, ops: &[ProgramOp], dry_run: bool) -> Result<C
         });
     }
 
+    // Suppression sets (base and every configuration) address program steps by
+    // index, so a patch must shift them with the steps they name.
+    let old_to_new: BTreeMap<usize, usize> = plan
+        .origins
+        .iter()
+        .enumerate()
+        .filter_map(|(new, origin)| origin.map(|old| (old, new)))
+        .collect();
+    let remap = |set: &BTreeSet<usize>| -> BTreeSet<usize> {
+        set.iter().filter_map(|old| old_to_new.get(old).copied()).collect()
+    };
+    let base_suppressed = remap(&d.state.base_suppressed);
+    let config_suppressed: BTreeMap<String, BTreeSet<usize>> = d
+        .state
+        .configs
+        .iter()
+        .map(|(name, config)| (name.clone(), remap(&config.suppressed)))
+        .collect();
     d.checkpoint();
     match d.replay_plan(plan) {
         Ok(report) => {
+            d.state.base_suppressed = base_suppressed;
+            for (name, suppressed) in config_suppressed {
+                if let Some(config) = d.state.configs.get_mut(&name) {
+                    config.suppressed = suppressed;
+                }
+            }
             bind_missing_expectations(d);
             Ok(CommandResult::ProgramPatched {
                 doc: d.id,
@@ -1064,6 +1569,23 @@ impl Engine {
 
     fn doc_mut(&mut self, id: DocId) -> Result<&mut Document> {
         self.docs.get_mut(&id).ok_or(Error::UnknownDocument(id))
+    }
+
+    /// Borrow the document, or a scratch copy with `config` applied so an
+    /// export can write one variant without disturbing the active one.
+    fn doc_for_export(
+        &self,
+        doc: DocId,
+        config: &Option<String>,
+    ) -> Result<std::borrow::Cow<'_, Document>> {
+        match config {
+            None => Ok(std::borrow::Cow::Borrowed(self.doc(doc)?)),
+            Some(name) => {
+                let mut scratch = self.doc(doc)?.clone();
+                scratch.apply_config_state(Some(name))?;
+                Ok(std::borrow::Cow::Owned(scratch))
+            },
+        }
     }
 
     /// Execute one command and produce its result.
@@ -1284,28 +1806,147 @@ impl Engine {
             },
 
             // --- parameters: change value, replay the program -----------
-            Command::SetParameter { doc, name, value, description } => {
+            Command::SetParameter {
+                doc,
+                name,
+                value,
+                description,
+                min,
+                max,
+                step,
+                unit,
+                derived,
+            } => {
                 let d = self.doc_mut(*doc)?;
-                // The value may reference other parameters, but not itself.
-                let without_self: ParamMap = d
-                    .state.params
-                    .iter()
-                    .filter(|(k, _)| *k != name)
-                    .map(|(k, p)| (k.clone(), p.clone()))
-                    .collect();
-                let resolved = match value {
-                    Scalar::Number(v) => *v,
-                    Scalar::Expression(e) => {
-                        expr::eval(e, &without_self).map_err(Error::Invalid)?
-                    },
-                };
-                d.checkpoint();
-                // A knob turn must not erase the label: when the caller
-                // omits a description, keep the existing one.
+                let existing = d.state.base_params.get(name).cloned();
+                let active = d.state.active_config.clone();
+                if active.is_some() && existing.is_none() {
+                    return Err(Error::Invalid(format!(
+                        "configuration '{}' cannot define a new parameter '{name}' (hint: return \
+                         to the base configuration with apply_config, define the parameter, then \
+                         override it in the variant)",
+                        active.unwrap()
+                    )));
+                }
+                if existing.as_ref().is_some_and(Param::is_derived) && !*derived {
+                    return Err(Error::Invalid(format!(
+                        "parameter '{name}' is derived and read-only (hint: pass derived:true with \
+                         a new expression to change its definition, or set the parameters it \
+                         reads)"
+                    )));
+                }
+                if *derived && !matches!(value, Scalar::Expression(_)) {
+                    return Err(Error::Invalid(format!(
+                        "derived parameter '{name}' needs an expression (hint: \
+                         set_parameter(derived:true, value:\"wall*2\")), not a plain number"
+                    )));
+                }
+                if *derived {
+                    if let Some(config) = d
+                        .state
+                        .configs
+                        .iter()
+                        .find(|(_, config)| config.overrides.contains_key(name))
+                        .map(|(name, _)| name.clone())
+                    {
+                        return Err(Error::Invalid(format!(
+                            "configuration '{config}' overrides '{name}' (hint: remove that \
+                             override before making the parameter derived)"
+                        )));
+                    }
+                }
+                // A knob turn must not erase the label or the range: omitted
+                // metadata keeps the existing values.
                 let description = description
                     .clone()
-                    .or_else(|| d.state.params.get(name).and_then(|p| p.description.clone()));
-                d.state.params.insert(name.clone(), Param { value: resolved, description });
+                    .or_else(|| existing.as_ref().and_then(|p| p.description.clone()));
+                let min = min.or(existing.as_ref().and_then(|p| p.min));
+                let max = max.or(existing.as_ref().and_then(|p| p.max));
+                let step = step.or(existing.as_ref().and_then(|p| p.step));
+                let unit = unit.clone().or_else(|| existing.as_ref().and_then(|p| p.unit.clone()));
+                validate_param_meta(name, min, max, step)?;
+                if let Scalar::Expression(expression) = value {
+                    let deps = expr::dependencies(expression).map_err(Error::Invalid)?;
+                    if deps.contains(name) {
+                        return Err(Error::Invalid(format!(
+                            "parameter '{name}' cannot reference itself in its expression \
+                             (hint: use another parameter or make it derived from a different \
+                             value)"
+                        )));
+                    }
+                }
+                let plain_value = if !*derived && active.is_none() {
+                    // The value may reference other parameters, but not
+                    // itself. Resolve against the base table before touching
+                    // any state.
+                    let mut without_self = d.state.base_params.clone();
+                    without_self.remove(name);
+                    Some(match value {
+                        Scalar::Number(v) => *v,
+                        Scalar::Expression(e) => {
+                            expr::eval(e, &without_self).map_err(Error::Invalid)?
+                        },
+                    })
+                } else {
+                    None
+                };
+                d.checkpoint();
+                let mut param = existing.unwrap_or_else(|| Param::plain(0.0, None));
+                param.description = description;
+                param.min = min;
+                param.max = max;
+                param.step = step;
+                param.unit = unit;
+                let mut resolved = 0.0;
+                if *derived {
+                    let Scalar::Expression(expression) = value else { unreachable!() };
+                    param.expression = Some(expression.clone());
+                    // The value is filled in by recompute_derived below.
+                } else if active.is_none() {
+                    resolved = plain_value.expect("resolved before the checkpoint");
+                    param.expression = None;
+                    param.value = resolved;
+                } else {
+                    // A variant owns its value: keep the base value intact so
+                    // returning to the base cannot inherit a variant tweak.
+                    param.expression = None;
+                }
+                {
+                    let mut base = d.state.base_params.clone();
+                    base.insert(name.clone(), param);
+                    if let Err(e) = Document::recompute_derived(&mut base) {
+                        d.rollback();
+                        return Err(e);
+                    }
+                    let p = base.get(name).expect("inserted above");
+                    if let Err(e) = check_bounds(name, p.value, p) {
+                        d.rollback();
+                        return Err(e);
+                    }
+                    d.state.base_params = base;
+                }
+                if let Some(config_name) = &active {
+                    if !*derived {
+                        // Tweak the variant, not the base, so switching
+                        // configurations cannot compound.
+                        d.state
+                            .configs
+                            .get_mut(config_name)
+                            .expect("active config exists")
+                            .overrides
+                            .insert(name.clone(), value.clone());
+                    }
+                }
+                let active = d.state.active_config.clone();
+                let (params, suppressed) = match d.resolve_config(active.as_deref()) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        d.rollback();
+                        return Err(e);
+                    },
+                };
+                d.state.params = params;
+                d.state.suppressed = suppressed;
                 match d.replay_with_report() {
                     Ok(report) => {
                         let references_drifted = reference_checks(d)
@@ -1315,7 +1956,12 @@ impl Engine {
                         Ok(CommandResult::ParameterSet {
                             doc: *doc,
                             name: name.clone(),
-                            value: resolved,
+                            value: d
+                                .state
+                                .params
+                                .get(name)
+                                .map(|p| p.value)
+                                .unwrap_or(resolved),
                             rebuilt: d.cache.rebuilt,
                             reused: d.cache.reused,
                             steps: d.state.program.len(),
@@ -1335,7 +1981,32 @@ impl Engine {
             Command::RemoveParameter { doc, name } => {
                 let d = self.doc_mut(*doc)?;
                 d.checkpoint();
-                d.state.params.remove(name);
+                d.state.base_params.remove(name);
+                for config in d.state.configs.values_mut() {
+                    config.overrides.remove(name);
+                }
+                // A configuration expression may still read the removed
+                // parameter; fail now rather than when that variant is next
+                // applied.
+                for config_name in d.state.configs.keys().cloned().collect::<Vec<_>>() {
+                    if let Err(e) = d.resolve_config(Some(&config_name)) {
+                        d.rollback();
+                        return Err(Error::Invalid(format!(
+                            "cannot remove parameter '{name}': configuration '{config_name}' \
+                             still needs it ({e})"
+                        )));
+                    }
+                }
+                let active = d.state.active_config.clone();
+                let (params, suppressed) = match d.resolve_config(active.as_deref()) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        d.rollback();
+                        return Err(e);
+                    },
+                };
+                d.state.params = params;
+                d.state.suppressed = suppressed;
                 match d.replay() {
                     Ok(()) => Ok(CommandResult::ParameterRemoved { doc: *doc, name: name.clone() }),
                     Err(e) => {
@@ -1347,18 +2018,224 @@ impl Engine {
 
             Command::GetParameters { doc } => {
                 let d = self.doc(*doc)?;
-                Ok(CommandResult::Parameters {
+                Ok(CommandResult::Parameters { doc: *doc, params: d.param_infos() })
+            },
+
+            Command::SetConfig { doc, name, description, overrides, suppressed } => {
+                let d = self.doc_mut(*doc)?;
+                if name.trim().is_empty() {
+                    return Err(Error::Invalid("configuration name must not be empty".into()));
+                }
+                for (param_name, _) in overrides {
+                    let Some(p) = d.state.base_params.get(param_name) else {
+                        return Err(Error::Invalid(format!(
+                            "configuration '{name}' overrides unknown parameter '{param_name}' \
+                             (hint: set_parameter defines parameters on the base first)"
+                        )));
+                    };
+                    if p.is_derived() {
+                        return Err(Error::Invalid(format!(
+                            "configuration '{name}' cannot override derived parameter \
+                             '{param_name}' (hint: derived values are read-only; override the \
+                             parameters they read)"
+                        )));
+                    }
+                }
+                for step in suppressed {
+                    if *step >= d.state.program.len() {
+                        return Err(Error::Invalid(format!(
+                            "configuration '{name}' suppresses program step {step}, but the \
+                             program has {} steps (0..{}; hint: get_program lists the current \
+                             steps)",
+                            d.state.program.len(),
+                            d.state.program.len()
+                        )));
+                    }
+                }
+                d.checkpoint();
+                let previous_description = d
+                    .state
+                    .configs
+                    .get(name)
+                    .and_then(|config| config.description.clone());
+                d.state.configs.insert(
+                    name.clone(),
+                    Config {
+                        description: description.clone().or(previous_description),
+                        overrides: overrides.clone(),
+                        suppressed: suppressed.clone(),
+                    },
+                );
+                let active = d.state.active_config.clone();
+                // Validate the definition immediately, even when it is not
+                // the active row.
+                if let Err(e) = d.resolve_config(Some(name)) {
+                    d.rollback();
+                    return Err(e);
+                }
+                if active.as_deref() == Some(name.as_str()) {
+                    if let Err(e) = d.apply_config_state(Some(name)) {
+                        d.rollback();
+                        return Err(e);
+                    }
+                }
+                Ok(CommandResult::ConfigSet {
                     doc: *doc,
-                    params: d
-                        .state.params
-                        .iter()
-                        .map(|(name, p)| ParamInfo {
-                            name: name.clone(),
-                            value: p.value,
-                            description: p.description.clone(),
-                        })
-                        .collect(),
+                    name: name.clone(),
+                    active: active.as_deref() == Some(name.as_str()),
+                    overrides: overrides.len(),
+                    suppressed: suppressed.len(),
                 })
+            },
+
+            Command::RemoveConfig { doc, name } => {
+                let d = self.doc_mut(*doc)?;
+                if !d.state.configs.contains_key(name) {
+                    let valid: Vec<&str> =
+                        d.state.configs.keys().map(String::as_str).collect();
+                    return Err(Error::Invalid(format!(
+                        "no configuration '{name}' (defined: {})",
+                        if valid.is_empty() { "none".to_string() } else { valid.join(", ") }
+                    )));
+                }
+                d.checkpoint();
+                let was_active = d.state.active_config.as_deref() == Some(name.as_str());
+                d.state.configs.remove(name);
+                if was_active {
+                    if let Err(e) = d.apply_config_state(None) {
+                        d.rollback();
+                        return Err(e);
+                    }
+                }
+                Ok(CommandResult::ConfigRemoved { doc: *doc, name: name.clone() })
+            },
+
+            Command::ApplyConfig { doc, name } => {
+                let d = self.doc_mut(*doc)?;
+                d.checkpoint();
+                match d
+                    .install_config_state(name.as_deref())
+                    .and_then(|()| d.replay_with_report())
+                {
+                    Ok(report) => Ok(CommandResult::ConfigApplied {
+                        doc: *doc,
+                        config: name.clone(),
+                        params: d.param_infos(),
+                        suppressed: d.state.suppressed.iter().copied().collect(),
+                        rebuilt: d.cache.rebuilt,
+                        reused: d.cache.reused,
+                        steps: d.state.program.len(),
+                        renumbered: report.renumbered,
+                        created: report.created,
+                        removed: report.removed,
+                    }),
+                    Err(e) => {
+                        d.rollback();
+                        Err(e)
+                    },
+                }
+            },
+
+            Command::GetConfigs { doc } => {
+                let d = self.doc(*doc)?;
+                Ok(CommandResult::Configs {
+                    doc: *doc,
+                    active: d.state.active_config.clone(),
+                    configs: d.config_infos()?,
+                    parameters: d
+                        .state
+                        .base_params
+                        .iter()
+                        .map(|(name, p)| Document::param_info(name, p))
+                        .collect(),
+                    suppressed: d.state.base_suppressed.iter().copied().collect(),
+                })
+            },
+
+            Command::DiffConfigs { doc, a, b } => {
+                let d = self.doc(*doc)?;
+                let (params_a, suppressed_a) = d.resolve_config(a.as_deref())?;
+                let (params_b, suppressed_b) = d.resolve_config(Some(b))?;
+                let names: BTreeSet<&String> =
+                    params_a.keys().chain(params_b.keys()).collect();
+                let mut parameters = Vec::new();
+                for name in names {
+                    let va = params_a.get(name).map(|p| p.value);
+                    let vb = params_b.get(name).map(|p| p.value);
+                    if va != vb {
+                        parameters.push(wright_protocol::ConfigParameterDiff {
+                            name: name.clone(),
+                            a: va,
+                            b: vb,
+                            derived: params_a
+                                .get(name)
+                                .or_else(|| params_b.get(name))
+                                .is_some_and(Param::is_derived),
+                        });
+                    }
+                }
+                let only = |left: &BTreeSet<usize>, right: &BTreeSet<usize>| {
+                    left.difference(right).copied().collect::<Vec<_>>()
+                };
+                Ok(CommandResult::ConfigCompared(wright_protocol::ConfigDiff {
+                    a: a.clone().unwrap_or_else(|| "base".into()),
+                    b: b.clone(),
+                    parameters,
+                    suppressed_only_a: only(&suppressed_a, &suppressed_b),
+                    suppressed_only_b: only(&suppressed_b, &suppressed_a),
+                }))
+            },
+
+            Command::SetDatum { doc, name, description, datum } => {
+                let d = self.doc_mut(*doc)?;
+                if name.trim().is_empty() {
+                    return Err(Error::Invalid("datum name must not be empty".into()));
+                }
+                d.checkpoint();
+                let kind_name = Document::datum_kind_name(datum);
+                let description = description.clone().or_else(|| {
+                    d.state.datums.get(name).and_then(|datum| datum.description.clone())
+                });
+                d.state.datums.insert(
+                    name.clone(),
+                    wright_protocol::Datum { kind: datum.clone(), description },
+                );
+                // Resolve once now so a typo in an expression or a degenerate
+                // normal fails at definition time, not on the next replay.
+                let checked = match datum {
+                    wright_protocol::DatumKind::Plane { .. } => {
+                        d.resolve_datum_frame(name).map(|_| ())
+                    },
+                    _ => d.resolve_datum_reference(name).map(|_| ()),
+                };
+                if let Err(e) = checked {
+                    d.rollback();
+                    return Err(e);
+                }
+                Ok(CommandResult::DatumSet {
+                    doc: *doc,
+                    name: name.clone(),
+                    kind: kind_name.to_string(),
+                })
+            },
+
+            Command::RemoveDatum { doc, name } => {
+                let d = self.doc_mut(*doc)?;
+                if !d.state.datums.contains_key(name) {
+                    let valid: Vec<&str> = d.state.datums.keys().map(String::as_str).collect();
+                    return Err(Error::Invalid(format!(
+                        "no datum '{name}' (defined: {})",
+                        if valid.is_empty() { "none".to_string() } else { valid.join(", ") }
+                    )));
+                }
+                d.checkpoint();
+                d.state.datums.remove(name);
+                Ok(CommandResult::DatumRemoved { doc: *doc, name: name.clone() })
+            },
+
+            Command::GetDatums { doc } => {
+                let d = self.doc(*doc)?;
+                Ok(CommandResult::Datums { doc: *doc, datums: d.datum_infos()? })
             },
 
             Command::Undo { doc } => {
@@ -1420,10 +2297,11 @@ impl Engine {
                 bom,
                 title,
                 annotations,
+                config,
             } => {
-                let d = self.doc(*doc)?;
+                let d = self.doc_for_export(*doc, config)?;
                 drawing_sheet::export(
-                    d,
+                    &d,
                     *doc,
                     path,
                     *format,
@@ -2010,8 +2888,8 @@ impl Engine {
                 Ok(CommandResult::SceneDiff(diff_documents(*doc, d, baseline, against_id, against_name)))
             },
 
-            Command::ExportStl { doc, path, entities } => {
-                let d = self.doc(*doc)?;
+            Command::ExportStl { doc, path, entities, config } => {
+                let d = self.doc_for_export(*doc, config)?;
                 let ids: Vec<EntityId> = match entities {
                     Some(ids) => ids.clone(),
                     None => d.state.entities.keys().copied().collect(),
@@ -2041,8 +2919,8 @@ impl Engine {
                 })
             },
 
-            Command::Export3mf { doc, path, entities } => {
-                let d = self.doc(*doc)?;
+            Command::Export3mf { doc, path, entities, config } => {
+                let d = self.doc_for_export(*doc, config)?;
                 let ids: Vec<EntityId> = match entities {
                     Some(ids) => ids.clone(),
                     None => d.state.entities.keys().copied().collect(),
@@ -2106,8 +2984,8 @@ impl Engine {
                 })
             },
 
-            Command::ExportStep { doc, path, entities } => {
-                let d = self.doc(*doc)?;
+            Command::ExportStep { doc, path, entities, config } => {
+                let d = self.doc_for_export(*doc, config)?;
                 let ids: Vec<EntityId> = match entities {
                     Some(ids) => ids.clone(),
                     None => d.state.entities.keys().copied().collect(),
@@ -2217,18 +3095,19 @@ impl Engine {
                 Ok(CommandResult::Program {
                     doc: *doc,
                     name: d.name.clone(),
-                    params: d
-                        .state.params
-                        .iter()
-                        .map(|(name, p)| ParamInfo {
-                            name: name.clone(),
-                            value: p.value,
-                            description: p.description.clone(),
-                        })
-                        .collect(),
+                    params: d.param_infos(),
                     program: d.state.program.clone(),
                     suppressed: d.state.suppressed.iter().copied().collect(),
                     source: d.state.source.clone(),
+                    base_params: d
+                        .state
+                        .base_params
+                        .iter()
+                        .map(|(name, p)| Document::param_info(name, p))
+                        .collect(),
+                    configs: d.config_infos()?,
+                    active_config: d.state.active_config.clone(),
+                    datums: d.datum_infos()?,
                 })
             },
 
@@ -2351,6 +3230,17 @@ impl Engine {
                     .collect();
                 let created: Vec<EntityId> =
                     final_ids.iter().copied().filter(|id| !mapped.contains(id)).collect();
+                // Suppression belongs to the active configuration when one is
+                // applied, so switching variants cannot leak an A/B toggle.
+                if let Some(active) = d.state.active_config.clone() {
+                    d.state
+                        .configs
+                        .get_mut(&active)
+                        .expect("active config exists")
+                        .suppressed = d.state.suppressed.clone();
+                } else {
+                    d.state.base_suppressed = d.state.suppressed.clone();
+                }
                 Ok(CommandResult::SuppressionChanged {
                     doc: *doc,
                     suppressed: d.state.suppressed.iter().copied().collect(),
@@ -4430,6 +5320,7 @@ fn resolve_sketch_plane(
             };
             (plane::datum_frame(*plane, offset)?, None)
         },
+        SketchPlane::Named { name } => (d.resolve_datum_frame(name)?, None),
         SketchPlane::Custom { origin, normal, x_axis } => {
             let origin = d.resolve3(origin)?;
             (plane::custom_frame(origin, *normal, *x_axis)?, None)
@@ -4475,6 +5366,7 @@ fn resolve_work_plane(d: &Document, plane: Option<&WorkPlane>) -> Result<plane::
             };
             plane::datum_frame(*plane, offset)
         },
+        WorkPlane::Named { name } => d.resolve_datum_frame(name),
         WorkPlane::Custom { origin, normal, x_axis } => {
             plane::custom_frame(d.resolve3(origin)?, *normal, *x_axis)
         },
@@ -5189,6 +6081,10 @@ fn resolve_mirror_plane(d: &Document, plane: &MirrorPlane) -> Result<(Vec3, Vec3
             let frame = plane::datum_frame(*plane, offset)?;
             Ok((frame.origin, frame.normal))
         },
+        MirrorPlane::Named { name } => {
+            let frame = d.resolve_datum_frame(name)?;
+            Ok((frame.origin, frame.normal))
+        },
         MirrorPlane::Custom { origin, normal } => {
             let origin = d.resolve3(origin)?;
             let frame = plane::custom_frame(origin, *normal, None)?;
@@ -5499,6 +6395,60 @@ mod tests {
         Scalar::Number(v)
     }
 
+    fn set_num(e: &mut Engine, name: &str, value: f64) -> CommandResult {
+        e.execute(Command::SetParameter {
+            doc: 1,
+            name: name.into(),
+            value: num(value),
+            description: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
+        })
+        .unwrap()
+    }
+
+    fn set_expr(e: &mut Engine, name: &str, value: &str) -> CommandResult {
+        e.execute(Command::SetParameter {
+            doc: 1,
+            name: name.into(),
+            value: Scalar::Expression(value.into()),
+            description: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
+        })
+        .unwrap()
+    }
+
+    fn set_derived(e: &mut Engine, name: &str, value: &str) -> CommandResult {
+        e.execute(Command::SetParameter {
+            doc: 1,
+            name: name.into(),
+            value: Scalar::Expression(value.into()),
+            description: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: true,
+        })
+        .unwrap()
+    }
+
+    fn param_value(e: &mut Engine, name: &str) -> f64 {
+        match e.execute(Command::GetParameters { doc: 1 }).unwrap() {
+            CommandResult::Parameters { params, .. } => {
+                params.iter().find(|p| p.name == name).unwrap().value
+            },
+            r => panic!("unexpected result {r:?}"),
+        }
+    }
+
     fn vec3(v: f64) -> SVec3 {
         [Scalar::Number(v), Scalar::Number(v), Scalar::Number(v)]
     }
@@ -5549,6 +6499,11 @@ mod tests {
             name: "wall".into(),
             value: num(2.0),
             description: Some("plate thickness".into()),
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let id = match e
@@ -5574,6 +6529,11 @@ mod tests {
             name: "wall".into(),
             value: Scalar::Expression("3".into()), // even parameter values may be expressions
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let after = extent(&mut e, id, 2);
@@ -5598,6 +6558,11 @@ mod tests {
             name: "wall".into(),
             value: num(2.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let a = match e
@@ -5633,6 +6598,11 @@ mod tests {
             name: "wall".into(),
             value: num(4.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         match e.execute(Command::GetScene { doc: 1 }).unwrap() {
@@ -5682,6 +6652,11 @@ mod tests {
             name: "wall".into(),
             value: num(3.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         match e.execute(Command::GetScene { doc: 1 }).unwrap() {
@@ -5871,6 +6846,11 @@ mod tests {
         let mut e = engine();
         e.execute(Command::SetParameter {
             doc: 1, name: "wall".into(), value: num(2.0), description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         }).unwrap();
         let a = match e.execute(Command::AddBox {
             doc: 1, name: "outer".into(), center: vec3(0.0), size: [Scalar::Expression("wall*10".into()), num(10.0), num(10.0)], color: None,
@@ -5898,6 +6878,11 @@ mod tests {
         // Grow the wall: replay re-runs the boolean with new operand sizes.
         e.execute(Command::SetParameter {
             doc: 1, name: "wall".into(), value: num(4.0), description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         }).unwrap();
         match e.execute(Command::GetScene { doc: 1 }).unwrap() {
             CommandResult::Scene { entities, .. } => {
@@ -6266,6 +7251,7 @@ mod tests {
                 doc: 1,
                 path: stl.to_string_lossy().into_owned(),
                 entities: Some(vec![id]),
+                            config: None,
             })
             .unwrap()
         {
@@ -6423,7 +7409,7 @@ mod tests {
 
         let path = std::env::temp_dir().join("wright_test_export.stl");
         let path_str = path.to_string_lossy().into_owned();
-        match e.execute(Command::ExportStl { doc: 1, path: path_str.clone(), entities: None }).unwrap() {
+        match e.execute(Command::ExportStl { doc: 1, path: path_str.clone(), entities: None, config: None }).unwrap() {
             CommandResult::StlExported { tris, bytes, path: resolved, .. } => {
                 assert_eq!(tris, 12);
                 assert_eq!(bytes, 84 + 12 * 50);
@@ -6480,7 +7466,7 @@ mod tests {
         let path = std::env::temp_dir().join("wright_test_export.3mf");
         let path_str = path.to_string_lossy().into_owned();
         match e
-            .execute(Command::Export3mf { doc: 1, path: path_str.clone(), entities: None })
+            .execute(Command::Export3mf { doc: 1, path: path_str.clone(), entities: None, config: None })
             .unwrap()
         {
             CommandResult::ThreeMfExported { objects, tris, bytes, path: resolved, .. } => {
@@ -6518,7 +7504,7 @@ mod tests {
         add_line(&mut e, s, [0.0, 0.0], [10.0, 0.0]);
         let path = std::env::temp_dir().join("wright_sketch_only.3mf");
         let path_str = path.to_string_lossy().to_string();
-        let err = e.execute(Command::Export3mf { doc: 1, path: path_str, entities: None });
+        let err = e.execute(Command::Export3mf { doc: 1, path: path_str, entities: None, config: None });
         assert!(err.is_err(), "sketch-only export must fail with a hint");
 
         e.execute(Command::AddBox {
@@ -6531,7 +7517,7 @@ mod tests {
         .unwrap();
         let path = std::env::temp_dir().join("wright_sketch_and_box.3mf");
         let path_str = path.to_string_lossy().to_string();
-        match e.execute(Command::Export3mf { doc: 1, path: path_str, entities: None }).unwrap() {
+        match e.execute(Command::Export3mf { doc: 1, path: path_str, entities: None, config: None }).unwrap() {
             CommandResult::ThreeMfExported { objects, tris, .. } => {
                 assert_eq!(objects, 1);
                 assert_eq!(tris, 12, "only the box's 12 triangles");
@@ -7019,7 +8005,7 @@ mod tests {
 
         let (path, path_s) = temp_file("wright_export.step");
         match e
-            .execute(Command::ExportStep { doc: 1, path: path_s, entities: None })
+            .execute(Command::ExportStep { doc: 1, path: path_s, entities: None, config: None })
             .unwrap()
         {
             CommandResult::StepExported {
@@ -7052,7 +8038,7 @@ mod tests {
         let (first_path, first_s) = temp_file("wright_export_a.step");
         let (second_path, second_s) = temp_file("wright_export_b.step");
         for target in [first_s, second_s] {
-            e.execute(Command::ExportStep { doc: 1, path: target, entities: None }).unwrap();
+            e.execute(Command::ExportStep { doc: 1, path: target, entities: None, config: None }).unwrap();
         }
         assert_eq!(
             std::fs::read(&first_path).unwrap(),
@@ -7081,7 +8067,7 @@ mod tests {
         .unwrap();
         let (path, path_s) = temp_file("wright_sheet.step");
         match e
-            .execute(Command::ExportStep { doc: 1, path: path_s, entities: None })
+            .execute(Command::ExportStep { doc: 1, path: path_s, entities: None, config: None })
             .unwrap()
         {
             CommandResult::StepExported { entities: 1, solids: 0, surfaces: 1, faces: 1, .. } => {},
@@ -7104,6 +8090,7 @@ mod tests {
                 doc: 1,
                 path: "/tmp/wright_sketch_only.step".into(),
                 entities: None,
+                            config: None,
             })
             .unwrap_err();
         assert!(err.to_string().contains("no solid entities"), "{err}");
@@ -7492,6 +8479,11 @@ mod tests {
             name: "w".into(),
             value: num(40.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let s = add_sketch(&mut e, "profile");
@@ -7512,7 +8504,7 @@ mod tests {
         };
         assert!((len_of(&mut e, s) - 40.0).abs() < 1e-5);
 
-        e.execute(Command::SetParameter { doc: 1, name: "w".into(), value: num(65.0), description: None })
+        e.execute(Command::SetParameter { doc: 1, name: "w".into(), value: num(65.0), description: None, min: None, max: None, step: None, unit: None, derived: false })
             .unwrap();
         let after = len_of(&mut e, s);
         assert!((after - 65.0).abs() < 1e-5, "expected re-solved length 65, got {after}");
@@ -7562,7 +8554,7 @@ mod tests {
         add_line(&mut e, s, [0.0, 0.0], [10.0, 0.0]);
         let path = std::env::temp_dir().join("wright_sketch_only.stl");
         let path_str = path.to_string_lossy().to_string();
-        let err = e.execute(Command::ExportStl { doc: 1, path: path_str, entities: None });
+        let err = e.execute(Command::ExportStl { doc: 1, path: path_str, entities: None, config: None });
         assert!(err.is_err(), "sketch-only export must fail with a hint");
 
         e.execute(Command::AddBox {
@@ -7575,7 +8567,7 @@ mod tests {
         .unwrap();
         let path = std::env::temp_dir().join("wright_sketch_and_box.stl");
         let path_str = path.to_string_lossy().to_string();
-        match e.execute(Command::ExportStl { doc: 1, path: path_str, entities: None }).unwrap() {
+        match e.execute(Command::ExportStl { doc: 1, path: path_str, entities: None, config: None }).unwrap() {
             CommandResult::StlExported { tris, .. } => assert_eq!(tris, 12, "only the box's 12 triangles"),
             r => panic!("unexpected result {r:?}"),
         }
@@ -7708,12 +8700,12 @@ mod tests {
     #[test]
     fn extrude_replays_parametrically() {
         let mut e = engine();
-        e.execute(Command::SetParameter { doc: 1, name: "thickness".into(), value: num(4.0), description: None })
+        e.execute(Command::SetParameter { doc: 1, name: "thickness".into(), value: num(4.0), description: None, min: None, max: None, step: None, unit: None, derived: false })
             .unwrap();
         let (s, _) = rect_sketch(&mut e, 20.0, 20.0);
         let (id, before, _) = extrude(&mut e, s, Scalar::Expression("thickness".into()));
         assert!((before - 1600.0).abs() < 1e-6, "volume {before}");
-        e.execute(Command::SetParameter { doc: 1, name: "thickness".into(), value: num(10.0), description: None })
+        e.execute(Command::SetParameter { doc: 1, name: "thickness".into(), value: num(10.0), description: None, min: None, max: None, step: None, unit: None, derived: false })
             .unwrap();
         let snap = entity_snapshot(&mut e, id);
         let zs: Vec<f64> = snap.mesh.positions.iter().map(|p| p[2] as f64).collect();
@@ -7821,7 +8813,7 @@ mod tests {
         extrude(&mut e, s, num(5.0));
         let path = std::env::temp_dir().join("wright_extrude.stl");
         let path_str = path.to_string_lossy().to_string();
-        match e.execute(Command::ExportStl { doc: 1, path: path_str, entities: None }).unwrap() {
+        match e.execute(Command::ExportStl { doc: 1, path: path_str, entities: None, config: None }).unwrap() {
             CommandResult::StlExported { tris, bytes, .. } => {
                 assert_eq!(tris, 12);
                 assert_eq!(bytes, 84 + 12 * 50);
@@ -7927,6 +8919,11 @@ mod tests {
             name: "plate".into(),
             value: num(2.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let param = add_sketch_on(
@@ -7938,7 +8935,7 @@ mod tests {
             },
         );
         assert!((sketch_frame(&mut e, param).origin[2] - 6.0).abs() < 1e-9);
-        e.execute(Command::SetParameter { doc: 1, name: "plate".into(), value: num(4.0), description: None })
+        e.execute(Command::SetParameter { doc: 1, name: "plate".into(), value: num(4.0), description: None, min: None, max: None, step: None, unit: None, derived: false })
             .unwrap();
         assert!((sketch_frame(&mut e, param).origin[2] - 12.0).abs() < 1e-9);
     }
@@ -8054,7 +9051,7 @@ mod tests {
     #[test]
     fn a_face_sketch_follows_a_parameter_change() {
         let mut e = engine();
-        e.execute(Command::SetParameter { doc: 1, name: "h".into(), value: num(10.0), description: None })
+        e.execute(Command::SetParameter { doc: 1, name: "h".into(), value: num(10.0), description: None, min: None, max: None, step: None, unit: None, derived: false })
             .unwrap();
         let base = match e
             .execute(Command::AddBox {
@@ -8078,7 +9075,7 @@ mod tests {
         let bb = entity_snapshot(&mut e, boss).world_bbox;
         assert!((bb.min[2] - 10.0).abs() < 1e-5 && (bb.max[2] - 12.0).abs() < 1e-5, "{bb:?}");
 
-        e.execute(Command::SetParameter { doc: 1, name: "h".into(), value: num(25.0), description: None })
+        e.execute(Command::SetParameter { doc: 1, name: "h".into(), value: num(25.0), description: None, min: None, max: None, step: None, unit: None, derived: false })
             .unwrap();
         assert!((sketch_frame(&mut e, top).origin[2] - 25.0).abs() < 1e-5);
         let bb = entity_snapshot(&mut e, boss).world_bbox;
@@ -8211,7 +9208,7 @@ mod tests {
     fn face_sketch_round_trips_through_save_open() {
         let (path, path_s) = temp_file("wright_face_sketch.wcad");
         let mut a = engine();
-        a.execute(Command::SetParameter { doc: 1, name: "h".into(), value: num(10.0), description: None })
+        a.execute(Command::SetParameter { doc: 1, name: "h".into(), value: num(10.0), description: None, min: None, max: None, step: None, unit: None, derived: false })
             .unwrap();
         let base = match a
             .execute(Command::AddBox {
@@ -8250,7 +9247,7 @@ mod tests {
         );
 
         // And the opened document still follows its knob.
-        b.execute(Command::SetParameter { doc: 1, name: "h".into(), value: num(20.0), description: None })
+        b.execute(Command::SetParameter { doc: 1, name: "h".into(), value: num(20.0), description: None, min: None, max: None, step: None, unit: None, derived: false })
             .unwrap();
         let bb = entity_snapshot(&mut b, 3).world_bbox;
         assert!((bb.min[2] - 20.0).abs() < 1e-5 && (bb.max[2] - 23.0).abs() < 1e-5, "{bb:?}");
@@ -8269,6 +9266,11 @@ mod tests {
             name: "wall".into(),
             value: num(2.0),
             description: Some("wall thickness".into()),
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         e.execute(Command::SetParameter {
@@ -8276,6 +9278,11 @@ mod tests {
             name: "wall".into(),
             value: num(3.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         match e.execute(Command::GetParameters { doc: 1 }).unwrap() {
@@ -8333,6 +9340,11 @@ mod tests {
             name: "thickness".into(),
             value: num(5.0),
             description: Some("plate".into()),
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let (sketch, _) = rect_sketch(&mut a, 30.0, 20.0);
@@ -8458,6 +9470,11 @@ mod tests {
             name: "h".into(),
             value: num(4.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let (sketch, _) = rect_sketch(&mut a, 20.0, 20.0);
@@ -8485,6 +9502,11 @@ mod tests {
             name: "h".into(),
             value: num(9.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         assert!((scene_z_extent(&mut b, 2) - 9.0).abs() < 1e-6);
@@ -8503,6 +9525,11 @@ mod tests {
             name: "thickness".into(),
             value: num(6.0),
             description: Some("plate".into()),
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let (sketch, _) = rect_sketch(&mut e, 10.0, 10.0);
@@ -8647,6 +9674,11 @@ mod tests {
         let mut e = engine();
         e.execute(Command::SetParameter {
             doc: 1, name: "w".into(), value: num(10.0), description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         e.execute(Command::AddBox {
@@ -8842,6 +9874,11 @@ mod tests {
             name: "r".into(),
             value: num(2.0),
             description: Some("edge radius".into()),
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let id = add_box(&mut e, [0.0, 0.0, 5.0], [20.0, 20.0, 10.0]);
@@ -8863,6 +9900,11 @@ mod tests {
             name: "r".into(),
             value: num(5.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let v5 = volume_of(&mut e, id);
@@ -8874,6 +9916,11 @@ mod tests {
             name: "r".into(),
             value: num(2.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         assert!((volume_of(&mut e, id) - v2).abs() < 1e-6);
@@ -9406,6 +10453,11 @@ mod tests {
             name: "unused".into(),
             value: num(1.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         assert_eq!(
@@ -9742,6 +10794,11 @@ mod tests {
             name: "t".into(),
             value: num(4.0),
             description: Some("plate thickness".into()),
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let id = match e
@@ -9764,6 +10821,11 @@ mod tests {
             name: "t".into(),
             value: num(0.8),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         match e
@@ -9808,6 +10870,11 @@ mod tests {
             name: "t".into(),
             value: num(4.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         match e
@@ -9917,6 +10984,11 @@ mod tests {
                 name: name.into(),
                 value: num(value),
                 description: None,
+                            min: None,
+                max: None,
+                step: None,
+                unit: None,
+                derived: false,
             })
             .unwrap()
         {
@@ -10614,6 +11686,11 @@ mod tests {
             name: "w".into(),
             value: num(10.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         base.execute(Command::AddBox {
@@ -11060,6 +12137,11 @@ mod tests {
             name: "wall".into(),
             value: num(2.0),
             description: Some("case wall".into()),
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let body = add_box(&mut e, [0.0, 0.0, 0.0], [40.0, 30.0, 20.0]);
@@ -11196,6 +12278,11 @@ mod tests {
             name: "unused".into(),
             value: num(1.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         match e
@@ -11204,6 +12291,11 @@ mod tests {
                 name: "unused".into(),
                 value: num(2.0),
                 description: None,
+                            min: None,
+                max: None,
+                step: None,
+                unit: None,
+                derived: false,
             })
             .unwrap()
         {
@@ -11420,6 +12512,11 @@ mod tests {
             name: "side".into(),
             value: num(10.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let id = match e
@@ -11493,6 +12590,11 @@ mod tests {
             name: "side".into(),
             value: num(11.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let moved = match e.execute(Command::Validate { doc: 1, entities: None, min_wall_mm: None, overhang_angle_deg: None, layer_height_mm: None, min_feature_mm: None, bridge_angle_deg: None }).unwrap() {
@@ -12075,6 +13177,11 @@ mod tests {
             name: "n".into(),
             value: num(3.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let src = add_box(&mut e, [0.0; 3], [10.0; 3]);
@@ -12112,6 +13219,11 @@ mod tests {
                 name: "n".into(),
                 value: num(2.0),
                 description: None,
+                            min: None,
+                max: None,
+                step: None,
+                unit: None,
+                derived: false,
             })
             .unwrap()
         {
@@ -12136,6 +13248,11 @@ mod tests {
             name: "n".into(),
             value: num(4.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         assert_eq!(entity_ids(&mut e), vec![1, 2, 3, 4, 5]);
@@ -12366,6 +13483,11 @@ mod tests {
             name: "w".into(),
             value: num(20.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let box_id = match e
@@ -12405,6 +13527,11 @@ mod tests {
             name: "w".into(),
             value: num(40.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let report = match e
@@ -12613,5 +13740,431 @@ mod tests {
             r => panic!("unexpected result {r:?}"),
         };
         assert!(trust.iter().all(|s| s.ok), "{trust:?}");
+    }
+
+    #[test]
+    fn parameter_metadata_bounds_and_derived_values() {
+        let mut e = engine();
+        match e
+            .execute(Command::SetParameter {
+                doc: 1,
+                name: "w".into(),
+                value: num(10.0),
+                description: Some("width".into()),
+                min: Some(0.0),
+                max: Some(100.0),
+                step: Some(0.5),
+                unit: Some("mm".into()),
+                derived: false,
+            })
+            .unwrap()
+        {
+            CommandResult::ParameterSet { value, .. } => assert_eq!(value, 10.0),
+            r => panic!("unexpected result {r:?}"),
+        }
+        let params = match e.execute(Command::GetParameters { doc: 1 }).unwrap() {
+            CommandResult::Parameters { params, .. } => params,
+            r => panic!("unexpected result {r:?}"),
+        };
+        let w = &params[0];
+        assert_eq!(w.description.as_deref(), Some("width"));
+        assert_eq!((w.min, w.max, w.step), (Some(0.0), Some(100.0), Some(0.5)));
+        assert_eq!(w.unit.as_deref(), Some("mm"));
+        assert!(!w.derived);
+
+        let err = e
+            .execute(Command::SetParameter {
+                doc: 1,
+                name: "w".into(),
+                value: num(200.0),
+                description: None,
+                min: None,
+                max: None,
+                step: None,
+                unit: None,
+                derived: false,
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("above its maximum 100"), "{err}");
+
+        // A derived value is read-only and follows its inputs.
+        set_derived(&mut e, "h", "w*2");
+        assert_eq!(param_value(&mut e, "h"), 20.0);
+        set_num(&mut e, "w", 12.0);
+        assert_eq!(param_value(&mut e, "h"), 24.0);
+        let err = e
+            .execute(Command::SetParameter {
+                doc: 1,
+                name: "h".into(),
+                value: num(5.0),
+                description: None,
+                min: None,
+                max: None,
+                step: None,
+                unit: None,
+                derived: false,
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("derived and read-only"), "{err}");
+
+        // A cycle is reported and rolled back, not left half-applied.
+        set_num(&mut e, "a", 1.0);
+        set_num(&mut e, "b", 2.0);
+        set_derived(&mut e, "a", "b");
+        let err = e
+            .execute(Command::SetParameter {
+                doc: 1,
+                name: "b".into(),
+                value: Scalar::Expression("a".into()),
+                description: None,
+                min: None,
+                max: None,
+                step: None,
+                unit: None,
+                derived: true,
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("cycle"), "{err}");
+        let params = match e.execute(Command::GetParameters { doc: 1 }).unwrap() {
+            CommandResult::Parameters { params, .. } => params,
+            r => panic!("unexpected result {r:?}"),
+        };
+        let b = params.iter().find(|p| p.name == "b").unwrap();
+        assert!(!b.derived, "failed derivation must roll back");
+        assert_eq!(b.value, 2.0);
+
+        // Metadata and derived expressions survive save/open.
+        let (_, wcad) = temp_file("wright_param_meta.wcad");
+        e.execute(Command::SaveDocument { doc: 1, path: wcad.clone(), source: None })
+            .unwrap();
+        let mut b = Engine::new();
+        b.execute(Command::OpenDocument { path: wcad, name: None }).unwrap();
+        let params = match b.execute(Command::GetParameters { doc: 1 }).unwrap() {
+            CommandResult::Parameters { params, .. } => params,
+            r => panic!("unexpected result {r:?}"),
+        };
+        let h = params.iter().find(|p| p.name == "h").unwrap();
+        assert_eq!(h.value, 24.0);
+        assert!(h.derived);
+        assert_eq!(h.expression.as_deref(), Some("w*2"));
+        let w = params.iter().find(|p| p.name == "w").unwrap();
+        assert_eq!(w.unit.as_deref(), Some("mm"));
+        assert_eq!(w.step, Some(0.5));
+    }
+
+    #[test]
+    fn configurations_apply_overrides_and_switch_without_compounding() {
+        let mut e = engine();
+        set_num(&mut e, "w", 10.0);
+        set_num(&mut e, "h", 4.0);
+        set_derived(&mut e, "area", "w*h");
+        let part = match e
+            .execute(Command::AddBox {
+                doc: 1,
+                name: "part".into(),
+                center: vec3(0.0),
+                size: [
+                    Scalar::Expression("w".into()),
+                    num(10.0),
+                    Scalar::Expression("h".into()),
+                ],
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::EntityCreated { entity, .. } => entity,
+            r => panic!("unexpected result {r:?}"),
+        };
+
+        e.execute(Command::SetConfig {
+            doc: 1,
+            name: "large".into(),
+            description: Some("L".into()),
+            overrides: [("w".to_string(), num(20.0)), ("h".to_string(), num(8.0))]
+                .into_iter()
+                .collect(),
+            suppressed: BTreeSet::new(),
+        })
+        .unwrap();
+        e.execute(Command::SetConfig {
+            doc: 1,
+            name: "small".into(),
+            description: None,
+            overrides: [("w".to_string(), num(5.0)), ("h".to_string(), num(2.0))]
+                .into_iter()
+                .collect(),
+            suppressed: BTreeSet::new(),
+        })
+        .unwrap();
+
+        e.execute(Command::ApplyConfig { doc: 1, name: Some("large".into()) }).unwrap();
+        assert_eq!(param_value(&mut e, "w"), 20.0);
+        assert_eq!(param_value(&mut e, "area"), 160.0);
+        let bbox = match e.execute(Command::GetScene { doc: 1 }).unwrap() {
+            CommandResult::Scene { entities, .. } => entities
+                .iter()
+                .find(|s| s.id == part)
+                .unwrap()
+                .world_bbox,
+            r => panic!("unexpected result {r:?}"),
+        };
+        assert!((bbox.max[0] - 10.0).abs() < 1e-5);
+
+        e.execute(Command::ApplyConfig { doc: 1, name: Some("small".into()) }).unwrap();
+        assert_eq!(param_value(&mut e, "w"), 5.0);
+        assert_eq!(param_value(&mut e, "area"), 10.0);
+
+        // Tweaking a knob while a variant is active edits that variant, not
+        // the base, so switching back and forth cannot compound.
+        e.execute(Command::ApplyConfig { doc: 1, name: Some("large".into()) }).unwrap();
+        set_num(&mut e, "w", 30.0);
+        assert_eq!(param_value(&mut e, "w"), 30.0);
+        e.execute(Command::ApplyConfig { doc: 1, name: None }).unwrap();
+        assert_eq!(param_value(&mut e, "w"), 10.0);
+        assert_eq!(param_value(&mut e, "area"), 40.0);
+        e.execute(Command::ApplyConfig { doc: 1, name: Some("large".into()) }).unwrap();
+        assert_eq!(param_value(&mut e, "w"), 30.0);
+
+        let listing = match e.execute(Command::GetConfigs { doc: 1 }).unwrap() {
+            CommandResult::Configs { active, configs, parameters, .. } => {
+                assert_eq!(active.as_deref(), Some("large"));
+                assert_eq!(parameters.iter().find(|p| p.name == "w").unwrap().value, 10.0);
+                (configs, parameters)
+            },
+            r => panic!("unexpected result {r:?}"),
+        };
+        assert_eq!(listing.0.len(), 2);
+        let large = listing.0.iter().find(|c| c.name == "large").unwrap();
+        assert!(large.active);
+        assert_eq!(large.parameters["w"], 30.0);
+        assert_eq!(large.parameters["area"], 240.0);
+
+        match e
+            .execute(Command::DiffConfigs {
+                doc: 1,
+                a: Some("small".into()),
+                b: "large".into(),
+            })
+            .unwrap()
+        {
+            CommandResult::ConfigCompared(diff) => {
+                assert_eq!(diff.parameters.len(), 3, "{diff:?}");
+                let area = diff.parameters.iter().find(|p| p.name == "area").unwrap();
+                assert_eq!((area.a, area.b), (Some(10.0), Some(240.0)));
+                assert!(area.derived);
+            },
+            r => panic!("unexpected result {r:?}"),
+        }
+    }
+
+    #[test]
+    fn configurations_suppress_steps_and_survive_save_open() {
+        let mut e = engine();
+        add_box(&mut e, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        add_box(&mut e, [20.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        e.execute(Command::SetConfig {
+            doc: 1,
+            name: "one".into(),
+            description: None,
+            overrides: BTreeMap::new(),
+            suppressed: [1].into_iter().collect(),
+        })
+        .unwrap();
+        e.execute(Command::ApplyConfig { doc: 1, name: Some("one".into()) }).unwrap();
+        assert_eq!(entity_ids(&mut e), vec![1]);
+
+        // One variant at a time: the export applies the configuration to a
+        // scratch copy, so the active document is untouched.
+        let (_, stl_small) = temp_file("wright_variant_small.stl");
+        match e
+            .execute(Command::ExportStl {
+                doc: 1,
+                path: stl_small,
+                entities: None,
+                config: Some("one".into()),
+            })
+            .unwrap()
+        {
+            CommandResult::StlExported { tris, .. } => assert_eq!(tris, 12),
+            r => panic!("unexpected result {r:?}"),
+        }
+        assert_eq!(entity_ids(&mut e), vec![1], "export left the active config alone");
+        let (_, stl_all) = temp_file("wright_variant_all.stl");
+        match e
+            .execute(Command::ExportStl {
+                doc: 1,
+                path: stl_all,
+                entities: None,
+                config: None,
+            })
+            .unwrap()
+        {
+            CommandResult::StlExported { tris, .. } => assert_eq!(tris, 12),
+            r => panic!("unexpected result {r:?}"),
+        }
+
+        // Saving keeps the rows, the base suppression set and the active row.
+        let (_, wcad) = temp_file("wright_configs.wcad");
+        e.execute(Command::SaveDocument { doc: 1, path: wcad.clone(), source: None })
+            .unwrap();
+        let mut b = Engine::new();
+        b.execute(Command::OpenDocument { path: wcad.clone(), name: None }).unwrap();
+        match b.execute(Command::GetConfigs { doc: 1 }).unwrap() {
+            CommandResult::Configs { active, configs, .. } => {
+                assert_eq!(active.as_deref(), Some("one"));
+                assert_eq!(configs.len(), 1);
+                assert_eq!(configs[0].suppressed, vec![1]);
+            },
+            r => panic!("unexpected result {r:?}"),
+        }
+        assert_eq!(entity_ids(&mut b), vec![1]);
+
+        // save -> open -> save is still byte-identical with variants.
+        let (_, again) = temp_file("wright_configs_again.wcad");
+        b.execute(Command::SaveDocument { doc: 1, path: again.clone(), source: None })
+            .unwrap();
+        let first = std::fs::read(&wcad).unwrap();
+        let second = std::fs::read(&again).unwrap();
+        assert_eq!(first, second, "configuration save must be byte-stable");
+
+        b.execute(Command::ApplyConfig { doc: 1, name: None }).unwrap();
+        assert_eq!(entity_ids(&mut b), vec![1, 2]);
+    }
+
+    #[test]
+    fn named_datums_place_sketches_and_follow_parameters() {
+        let mut e = engine();
+        set_num(&mut e, "h", 10.0);
+        e.execute(Command::SetDatum {
+            doc: 1,
+            name: "top".into(),
+            description: Some("work top".into()),
+            datum: wright_protocol::DatumKind::Plane {
+                origin: [num(0.0), num(0.0), Scalar::Expression("h".into())],
+                normal: [num(0.0), num(0.0), num(1.0)],
+                x_axis: Some([num(1.0), num(0.0), num(0.0)]),
+            },
+        })
+        .unwrap();
+        e.execute(Command::SetDatum {
+            doc: 1,
+            name: "pin".into(),
+            description: None,
+            datum: wright_protocol::DatumKind::Axis {
+                origin: [num(0.0), num(0.0), num(0.0)],
+                direction: [num(0.0), num(0.0), num(1.0)],
+            },
+        })
+        .unwrap();
+        e.execute(Command::SetDatum {
+            doc: 1,
+            name: "origin".into(),
+            description: None,
+            datum: wright_protocol::DatumKind::Point {
+                position: [num(1.0), num(2.0), num(3.0)],
+            },
+        })
+        .unwrap();
+        match e.execute(Command::GetDatums { doc: 1 }).unwrap() {
+            CommandResult::Datums { datums, .. } => {
+                assert_eq!(datums.len(), 3);
+                let top = datums.iter().find(|d| d.name == "top").unwrap();
+                assert_eq!(top.kind, "plane");
+                assert_eq!(top.origin, [0.0, 0.0, 10.0]);
+                let pin = datums.iter().find(|d| d.name == "pin").unwrap();
+                assert_eq!(pin.direction, Some([0.0, 0.0, 1.0]));
+                let origin = datums.iter().find(|d| d.name == "origin").unwrap();
+                assert_eq!(origin.origin, [1.0, 2.0, 3.0]);
+            },
+            r => panic!("unexpected result {r:?}"),
+        }
+
+        let s = add_sketch_on(
+            &mut e,
+            "on-top",
+            SketchPlane::Named { name: "top".into() },
+        );
+        add_line(&mut e, s, [-5.0, -5.0], [5.0, -5.0]);
+        add_line(&mut e, s, [5.0, -5.0], [5.0, 5.0]);
+        add_line(&mut e, s, [5.0, 5.0], [-5.0, 5.0]);
+        add_line(&mut e, s, [-5.0, 5.0], [-5.0, -5.0]);
+        let solid = match e
+            .execute(Command::Extrude {
+                doc: 1,
+                sketch: s,
+                distance: num(2.0),
+                name: Some("tab".into()),
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::SolidCreated { entity, .. } => entity,
+            r => panic!("unexpected result {r:?}"),
+        };
+        let bbox = |e: &mut Engine| match e.execute(Command::GetScene { doc: 1 }).unwrap() {
+            CommandResult::Scene { entities, .. } => {
+                entities.iter().find(|s| s.id == solid).unwrap().world_bbox
+            },
+            r => panic!("unexpected result {r:?}"),
+        };
+        let b = bbox(&mut e);
+        assert!((b.min[2] - 10.0).abs() < 1e-5 && (b.max[2] - 12.0).abs() < 1e-5, "{b:?}");
+        set_num(&mut e, "h", 20.0);
+        let b = bbox(&mut e);
+        assert!((b.min[2] - 20.0).abs() < 1e-5 && (b.max[2] - 22.0).abs() < 1e-5, "{b:?}");
+
+        // Datums are saved with the document and resolve after reopen.
+        let (_, wcad) = temp_file("wright_datums.wcad");
+        e.execute(Command::SaveDocument { doc: 1, path: wcad.clone(), source: None })
+            .unwrap();
+        let mut b = Engine::new();
+        b.execute(Command::OpenDocument { path: wcad, name: None }).unwrap();
+        let bbox = match b.execute(Command::GetScene { doc: 1 }).unwrap() {
+            CommandResult::Scene { entities, .. } => {
+                entities.iter().find(|s| s.id == solid).unwrap().world_bbox
+            },
+            r => panic!("unexpected result {r:?}"),
+        };
+        assert!((bbox.min[2] - 20.0).abs() < 1e-5, "{bbox:?}");
+    }
+
+    #[test]
+    fn patching_the_program_remaps_configuration_suppression() {
+        let mut e = engine();
+        add_box(&mut e, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        add_box(&mut e, [20.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        add_box(&mut e, [40.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        e.execute(Command::SetConfig {
+            doc: 1,
+            name: "last-off".into(),
+            description: None,
+            overrides: BTreeMap::new(),
+            suppressed: [2].into_iter().collect(),
+        })
+        .unwrap();
+        // Inserting a step shifts the row's index with the step it names.
+        e.execute(Command::PatchProgram {
+            doc: 1,
+            dry_run: false,
+            ops: vec![ProgramOp::Insert {
+                at: 0,
+                command: Command::AddBox {
+                    doc: 1,
+                    name: "foot".into(),
+                    center: vec3(0.0),
+                    size: vec3(1.0),
+                    color: None,
+                },
+            }],
+        })
+        .unwrap();
+        match e.execute(Command::GetConfigs { doc: 1 }).unwrap() {
+            CommandResult::Configs { configs, .. } => {
+                assert_eq!(configs[0].suppressed, vec![3]);
+            },
+            r => panic!("unexpected result {r:?}"),
+        }
+        e.execute(Command::ApplyConfig { doc: 1, name: Some("last-off".into()) }).unwrap();
+        assert_eq!(entity_ids(&mut e), vec![1, 2, 3]);
     }
 }

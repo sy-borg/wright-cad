@@ -491,10 +491,17 @@ pub fn mate(
     b: &MateRef,
     offset: Option<&Scalar>,
 ) -> Result<CommandResult> {
-    if a.instance == b.instance {
+    if a.datum.is_none() && a.instance == b.instance {
         return Err(Error::Invalid(
             "a mate needs two different instances (hint: two connectors on the same \
              instance are a sketch-level relation, not a mate)"
+                .into(),
+        ));
+    }
+    if b.datum.is_some() {
+        return Err(Error::Invalid(
+            "a named datum can only be the fixed side of a mate (`a`); `b` is the instance that \
+             moves"
                 .into(),
         ));
     }
@@ -506,25 +513,38 @@ pub fn mate(
         return Err(Error::Invalid("mate offset must be finite".into()));
     }
 
-    let inst_a = d.instances().get(&a.instance).cloned().ok_or_else(|| {
-        Error::Invalid(format!(
-            "unknown instance {} (hint: add_instance returns the id)",
-            a.instance
-        ))
-    })?;
+    let inst_a = match &a.datum {
+        Some(_) => None,
+        None => Some(d.instances().get(&a.instance).cloned().ok_or_else(|| {
+            Error::Invalid(format!(
+                "unknown instance {} (hint: add_instance returns the id)",
+                a.instance
+            ))
+        })?),
+    };
     let mut inst_b = d.instances().get(&b.instance).cloned().ok_or_else(|| {
         Error::Invalid(format!(
             "unknown instance {} (hint: add_instance returns the id)",
             b.instance
         ))
     })?;
-    let (pa, aa) = connector_world(&inst_a, &a.connector)?;
+    let (pa, aa) = match (&a.datum, &inst_a) {
+        (Some(name), _) => d.resolve_datum_reference(name)?,
+        (None, Some(inst)) => connector_world(inst, &a.connector)?,
+        (None, None) => unreachable!("instance a is resolved when no datum is set"),
+    };
     let (pb, ab) = connector_world(&inst_b, &b.connector)?;
     let b_local = inst_b
         .connectors
         .get(&b.connector)
         .map(|c| c.point)
         .ok_or_else(|| Error::Invalid("missing connector".into()))?;
+    let a_label = match (&a.datum, &inst_a) {
+        (Some(name), _) => name.clone(),
+        (None, Some(inst)) => format!("{}.{}", inst.name, a.connector),
+        (None, None) => unreachable!(),
+    };
+    let b_label = format!("{}.{}", inst_b.name, b.connector);
 
     let (target_point, target_axis) = match kind {
         MateKind::Coincident => {
@@ -537,8 +557,8 @@ pub fn mate(
         MateKind::Distance => {
             let axis_a = aa.ok_or_else(|| {
                 Error::Invalid(format!(
-                    "distance mate needs an axis on connector '{}.{}'",
-                    inst_a.name, a.connector
+                    "distance mate needs an axis on '{}'",
+                    a_label
                 ))
             })?;
             let target = [
@@ -551,8 +571,8 @@ pub fn mate(
         MateKind::Parallel => {
             let axis_a = aa.ok_or_else(|| {
                 Error::Invalid(format!(
-                    "parallel mate needs an axis on connector '{}.{}'",
-                    inst_a.name, a.connector
+                    "parallel mate needs an axis on '{}'",
+                    a_label
                 ))
             })?;
             (pb, Some(axis_a))
@@ -560,8 +580,8 @@ pub fn mate(
         MateKind::Angle => {
             let axis_a = aa.ok_or_else(|| {
                 Error::Invalid(format!(
-                    "angle mate needs an axis on connector '{}.{}'",
-                    inst_a.name, a.connector
+                    "angle mate needs an axis on '{}'",
+                    a_label
                 ))
             })?;
             // A stable perpendicular reference: Z for horizontal axes, X for
@@ -614,17 +634,11 @@ pub fn mate(
         values.extend_from_slice(&axis.unwrap_or([0.0; 3]));
     }
     values.push(offset);
-    let domain = format!(
-        "wright/mate/1|{}.{}|{}.{}",
-        inst_a.name, a.connector, inst_b.name, b.connector
-    );
+    let domain = format!("wright/mate/1|{}|{}", a_label, b_label);
     let reference = crate::refs::fixed_report(
         &domain,
         &values,
-        format!(
-            "mate {} between {}.{} and {}.{}",
-            kind, inst_a.name, a.connector, inst_b.name, b.connector
-        ),
+        format!("mate {} between {} and {}", kind, a_label, b_label),
     );
     d.record_reference(&reference);
     Ok(CommandResult::MateSolved {
@@ -632,6 +646,7 @@ pub fn mate(
         kind,
         a_instance: a.instance,
         b_instance: b.instance,
+        a_datum: a.datum.clone(),
         reference: Some(reference),
     })
 }
@@ -1125,10 +1140,12 @@ mod tests {
             a: MateRef {
                 instance: 1,
                 connector: "top".into(),
+                            datum: None,
             },
             b: MateRef {
                 instance: 2,
                 connector: "bottom".into(),
+                            datum: None,
             },
             offset: None,
         })
@@ -1145,10 +1162,12 @@ mod tests {
             a: MateRef {
                 instance: 1,
                 connector: "top".into(),
+                            datum: None,
             },
             b: MateRef {
                 instance: 2,
                 connector: "bottom".into(),
+                            datum: None,
             },
             offset: Some(num(4.0)),
         })
@@ -1189,6 +1208,11 @@ mod tests {
             name: "lift".into(),
             value: num(5.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         import_from(&mut e, asm, part, "brick");
@@ -1216,10 +1240,12 @@ mod tests {
             a: MateRef {
                 instance: 1,
                 connector: "top".into(),
+                            datum: None,
             },
             b: MateRef {
                 instance: 2,
                 connector: "bottom".into(),
+                            datum: None,
             },
             offset: Some(Scalar::Expression("lift".into())),
         })
@@ -1231,6 +1257,11 @@ mod tests {
             name: "lift".into(),
             value: num(20.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let b = bbox_of(&mut e, asm, "upper.body");
@@ -1268,10 +1299,12 @@ mod tests {
             a: MateRef {
                 instance: 1,
                 connector: "up".into(),
+                            datum: None,
             },
             b: MateRef {
                 instance: 2,
                 connector: "up".into(),
+                            datum: None,
             },
             offset: Some(num(90.0)),
         })
@@ -1293,6 +1326,11 @@ mod tests {
             name: "w".into(),
             value: num(20.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         e.execute(Command::AddBox {
@@ -1494,6 +1532,11 @@ mod tests {
             name: "gap".into(),
             value: num(10.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         import_from(&mut e, asm, part, "cube");
@@ -1519,6 +1562,11 @@ mod tests {
             name: "gap".into(),
             value: num(30.0),
             description: None,
+                    min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
         })
         .unwrap();
         let after = bbox_of(&mut e, asm, "c.body");
@@ -1586,5 +1634,72 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("has no parameter 'nope'"), "{err}");
+    }
+
+    #[test]
+    fn a_named_datum_can_be_the_fixed_side_of_a_mate() {
+        let mut e = Engine::new();
+        let part = create(&mut e, "brick");
+        box_part(&mut e, part, [0.0, 0.0, 5.0], [10.0, 10.0, 10.0]);
+        let asm = create(&mut e, "datum_mated");
+        import_from(&mut e, asm, part, "brick");
+        add_instance(&mut e, asm, "brick", "b", [50.0, 0.0, 0.0], &[]);
+        e.execute(Command::AddConnector {
+            doc: asm,
+            instance: 1,
+            name: "bottom".into(),
+            point: vec3([0.0, 0.0, 0.0]),
+            axis: Some([0.0, 0.0, -1.0]),
+        })
+        .unwrap();
+        e.execute(Command::SetDatum {
+            doc: asm,
+            name: "socket".into(),
+            description: Some("fixed socket".into()),
+            datum: wright_protocol::DatumKind::Point {
+                position: vec3([0.0, 0.0, 10.0]),
+            },
+        })
+        .unwrap();
+        e.execute(Command::Mate {
+            doc: asm,
+            kind: MateKind::Coincident,
+            a: MateRef {
+                instance: 0,
+                connector: String::new(),
+                datum: Some("socket".into()),
+            },
+            b: MateRef {
+                instance: 1,
+                connector: "bottom".into(),
+                datum: None,
+            },
+            offset: None,
+        })
+        .unwrap();
+        let b = bbox_of(&mut e, asm, "b.body");
+        assert!((b.min[2] - 10.0).abs() < 1e-4 && (b.max[2] - 20.0).abs() < 1e-4, "{b:?}");
+        assert!((b.min[0] + 5.0).abs() < 1e-4 && (b.max[0] - 5.0).abs() < 1e-4, "{b:?}");
+
+        // The datum is not something that can move, so it cannot be `b`.
+        let err = e
+            .execute(Command::Mate {
+                doc: asm,
+                kind: MateKind::Coincident,
+                a: MateRef {
+                    instance: 0,
+                    connector: String::new(),
+                    datum: Some("socket".into()),
+                },
+                b: MateRef {
+                    instance: 0,
+                    connector: String::new(),
+                    datum: Some("socket".into()),
+                },
+                offset: None,
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("fixed side"), "{err}");
     }
 }

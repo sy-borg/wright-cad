@@ -1139,6 +1139,7 @@ mod tests {
             bom: None,
             title: Some("Test sheet".into()),
             annotations: None,
+                    config: None,
         })
         .unwrap()
     }
@@ -1369,6 +1370,7 @@ mod tests {
                 text: "CHECK ALL EDGES".into(),
                 at: [20.0, 20.0],
             }]),
+                    config: None,
         })
         .unwrap();
         let svg = std::fs::read_to_string(&path).unwrap();
@@ -1400,6 +1402,7 @@ mod tests {
                 bom: None,
                 title: None,
                 annotations: None,
+                            config: None,
             })
             .unwrap_err()
             .to_string();
