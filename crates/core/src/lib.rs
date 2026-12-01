@@ -1,7 +1,8 @@
 //! # wright-core
 //!
 //! The headless engine. Owns documents and entities, executes
-//! [`Command`]s, and produces [`CommandResult`]s. Knows nothing about
+//! [`Command`](wright_protocol::Command)s, and produces
+//! [`CommandResult`](wright_protocol::CommandResult)s. Knows nothing about
 //! transport (that's the server) or rendering (that's the viewer).
 //!
 //! ## The program *is* the function
@@ -21,7 +22,8 @@
 //! `engine` is the session command surface; `exec` dispatches modeling
 //! commands by family; `modeling`, `sketch_ops` and `queries` hold the
 //! helpers those commands share. The modules are private and re-exported
-//! here, so [`Engine`], [`Document`] and [`Command`] keep their paths.
+//! here, so [`Engine`], [`Document`] and [`Command`](wright_protocol::Command)
+//! keep their paths.
 
 pub mod assembly;
 pub mod boolean;

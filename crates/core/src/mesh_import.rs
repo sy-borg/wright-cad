@@ -2,7 +2,7 @@
 //! triangle-mesh solid representation the rest of the engine uses.
 //!
 //! Import is deliberately data, not a live file reference. The parsed
-//! triangles become an [`crate::Command::AddMesh`] program step, so a
+//! triangles become an [`wright_protocol::Command::AddMesh`] program step, so a
 //! `.wcad` save replays without the original file. Everything here is
 //! deterministic: vertices are welded by exact `f32` position bits, triangles
 //! are visited in file order, and degenerate/duplicate triangles are dropped
