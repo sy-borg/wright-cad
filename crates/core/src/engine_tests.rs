@@ -1,7 +1,9 @@
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use wright_protocol::{
-    CompareView, EntitySnapshot, Hand, MeasureTarget, ProgramOp, SVec3, SourceDoc, SweepPath,
+    CompareView, EntitySnapshot, Hand, MeasureTarget, ProgramOp, SVec3, Scalar, SourceDoc,
+    SweepPath,
 };
 
 fn engine() -> Engine {
