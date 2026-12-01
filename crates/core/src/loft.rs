@@ -12,43 +12,8 @@
 
 use wright_protocol::{Mesh, Vec3};
 
+use crate::vecmath::{centroid, cross, dot, normalize, sub};
 use crate::{boolean, fillet, Error};
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn mul(v: Vec3, s: f64) -> Vec3 {
-    [v[0] * s, v[1] * s, v[2] * s]
-}
-
-fn normalize(v: Vec3) -> Vec3 {
-    let len = dot(v, v).sqrt();
-    if len < 1e-12 { [0.0; 3] } else { mul(v, 1.0 / len) }
-}
-
-fn centroid(pts: &[Vec3]) -> Vec3 {
-    let mut c = [0.0; 3];
-    for p in pts {
-        for i in 0..3 {
-            c[i] += p[i];
-        }
-    }
-    mul(c, 1.0 / pts.len().max(1) as f64)
-}
-
 fn newell(pts: &[Vec3]) -> Vec3 {
     let mut n = [0.0; 3];
     for i in 0..pts.len() {

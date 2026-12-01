@@ -17,36 +17,8 @@ use manifold_rust::manifold::Manifold;
 use wright_protocol::{Hand, Mesh, Scalar, SweepPath, Vec3};
 
 use crate::boolean::from_manifold;
+use crate::vecmath::{add, cross, dot, mul, normalize, sub};
 use crate::{solid, Error};
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn normalize(v: Vec3) -> Vec3 {
-    let len = dot(v, v).sqrt();
-    if len < 1e-12 { [0.0; 3] } else { [v[0] / len, v[1] / len, v[2] / len] }
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn mul(v: Vec3, s: f64) -> Vec3 {
-    [v[0] * s, v[1] * s, v[2] * s]
-}
-
-fn add(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
 
 /// A deterministic in-plane X for a normal (world +X, or +Y when parallel).
 pub fn in_plane_x(normal: Vec3) -> Vec3 {

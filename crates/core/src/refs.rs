@@ -96,7 +96,7 @@ pub struct Topology {
 /// Build the face and logical-edge listing of a **world-space** mesh.
 pub fn topology(mesh: &Mesh, entity: u64, min_angle_deg: f64) -> Result<Topology, Error> {
     let (positions, welded_tris) = edges::weld(mesh)?;
-    let (lo, hi) = positions_bounds(&positions);
+    let (lo, hi) = crate::meshutil::bounds(&positions);
     let diag = (0..3)
         .map(|i| (hi[i] - lo[i]) * (hi[i] - lo[i]))
         .sum::<f64>()
@@ -682,22 +682,6 @@ fn vertex_key(p: Vec3) -> [i64; 3] {
         (p[1] * 1000.0).round() as i64,
         (p[2] * 1000.0).round() as i64,
     ]
-}
-
-fn positions_bounds(positions: &[Vec3]) -> (Vec3, Vec3) {
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for p in positions {
-        for i in 0..3 {
-            lo[i] = lo[i].min(p[i]);
-            hi[i] = hi[i].max(p[i]);
-        }
-    }
-    if positions.is_empty() {
-        ([0.0; 3], [0.0; 3])
-    } else {
-        (lo, hi)
-    }
 }
 
 fn include(b: &mut Bbox, p: Vec3) {

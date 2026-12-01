@@ -22,6 +22,7 @@ use wright_protocol::{
 };
 
 use crate::render::{self, Camera, RenderItem};
+use crate::vecmath::length as norm;
 use crate::{Error, Result};
 
 /// The aligned comparison grid. Both silhouettes are cropped to their bbox
@@ -866,11 +867,12 @@ fn volume_and_size(items: &[RenderItem<'_>]) -> (f64, Size3Mm) {
     for item in items {
         let world = crate::transform_mesh(item.mesh, &item.model);
         volume += crate::fillet::signed_volume(&world).abs();
-        for p in &world.positions {
+        let b = crate::meshutil::bbox_of(&world);
+        if !world.positions.is_empty() {
             any = true;
             for i in 0..3 {
-                lo[i] = lo[i].min(p[i] as f64);
-                hi[i] = hi[i].max(p[i] as f64);
+                lo[i] = lo[i].min(b.min[i]);
+                hi[i] = hi[i].max(b.max[i]);
             }
         }
     }
@@ -888,29 +890,15 @@ fn volume_and_size(items: &[RenderItem<'_>]) -> (f64, Size3Mm) {
 
 fn mesh_volume_and_size(mesh: &Mesh) -> (f64, Size3Mm) {
     let volume = crate::fillet::signed_volume(mesh).abs();
-    if mesh.positions.is_empty() {
-        return (volume, Size3Mm { x: 0.0, y: 0.0, z: 0.0 });
-    }
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for p in &mesh.positions {
-        for i in 0..3 {
-            lo[i] = lo[i].min(p[i] as f64);
-            hi[i] = hi[i].max(p[i] as f64);
-        }
-    }
+    let b = crate::meshutil::bbox_of(mesh);
     (
         volume,
         Size3Mm {
-            x: hi[0] - lo[0],
-            y: hi[1] - lo[1],
-            z: hi[2] - lo[2],
+            x: b.max[0] - b.min[0],
+            y: b.max[1] - b.min[1],
+            z: b.max[2] - b.min[2],
         },
     )
-}
-
-fn norm(v: [f64; 3]) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
 #[cfg(test)]

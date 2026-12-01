@@ -26,6 +26,8 @@ use wright_protocol::{
 };
 
 use crate::mat4;
+use crate::meshutil::bbox_of;
+use crate::vecmath::{cross, try_normalize};
 use crate::{rebuild, Document, Error, Result, Shape};
 
 /// A registered part: its embedded document plus precomputed facts used in
@@ -466,23 +468,6 @@ fn connector_world(inst: &Instance, name: &str) -> Result<(Vec3, Option<Vec3>)> 
     Ok((inst.point(c.point), c.axis.map(|a| inst.axis(a))))
 }
 
-fn normalized(v: Vec3) -> Option<Vec3> {
-    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if !len.is_finite() || len < 1e-12 {
-        None
-    } else {
-        Some([v[0] / len, v[1] / len, v[2] / len])
-    }
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
 pub fn mate(
     d: &mut Document,
     doc: DocId,
@@ -592,7 +577,7 @@ pub fn mate(
                 [1.0, 0.0, 0.0]
             };
             let mut ref_axis = cross(axis_a, helper);
-            if normalized(ref_axis).is_none() {
+            if try_normalize(ref_axis, 1e-12).is_none() {
                 ref_axis = cross(axis_a, [1.0, 0.0, 0.0]);
             }
             let rot = mat4::rotation_axis_angle(ref_axis, offset);
@@ -711,24 +696,6 @@ pub fn bill_of_materials(d: &Document) -> Vec<BomRow> {
         });
     }
     rows
-}
-
-fn bbox_of(mesh: &Mesh) -> Bbox {
-    if mesh.positions.is_empty() {
-        return Bbox {
-            min: [0.0; 3],
-            max: [0.0; 3],
-        };
-    }
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for p in &mesh.positions {
-        for i in 0..3 {
-            lo[i] = lo[i].min(p[i] as f64);
-            hi[i] = hi[i].max(p[i] as f64);
-        }
-    }
-    Bbox { min: lo, max: hi }
 }
 
 fn aabb_overlap(a: &Bbox, b: &Bbox, tol: f64) -> bool {

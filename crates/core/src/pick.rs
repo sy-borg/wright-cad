@@ -19,7 +19,9 @@ use wright_protocol::{
 
 use crate::{
     edges::{self, SharpEdge},
-    mat4, plane, world_bbox, Entity, Error, Shape,
+    mat4, plane,
+    vecmath::{cross, dot, length, sub},
+    world_bbox, Entity, Error, Shape,
 };
 
 /// Cos of the face-pair angle that counts as a real edge. Matches the
@@ -27,28 +29,8 @@ use crate::{
 /// a box corner (90°) is sharp.
 const EDGE_ANGLE_DEG: f64 = 30.0;
 
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
 fn finite(v: [f64; 3]) -> bool {
     v.iter().all(|x| x.is_finite())
-}
-
-fn length(v: [f64; 3]) -> f64 {
-    dot(v, v).sqrt()
 }
 
 /// Nearest forward intersection with one triangle. Both windings hit; a

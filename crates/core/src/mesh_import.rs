@@ -23,6 +23,7 @@ use std::path::Path;
 
 use wright_protocol::{Mesh, MeshFormat};
 
+use crate::vecmath::{cross, dot};
 use crate::{Error, Result};
 
 /// Default crease angle for shading normals, matching the edge extractor's
@@ -264,18 +265,6 @@ fn signed_volume(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> f64 {
         volume += dot(a, cross(b, c)) / 6.0;
     }
     volume
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 // --- normals ----------------------------------------------------------------

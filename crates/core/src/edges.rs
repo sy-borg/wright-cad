@@ -61,30 +61,9 @@ impl SharpEdge {
     }
 }
 
-pub fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-pub fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-pub fn scale(v: [f64; 3], s: f64) -> [f64; 3] {
-    [v[0] * s, v[1] * s, v[2] * s]
-}
-
-pub fn normalize(v: [f64; 3]) -> [f64; 3] {
-    let len = dot(v, v).sqrt();
-    if len < 1e-12 { [0.0; 3] } else { [v[0] / len, v[1] / len, v[2] / len] }
-}
+// Vector math lives in `vecmath`; re-exported here because the mesh queries
+// and their callers grew up importing these through `edges`.
+pub use crate::vecmath::{cross, dot, normalize, scale, sub};
 
 struct EdgeRecord {
     /// Directed edge as first seen on a non-degenerate triangle — fixes the

@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use wright_protocol::{Mat4, Mesh, Rgba};
 
 use crate::mat4;
+use crate::vecmath::{cross as cross3, dot, length as norm, normalize, sub};
 use crate::Error;
 
 /// One drawable: a local mesh, its world transform, and its color.
@@ -681,33 +682,6 @@ fn encode_png(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Error> {  
             .map_err(|e| Error::Invalid(format!("png encode failed: {e}")))?;
     }
     Ok(out)
-}
-
-// --- tiny vector helpers ------------------------------------------------------
-
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn norm(a: [f64; 3]) -> f64 {
-    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
-}
-
-fn normalize(v: [f64; 3]) -> [f64; 3] {
-    let len = norm(v);
-    if len < 1e-12 { [0.0; 3] } else { [v[0] / len, v[1] / len, v[2] / len] }
 }
 
 #[cfg(test)]

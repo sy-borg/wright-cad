@@ -1,5 +1,6 @@
 //! Shared modeling helpers: entity creation, solid replacement and pattern/copy plumbing.
 
+use crate::vecmath;
 use crate::{
     Document, Entity, Error, Result, Shape, boolean, exec, fillet, geo, hole, mat4, pattern, plane,
     rebuild, refs, shell,
@@ -342,30 +343,19 @@ pub(crate) fn ring_area(ring: &[Vec3]) -> f64 {
 }
 
 pub(crate) fn loft_centroid(ring: &[Vec3]) -> Vec3 {
-    let mut c = [0.0; 3];
-    for p in ring {
-        for i in 0..3 {
-            c[i] += p[i];
-        }
-    }
-    let n = ring.len().max(1) as f64;
-    [c[0] / n, c[1] / n, c[2] / n]
+    vecmath::centroid(ring)
 }
 
 pub(crate) fn recenter(mesh: &Mesh) -> (Mesh, Vec3) {
-    let mut min = [f64::MAX; 3];
-    let mut max = [f64::MIN; 3];
-    for p in &mesh.positions {
-        for i in 0..3 {
-            let v = p[i] as f64;
-            min[i] = min[i].min(v);
-            max[i] = max[i].max(v);
-        }
-    }
+    let bbox = crate::meshutil::bbox_of(mesh);
     let center = if mesh.positions.is_empty() {
         [0.0; 3]
     } else {
-        [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, (min[2] + max[2]) / 2.0]
+        [
+            (bbox.min[0] + bbox.max[0]) / 2.0,
+            (bbox.min[1] + bbox.max[1]) / 2.0,
+            (bbox.min[2] + bbox.max[2]) / 2.0,
+        ]
     };
     let shifted = Mesh {
         positions: mesh

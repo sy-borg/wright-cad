@@ -21,6 +21,7 @@ use wright_protocol::{Hand, Mesh, Vec3};
 use crate::boolean::{from_manifold, to_manifold};
 use crate::fillet::signed_volume;
 use crate::sweep::in_plane_x;
+use crate::vecmath::{add, cross, mul};
 use crate::Error;
 
 /// Resolved thread arguments.
@@ -34,22 +35,6 @@ pub struct ThreadSpec {
     pub flank_angle_deg: f64,
     pub segments_per_turn: u32,
     pub origin: Vec3,
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn mul(v: Vec3, s: f64) -> Vec3 {
-    [v[0] * s, v[1] * s, v[2] * s]
-}
-
-fn add(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
 /// The namesake shape: a threaded solid, axis +Z, from `origin` up by `length`.

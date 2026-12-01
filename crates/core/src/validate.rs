@@ -22,6 +22,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::meshutil::{
+    bbox_from_positions, bbox_of, build_triangles, centroid, diagonal, ray_triangle, Tri,
+};
+use crate::vecmath::midpoint;
 use crate::{Entity, Shape, edges};
 use wright_protocol::{Bbox, EntityId, Mesh, SketchElement, Vec3};
 
@@ -65,7 +69,7 @@ pub fn check_solid(mesh: &Mesh) -> MeshCheck {
                 self_intersections: 0,
                 self_intersection_points: Vec::new(),
                 volume: crate::fillet::signed_volume(mesh),
-                bbox: mesh_bbox(mesh),
+                bbox: bbox_of(mesh),
                 tris,
                 min_wall: None,
                 min_wall_at: None,
@@ -257,50 +261,6 @@ pub fn scene_signature(entities: &BTreeMap<EntityId, Entity>) -> String {
 }
 
 // --- triangles -----------------------------------------------------------------
-
-struct Tri {
-    /// Welded vertex ids, in winding order.
-    v: [u32; 3],
-    p: [[f64; 3]; 3],
-    lo: [f64; 3],
-    hi: [f64; 3],
-    /// Unit normal; zero for a degenerate triangle.
-    n: [f64; 3],
-    /// Triangle area (mm²).
-    area: f64,
-}
-
-fn build_triangles(positions: &[[f64; 3]], welded: &[u32]) -> Vec<Tri> {
-    let mut out = Vec::with_capacity(welded.len() / 3);
-    for tri in welded.chunks_exact(3) {
-        let v = [tri[0], tri[1], tri[2]];
-        let p = [
-            positions[tri[0] as usize],
-            positions[tri[1] as usize],
-            positions[tri[2] as usize],
-        ];
-        let cross = edges::cross(edges::sub(p[1], p[0]), edges::sub(p[2], p[0]));
-        let n = edges::normalize(cross);
-        let area = 0.5 * edges::dot(cross, cross).sqrt();
-        let mut lo = [f64::MAX; 3];
-        let mut hi = [f64::MIN; 3];
-        for q in p {
-            for (i, v) in q.iter().enumerate() {
-                lo[i] = lo[i].min(*v);
-                hi[i] = hi[i].max(*v);
-            }
-        }
-        out.push(Tri {
-            v,
-            p,
-            lo,
-            hi,
-            n,
-            area,
-        });
-    }
-    out
-}
 
 /// `(count, sample points)` of intersecting non-adjacent triangle pairs.
 fn self_intersections(tris: &[Tri], positions: &[[f64; 3]]) -> (usize, Vec<Vec3>) {
@@ -569,95 +529,6 @@ fn estimate_min_wall(tris: &[Tri], positions: &[[f64; 3]]) -> (Option<f64>, Opti
 fn shares_edge(a: &Tri, b: &Tri) -> bool {
     let shared = a.v.iter().filter(|x| b.v.contains(x)).count();
     shared >= 2
-}
-
-/// Ray/triangle intersection, returning the positive distance along a unit
-/// `dir`. Two-sided: the inward ray fires from inside the solid and reaches
-/// the opposite surface regardless of its winding.
-fn ray_triangle(origin: [f64; 3], dir: [f64; 3], tri: &[[f64; 3]; 3]) -> Option<f64> {
-    let (a, b, c) = (tri[0], tri[1], tri[2]);
-    let e1 = edges::sub(b, a);
-    let e2 = edges::sub(c, a);
-    let h = edges::cross(dir, e2);
-    let det = edges::dot(e1, h);
-    if det.abs() < 1e-12 {
-        return None;
-    }
-    let inv = 1.0 / det;
-    let s = edges::sub(origin, a);
-    let u = edges::dot(s, h) * inv;
-    if !(-1e-9..=1.0 + 1e-9).contains(&u) {
-        return None;
-    }
-    let q = edges::cross(s, e1);
-    let v = edges::dot(dir, q) * inv;
-    if v < -1e-9 || u + v > 1.0 + 1e-9 {
-        return None;
-    }
-    let t = edges::dot(e2, q) * inv;
-    (t > 1e-9).then_some(t)
-}
-
-fn centroid(t: &Tri) -> [f64; 3] {
-    [
-        (t.p[0][0] + t.p[1][0] + t.p[2][0]) / 3.0,
-        (t.p[0][1] + t.p[1][1] + t.p[2][1]) / 3.0,
-        (t.p[0][2] + t.p[1][2] + t.p[2][2]) / 3.0,
-    ]
-}
-
-fn midpoint(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        (a[0] + b[0]) * 0.5,
-        (a[1] + b[1]) * 0.5,
-        (a[2] + b[2]) * 0.5,
-    ]
-}
-
-fn mesh_bbox(mesh: &Mesh) -> Bbox {
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for p in &mesh.positions {
-        for (i, v) in p.iter().enumerate() {
-            lo[i] = lo[i].min(*v as f64);
-            hi[i] = hi[i].max(*v as f64);
-        }
-    }
-    if mesh.positions.is_empty() {
-        Bbox {
-            min: [0.0; 3],
-            max: [0.0; 3],
-        }
-    } else {
-        Bbox { min: lo, max: hi }
-    }
-}
-
-fn bbox_from_positions(positions: &[[f64; 3]]) -> Bbox {
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for p in positions {
-        for (i, v) in p.iter().enumerate() {
-            lo[i] = lo[i].min(*v);
-            hi[i] = hi[i].max(*v);
-        }
-    }
-    if positions.is_empty() {
-        Bbox {
-            min: [0.0; 3],
-            max: [0.0; 3],
-        }
-    } else {
-        Bbox { min: lo, max: hi }
-    }
-}
-
-fn diagonal(b: &Bbox) -> f64 {
-    edges::sub(b.max, b.min)
-        .iter()
-        .map(|v| v * v)
-        .sum::<f64>()
-        .sqrt()
 }
 
 // --- signatures ----------------------------------------------------------------

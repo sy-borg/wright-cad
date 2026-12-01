@@ -21,9 +21,10 @@
 //! `document` owns the program, its replay and the saved snapshot;
 //! `engine` is the session command surface; `exec` dispatches modeling
 //! commands by family; `modeling`, `sketch_ops` and `queries` hold the
-//! helpers those commands share. The modules are private and re-exported
-//! here, so [`Engine`], [`Document`] and [`Command`](wright_protocol::Command)
-//! keep their paths.
+//! helpers those commands share. `vecmath` and `meshutil` hold the shared
+//! vector operations and welded-triangle/bounds helpers. The internal
+//! modules are private and re-exported here, so [`Engine`], [`Document`] and
+//! [`Command`](wright_protocol::Command) keep their paths.
 
 pub mod assembly;
 pub mod boolean;
@@ -41,6 +42,7 @@ pub mod loft;
 pub mod mat4;
 pub mod measure;
 pub mod mesh_import;
+pub mod meshutil;
 pub mod pattern;
 pub mod pick;
 pub mod plane;
@@ -63,6 +65,7 @@ pub mod threemf;
 pub mod text;
 pub mod thread;
 pub mod validate;
+pub mod vecmath;
 
 // Internal modules: documents, the session engine, and the modeling command
 // families. They are re-exported below so the crate root stays the stable API.

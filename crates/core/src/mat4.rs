@@ -5,6 +5,8 @@
 
 use wright_protocol::Mat4;
 
+use crate::vecmath::{cross, cross as cross3, dot as dot3, normalize, try_normalize};
+
 pub fn identity() -> Mat4 {
     [
         [1.0, 0.0, 0.0, 0.0],
@@ -87,26 +89,9 @@ pub fn euler_xyz_deg(rotation: &Mat4) -> [f64; 3] {
     }
 }
 
-fn normalize3(v: [f64; 3]) -> Option<[f64; 3]> {
-    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if !len.is_finite() || len < 1e-12 {
-        None
-    } else {
-        Some([v[0] / len, v[1] / len, v[2] / len])
-    }
-}
-
-fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
-fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 /// Rotation matrix around `axis` (right-hand rule) by `deg`.
 pub fn rotation_axis_angle(axis: [f64; 3], deg: f64) -> Mat4 {
-    let Some(n) = normalize3(axis) else { return identity() };
+    let Some(n) = try_normalize(axis, 1e-12) else { return identity() };
     let (s, c) = deg.to_radians().sin_cos();
     let t = 1.0 - c;
     let (x, y, z) = (n[0], n[1], n[2]);
@@ -123,14 +108,14 @@ pub fn rotation_axis_angle(axis: [f64; 3], deg: f64) -> Mat4 {
 /// The shortest rotation that carries direction `from` onto `to` (both need
 /// not be unit length). `None` when either is zero.
 pub fn rotation_between(from: [f64; 3], to: [f64; 3]) -> Option<Mat4> {
-    let a = normalize3(from)?;
-    let b = normalize3(to)?;
+    let a = try_normalize(from, 1e-12)?;
+    let b = try_normalize(to, 1e-12)?;
     let d = dot3(a, b).clamp(-1.0, 1.0);
     if d > 1.0 - 1e-12 {
         return Some(identity());
     }
     let mut axis = cross3(a, b);
-    if normalize3(axis).is_none() {
+    if try_normalize(axis, 1e-12).is_none() {
         // Opposite directions: any perpendicular axis is a 180° turn.
         let helper = if a[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
         axis = cross3(a, helper);
@@ -273,19 +258,6 @@ pub fn transform_h(m: &Mat4, p: [f64; 3]) -> [f64; 4] {
     ]
 }
 
-fn normalize(v: [f64; 3]) -> [f64; 3] {
-    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if len < 1e-12 { [0.0; 3] } else { [v[0] / len, v[1] / len, v[2] / len] }
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
 /// Right-handed look-at view matrix (OpenGL convention: camera looks down
 /// -Z in view space). Falls back to alternate up vectors when `up` is
 /// (anti)parallel to the view direction.
@@ -407,8 +379,8 @@ mod tests {
             ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]),
         ] {
             let r = rotation_between(from, to).unwrap();
-            let got = transform_direction(&r, normalize3(from).unwrap());
-            let want = normalize3(to).unwrap();
+            let got = transform_direction(&r, try_normalize(from, 1e-12).unwrap());
+            let want = try_normalize(to, 1e-12).unwrap();
             for i in 0..3 {
                 assert!((got[i] - want[i]).abs() < 1e-5, "{got:?} vs {want:?}");
             }

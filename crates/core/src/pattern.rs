@@ -12,6 +12,7 @@
 
 use wright_protocol::{Mesh, Vec3};
 
+use crate::vecmath::{add, dot, mul, normalize, sub};
 use crate::{boolean, plane, transform_mesh, Entity, Error};
 
 /// One copy's placement rule. The index is 1-based and excludes the original.
@@ -40,27 +41,6 @@ pub struct CopyGeometry {
     pub translation: Vec3,
     pub rotation_deg: Vec3,
     pub scale: Vec3,
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn add(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-fn mul(v: Vec3, s: f64) -> Vec3 {
-    [v[0] * s, v[1] * s, v[2] * s]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn normalize(v: Vec3) -> Vec3 {
-    let len = dot(v, v).sqrt();
-    if len < 1e-12 { [0.0; 3] } else { mul(v, 1.0 / len) }
 }
 
 type Mat3 = [[f64; 3]; 3];

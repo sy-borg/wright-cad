@@ -30,7 +30,9 @@ use wright_protocol::{
 };
 
 use crate::edges;
+use crate::meshutil::{bbox_of, plane_cut};
 use crate::plane::{self, Frame};
+use crate::vecmath::{add, length, length2};
 use crate::{Document, Error, Result, Shape};
 
 /// Triangles per BVH leaf. Small enough for cheap exact triangle pairs, large
@@ -887,62 +889,16 @@ fn section_report(mesh: &Mesh, frame: &Frame) -> Result<SectionReport> {
         [edges::dot(d, frame.x_axis), edges::dot(d, frame.y_axis())]
     };
 
-    let mut segments: Vec<Segment> = Vec::new();
-    let mut coplanar_tris = 0usize;
-    for tri in tris.chunks_exact(3) {
-        let p = [
-            positions[tri[0] as usize],
-            positions[tri[1] as usize],
-            positions[tri[2] as usize],
-        ];
-        let d = p.map(|q| edges::dot(edges::sub(q, frame.origin), frame.normal));
-        if d.iter().all(|v| v.abs() <= eps) {
-            coplanar_tris += 1;
-            continue;
-        }
-        if d.iter().all(|v| *v > eps) || d.iter().all(|v| *v < -eps) {
-            continue;
-        }
-
-        let mut points: Vec<Vec3> = Vec::with_capacity(3);
-        for k in 0..3 {
-            let j = (k + 1) % 3;
-            if d[k].abs() <= eps {
-                push_unique3(&mut points, p[k], eps);
-            }
-            if (d[k] > eps && d[j] < -eps) || (d[k] < -eps && d[j] > eps) {
-                let t = d[k] / (d[k] - d[j]);
-                let q = [
-                    p[k][0] + t * (p[j][0] - p[k][0]),
-                    p[k][1] + t * (p[j][1] - p[k][1]),
-                    p[k][2] + t * (p[j][2] - p[k][2]),
-                ];
-                push_unique3(&mut points, q, eps);
-            }
-        }
-        if points.len() != 2 {
-            continue;
-        }
-        if length(edges::sub(points[0], points[1])) <= eps {
-            continue;
-        }
-        // Orient the segment so the cross-section is counter-clockwise about
-        // the plane normal: d ∝ n × m, where n is the triangle's outward
-        // normal. This is what makes holes (inward-wound surfaces) subtract.
-        let normal = edges::cross(edges::sub(p[1], p[0]), edges::sub(p[2], p[0]));
-        let guide = edges::cross(normal, frame.normal);
-        let mut wa = points[0];
-        let mut wb = points[1];
-        if length(guide) > 1e-12 && edges::dot(edges::sub(wb, wa), guide) < 0.0 {
-            std::mem::swap(&mut wa, &mut wb);
-        }
-        segments.push(Segment {
-            a: to2d(wa),
-            b: to2d(wb),
-            wa,
-            wb,
-        });
-    }
+    let (cut, coplanar_tris) = plane_cut(&positions, &tris, frame.origin, frame.normal, eps, eps);
+    let segments: Vec<Segment> = cut
+        .iter()
+        .map(|[wa, wb]| Segment {
+            a: to2d(*wa),
+            b: to2d(*wb),
+            wa: *wa,
+            wb: *wb,
+        })
+        .collect();
 
     // A plane through an existing mesh edge produces the same cut from both
     // adjacent triangles. If both traversals agree, the edge is on the
@@ -1594,18 +1550,6 @@ fn segment_segment(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec3, f64) 
 
 // --- small helpers --------------------------------------------------------------
 
-fn add(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-fn length(v: Vec3) -> f64 {
-    edges::dot(v, v).sqrt()
-}
-
-fn length2(v: Vec3) -> f64 {
-    edges::dot(v, v)
-}
-
 fn unit(v: Vec3) -> Vec3 {
     let l = length(v);
     if l < 1e-12 {
@@ -1625,27 +1569,6 @@ fn angle_deg(a: Vec3, b: Vec3) -> f64 {
 
 fn distance2(a: [f64; 2], b: [f64; 2]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
-}
-
-fn push_unique3(points: &mut Vec<Vec3>, p: Vec3, tol: f64) {
-    if points.iter().all(|q| length(edges::sub(*q, p)) > tol) {
-        points.push(p);
-    }
-}
-
-fn bbox_of(mesh: &Mesh) -> Bbox {
-    if mesh.positions.is_empty() {
-        return Bbox { min: [0.0; 3], max: [0.0; 3] };
-    }
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for p in &mesh.positions {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k] as f64);
-            hi[k] = hi[k].max(p[k] as f64);
-        }
-    }
-    Bbox { min: lo, max: hi }
 }
 
 fn bbox_of_indices(mesh: &Mesh) -> Bbox {

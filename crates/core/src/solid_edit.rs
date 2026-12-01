@@ -7,28 +7,8 @@
 
 use wright_protocol::{Mesh, Vec3};
 
+use crate::vecmath::{cross, dot, normalize, sub};
 use crate::{boolean, edges, fillet, Error};
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn normalize(v: Vec3) -> Vec3 {
-    let len = dot(v, v).sqrt();
-    if len < 1e-12 { [0.0; 3] } else { [v[0] / len, v[1] / len, v[2] / len] }
-}
 
 fn solve_symmetric(a: [[f64; 3]; 3], b: Vec3) -> Option<Vec3> {
     let det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[1][2])

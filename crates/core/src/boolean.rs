@@ -14,6 +14,7 @@ use manifold_rust::types::MeshGL64;
 
 use wright_protocol::{BooleanOp, Mesh};
 
+use crate::meshutil;
 use crate::Error;
 
 /// Run a boolean over **world-space** meshes (already transformed). Returns
@@ -79,15 +80,7 @@ pub(crate) fn to_manifold(mesh: &Mesh) -> Result<Manifold, Error> {
     // afterwards turns them into non-manifold seams. A handful of f32 ulps
     // (floored at 10 nm, far below any printable feature) lets the kernel
     // treat them as one vertex.
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for p in &verts {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
-    }
-    let diag = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
+    let diag = meshutil::diagonal(&meshutil::bbox_from_positions(&verts));
     let tolerance = (5e-7 * diag).max(3e-4);
     let m = MeshGL64 {
         num_prop: 3,

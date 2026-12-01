@@ -33,6 +33,12 @@ use wright_protocol::{
 };
 
 use crate::edges;
+use crate::meshutil::{
+    bbox_from_positions, build_triangles, centroid, diagonal, ray_triangle, zero_bbox,
+};
+
+/// The shared welded-triangle record (see [`crate::meshutil::Tri`]).
+type PTri = crate::meshutil::Tri;
 
 /// Maximum number of patches listed per category.
 const MAX_PATCHES: usize = 8;
@@ -255,51 +261,6 @@ pub fn with_feature_at(mut report: PrintReport, at: Option<Vec3>) -> PrintReport
 }
 
 // --- triangles -----------------------------------------------------------------
-
-struct PTri {
-    /// Welded vertex ids.
-    v: [u32; 3],
-    p: [[f64; 3]; 3],
-    hi: [f64; 3],
-    /// Unit geometric normal; zero for a degenerate triangle.
-    n: [f64; 3],
-    area: f64,
-    degenerate: bool,
-}
-
-fn build_triangles(positions: &[[f64; 3]], welded: &[u32]) -> Vec<PTri> {
-    let mut out = Vec::with_capacity(welded.len() / 3);
-    for tri in welded.chunks_exact(3) {
-        let v = [tri[0], tri[1], tri[2]];
-        let p = [
-            positions[v[0] as usize],
-            positions[v[1] as usize],
-            positions[v[2] as usize],
-        ];
-        let cross = edges::cross(edges::sub(p[1], p[0]), edges::sub(p[2], p[0]));
-        let len = edges::dot(cross, cross).sqrt();
-        let n = if len > 0.0 {
-            edges::scale(cross, 1.0 / len)
-        } else {
-            [0.0; 3]
-        };
-        let mut hi = [f64::MIN; 3];
-        for q in p {
-            for (i, value) in q.iter().enumerate() {
-                hi[i] = hi[i].max(*value);
-            }
-        }
-        out.push(PTri {
-            v,
-            p,
-            hi,
-            n,
-            area: 0.5 * len,
-            degenerate: len < 1e-12,
-        });
-    }
-    out
-}
 
 fn first_layer_report(
     tris: &[PTri],
@@ -721,38 +682,6 @@ fn shares_vertex(a: &PTri, b: &PTri) -> bool {
     a.v.iter().any(|x| b.v.contains(x))
 }
 
-fn centroid(t: &PTri) -> [f64; 3] {
-    [
-        (t.p[0][0] + t.p[1][0] + t.p[2][0]) / 3.0,
-        (t.p[0][1] + t.p[1][1] + t.p[2][1]) / 3.0,
-        (t.p[0][2] + t.p[1][2] + t.p[2][2]) / 3.0,
-    ]
-}
-
-fn ray_triangle(origin: [f64; 3], dir: [f64; 3], tri: &[[f64; 3]; 3]) -> Option<f64> {
-    let (a, b, c) = (tri[0], tri[1], tri[2]);
-    let e1 = edges::sub(b, a);
-    let e2 = edges::sub(c, a);
-    let h = edges::cross(dir, e2);
-    let det = edges::dot(e1, h);
-    if det.abs() < 1e-12 {
-        return None;
-    }
-    let inv = 1.0 / det;
-    let s = edges::sub(origin, a);
-    let u = edges::dot(s, h) * inv;
-    if !(-1e-9..=1.0 + 1e-9).contains(&u) {
-        return None;
-    }
-    let q = edges::cross(s, e1);
-    let v = edges::dot(dir, q) * inv;
-    if v < -1e-9 || u + v > 1.0 + 1e-9 {
-        return None;
-    }
-    let t = edges::dot(e2, q) * inv;
-    (t > 1e-9).then_some(t)
-}
-
 // --- materials and fits ---------------------------------------------------------
 
 const PRESETS: [(&str, f64, f64); 7] = [
@@ -940,37 +869,6 @@ fn fmt(v: f64) -> String {
 }
 
 // --- geometry helpers -----------------------------------------------------------
-
-fn zero_bbox() -> Bbox {
-    Bbox {
-        min: [0.0; 3],
-        max: [0.0; 3],
-    }
-}
-
-fn bbox_from_positions(positions: &[[f64; 3]]) -> Bbox {
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for p in positions {
-        for (i, value) in p.iter().enumerate() {
-            lo[i] = lo[i].min(*value);
-            hi[i] = hi[i].max(*value);
-        }
-    }
-    if positions.is_empty() {
-        zero_bbox()
-    } else {
-        Bbox { min: lo, max: hi }
-    }
-}
-
-fn diagonal(b: &Bbox) -> f64 {
-    edges::sub(b.max, b.min)
-        .iter()
-        .map(|v| v * v)
-        .sum::<f64>()
-        .sqrt()
-}
 
 #[cfg(test)]
 mod tests {

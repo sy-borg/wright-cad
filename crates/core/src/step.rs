@@ -33,6 +33,7 @@ use std::fmt::Write as _;
 use wright_protocol::{Mat4, Mesh};
 
 use crate::mat4;
+use crate::vecmath::{cross, dot, try_normalize};
 use crate::Error;
 
 /// Fixed ISO-8601 timestamp for `FILE_NAME`. STEP requires a timestamp, but a
@@ -410,20 +411,8 @@ fn plane_axes(p: [[f32; 3]; 3]) -> ([f32; 3], [f32; 3]) {
             a[2] as f64 - b[2] as f64,
         ]
     }
-    fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    }
-    fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-    }
-    fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
-        let len = dot(v, v).sqrt();
-        (len > 1e-20).then(|| [v[0] / len, v[1] / len, v[2] / len])
-    }
+
+    let unit = |v: [f64; 3]| try_normalize(v, 1e-20);
 
     let e1 = sub(p[1], p[0]);
     let e2 = sub(p[2], p[0]);

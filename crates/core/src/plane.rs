@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use wright_protocol::{DatumPlane, EntityId, Mesh, Vec3};
 
+use crate::vecmath::{cross, dot, mul, normalize, sub};
 use crate::{edges, mat4, Error};
 
 /// Cos of the angle below which two adjacent triangles count as coplanar.
@@ -36,31 +37,6 @@ impl Frame {
     pub fn y_axis(&self) -> Vec3 {
         cross(self.normal, self.x_axis)
     }
-}
-
-fn normalize(v: Vec3) -> Vec3 {
-    let len = dot(v, v).sqrt();
-    if len < 1e-12 { [0.0; 3] } else { [v[0] / len, v[1] / len, v[2] / len] }
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn mul(v: Vec3, s: f64) -> Vec3 {
-    [v[0] * s, v[1] * s, v[2] * s]
 }
 
 fn finite(v: Vec3) -> bool {

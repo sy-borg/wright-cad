@@ -22,6 +22,7 @@ use wright_protocol::Mesh;
 
 use crate::edges::{self, dot, normalize, sub};
 use crate::import2d::Curve2d;
+use crate::meshutil::{bounds, plane_cut};
 use crate::plane::Frame;
 use crate::Error;
 
@@ -47,47 +48,11 @@ pub fn section_curves(mesh: &Mesh, frame: &Frame) -> Result<Vec<Curve2d>, Error>
         [dot(d, frame.x_axis), dot(d, frame.y_axis())]
     };
 
-    let mut segments: Vec<([f64; 2], [f64; 2])> = Vec::new();
-    for tri in tris.chunks_exact(3) {
-        let p = [
-            positions[tri[0] as usize],
-            positions[tri[1] as usize],
-            positions[tri[2] as usize],
-        ];
-        let d = p.map(|q| dot(sub(q, frame.origin), frame.normal));
-        let all_positive = d.iter().all(|v| *v > on_plane);
-        let all_negative = d.iter().all(|v| *v < -on_plane);
-        if all_positive || all_negative {
-            continue;
-        }
-        let all_on = d.iter().all(|v| v.abs() <= on_plane);
-        if all_on {
-            // Coplanar triangle: it contributes area, not a cut curve.
-            continue;
-        }
-
-        let mut points: Vec<[f64; 2]> = Vec::with_capacity(3);
-        for k in 0..3 {
-            if d[k].abs() <= on_plane {
-                push_unique(&mut points, to2d(p[k]), weld);
-            }
-            let j = (k + 1) % 3;
-            if (d[k] > on_plane && d[j] < -on_plane) || (d[k] < -on_plane && d[j] > on_plane) {
-                let t = d[k] / (d[k] - d[j]);
-                let q = [
-                    p[k][0] + t * (p[j][0] - p[k][0]),
-                    p[k][1] + t * (p[j][1] - p[k][1]),
-                    p[k][2] + t * (p[j][2] - p[k][2]),
-                ];
-                push_unique(&mut points, to2d(q), weld);
-            }
-        }
-        if points.len() == 2 {
-            if distance(points[0], points[1]) > weld {
-                segments.push((points[0], points[1]));
-            }
-        }
-    }
+    let (cut, _) = plane_cut(&positions, &tris, frame.origin, frame.normal, on_plane, weld);
+    let segments: Vec<([f64; 2], [f64; 2])> = cut
+        .into_iter()
+        .map(|[a, b]| (to2d(a), to2d(b)))
+        .collect();
 
     if segments.is_empty() {
         return Ok(Vec::new());
@@ -272,12 +237,6 @@ fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
-fn push_unique(points: &mut Vec<[f64; 2]>, p: [f64; 2], tol: f64) {
-    if !points.iter().any(|q| distance(*q, p) <= tol) {
-        points.push(p);
-    }
-}
-
 /// Drop interior points of a straight run. Keeps the geometry exactly and
 /// makes a box cut four lines per loop instead of one per triangle edge.
 fn simplify_chain(
@@ -323,22 +282,6 @@ fn simplify_chain(
         }
     }
     out
-}
-
-fn bounds(points: &[[f64; 3]]) -> ([f64; 3], [f64; 3]) {
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for p in points {
-        for i in 0..3 {
-            lo[i] = lo[i].min(p[i]);
-            hi[i] = hi[i].max(p[i]);
-        }
-    }
-    if points.is_empty() {
-        ([0.0; 3], [0.0; 3])
-    } else {
-        (lo, hi)
-    }
 }
 
 #[cfg(test)]
