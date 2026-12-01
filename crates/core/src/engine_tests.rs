@@ -1,6 +1,8 @@
 use super::*;
 use std::path::Path;
-use wright_protocol::{CompareView, Hand, MeasureTarget, SweepPath};
+use wright_protocol::{
+    CompareView, EntitySnapshot, Hand, MeasureTarget, ProgramOp, SVec3, SourceDoc, SweepPath,
+};
 
 fn engine() -> Engine {
     let mut e = Engine::new();
