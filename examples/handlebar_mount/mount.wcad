@@ -1,0 +1,909 @@
+{
+  "format": "wright-document",
+  "version": 8,
+  "protocol": 1,
+  "name": "handlebar_mount",
+  "parameters": {
+    "arm_root_y": {
+      "value": 10.0
+    },
+    "arm_w": {
+      "value": 20.0
+    },
+    "arm_z": {
+      "value": 15.0
+    },
+    "bar_d": {
+      "value": 31.8
+    },
+    "bed_flat_z": {
+      "value": -18.76
+    },
+    "bolt_d": {
+      "value": 5.0
+    },
+    "bolt_y": {
+      "value": -23.0
+    },
+    "bore_clr": {
+      "value": 0.3
+    },
+    "bore_r": {
+      "value": 16.2
+    },
+    "clamp_w": {
+      "value": 16.0
+    },
+    "det_bump_h": {
+      "value": 0.4
+    },
+    "det_bump_x0": {
+      "value": 12.5
+    },
+    "det_bump_x1": {
+      "value": 13.7
+    },
+    "det_crest_y": {
+      "value": 4.8
+    },
+    "det_rib_x0": {
+      "value": 12.5
+    },
+    "det_rib_x1": {
+      "value": 13.7
+    },
+    "det_root_y": {
+      "value": -7.0
+    },
+    "det_slot": {
+      "value": 0.8
+    },
+    "det_tip_y": {
+      "value": 7.0
+    },
+    "ear_r": {
+      "value": 8.0
+    },
+    "floor_z": {
+      "value": 22.0
+    },
+    "head_chamfer": {
+      "value": 1.0
+    },
+    "head_cy": {
+      "value": 52.0
+    },
+    "head_r": {
+      "value": 17.5
+    },
+    "head_z": {
+      "value": 19.0
+    },
+    "lip_bot": {
+      "value": 23.8
+    },
+    "lip_in_r": {
+      "value": 13.0
+    },
+    "notch_clr": {
+      "value": 0.4
+    },
+    "ring_r": {
+      "value": 19.7
+    },
+    "slit_w": {
+      "value": 1.8
+    },
+    "tab_w": {
+      "value": 11.0
+    },
+    "top_z": {
+      "value": 25.5
+    },
+    "wall": {
+      "value": 3.5
+    }
+  },
+  "program": [
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "ring",
+      "center": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": "ring_r",
+      "height": "clamp_w",
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 1,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "arm_profile",
+      "plane": {
+        "datum": {
+          "plane": "yz"
+        }
+      }
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 2,
+      "p1": [
+        "arm_root_y",
+        "arm_z"
+      ],
+      "p2": [
+        "head_cy-head_r",
+        "head_z"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 2,
+      "p1": [
+        "head_cy-head_r",
+        "head_z"
+      ],
+      "p2": [
+        "head_cy+14",
+        "head_z"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 2,
+      "p1": [
+        "head_cy+14",
+        "head_z"
+      ],
+      "p2": [
+        "head_cy+14",
+        "floor_z"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 2,
+      "p1": [
+        "head_cy+14",
+        "floor_z"
+      ],
+      "p2": [
+        "arm_root_y",
+        "floor_z"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 2,
+      "p1": [
+        "arm_root_y",
+        "floor_z"
+      ],
+      "p2": [
+        "arm_root_y",
+        "arm_z"
+      ]
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 2,
+      "distance": "arm_w",
+      "name": "arm",
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 3,
+      "translation": [
+        "-arm_w/2",
+        0.0,
+        0.0
+      ],
+      "rotation_deg": null,
+      "scale": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "head",
+      "center": [
+        0.0,
+        "head_cy",
+        "floor_z-1.5"
+      ],
+      "radius": "head_r",
+      "height": 3.0,
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "chamfer",
+      "doc": 1,
+      "entity": 4,
+      "distance": "head_chamfer",
+      "edges": {
+        "direction": null,
+        "angle_tol_deg": null,
+        "near": null,
+        "near_radius": null,
+        "normals": [
+          [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        ],
+        "convex": null,
+        "expect": {
+          "fingerprint": "30e32bf9cd270ee1",
+          "geometry": "12beebc4f9b0eded",
+          "matched": 1,
+          "descriptor": "curve edge #1: 109.78 mm, 32 segment(s), convex, between 33 adjacent faces, midpoint (-0.00, 52.00, 19.00)"
+        }
+      },
+      "min_angle_deg": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "wall_o",
+      "center": [
+        0.0,
+        "head_cy",
+        "(floor_z+top_z)/2"
+      ],
+      "radius": "head_r",
+      "height": "top_z-floor_z",
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "lip_o",
+      "center": [
+        0.0,
+        "head_cy",
+        "(lip_bot+top_z)/2"
+      ],
+      "radius": "head_r",
+      "height": "top_z-lip_bot",
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "ear_up",
+      "center": [
+        0.0,
+        "bolt_y",
+        4.25
+      ],
+      "radius": "ear_r",
+      "height": 6.7,
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "ear_dn",
+      "center": [
+        0.0,
+        "bolt_y",
+        -4.25
+      ],
+      "radius": "ear_r",
+      "height": 6.7,
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        1,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "name": "mount",
+      "color": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "bore_cut",
+      "center": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": "bore_r",
+      "height": 60.0,
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 10,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "wall_in",
+      "center": [
+        0.0,
+        "head_cy",
+        "(floor_z+top_z+1)/2"
+      ],
+      "radius": "lip_in_r+1.5",
+      "height": "top_z+1-floor_z",
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "lip_in",
+      "center": [
+        0.0,
+        "head_cy",
+        "(lip_bot+top_z+1)/2"
+      ],
+      "radius": "lip_in_r",
+      "height": "top_z+1-lip_bot",
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "notch1",
+      "center": [
+        0.0,
+        "head_cy+14.75",
+        "(floor_z+top_z)/2+0.1"
+      ],
+      "size": [
+        "tab_w+notch_clr",
+        9.5,
+        "top_z-floor_z+0.3"
+      ],
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "notch2",
+      "center": [
+        0.0,
+        "head_cy-14.75",
+        "(floor_z+top_z)/2+0.1"
+      ],
+      "size": [
+        "tab_w+notch_clr",
+        9.5,
+        "top_z-floor_z+0.3"
+      ],
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "bolt_hole",
+      "center": [
+        0.0,
+        "bolt_y",
+        0.0
+      ],
+      "radius": "bolt_d/2+0.2",
+      "height": 30.0,
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "cbore",
+      "center": [
+        0.0,
+        "bolt_y",
+        5.3
+      ],
+      "radius": "bolt_d/2+2.4",
+      "height": 4.6,
+      "segments": null,
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "slit",
+      "center": [
+        0.0,
+        "bolt_y",
+        0.0
+      ],
+      "size": [
+        26.0,
+        22.0,
+        "slit_w"
+      ],
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "bed",
+      "center": [
+        0.0,
+        0.0,
+        "bed_flat_z-21"
+      ],
+      "size": [
+        90.0,
+        180.0,
+        42.0
+      ],
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "det_slot_in",
+      "center": [
+        "det_rib_x0-det_slot/2",
+        "head_cy+(det_tip_y+det_root_y)/2",
+        20.0
+      ],
+      "size": [
+        "det_slot",
+        "det_tip_y-det_root_y+2*det_slot",
+        4.06
+      ],
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "det_slot_out",
+      "center": [
+        "det_rib_x1+det_slot/2",
+        "head_cy+(det_tip_y+det_root_y)/2",
+        20.0
+      ],
+      "size": [
+        "det_slot",
+        "det_tip_y-det_root_y+2*det_slot",
+        4.06
+      ],
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "det_slot_end",
+      "center": [
+        "(det_rib_x0+det_rib_x1)/2+det_slot/2",
+        "head_cy+det_tip_y+det_slot/2",
+        20.0
+      ],
+      "size": [
+        "det_rib_x1-det_rib_x0+2*det_slot",
+        "det_slot",
+        4.06
+      ],
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "difference",
+      "entities": [
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21
+      ],
+      "name": "mount",
+      "color": null
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "detent_profile",
+      "plane": {
+        "datum": {
+          "plane": "yz"
+        }
+      }
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 23,
+      "p1": [
+        "head_cy+det_tip_y",
+        "floor_z"
+      ],
+      "p2": [
+        "head_cy+det_crest_y",
+        "floor_z+det_bump_h"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 23,
+      "p1": [
+        "head_cy+det_crest_y",
+        "floor_z+det_bump_h"
+      ],
+      "p2": [
+        "head_cy+det_crest_y-0.3",
+        "floor_z"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 23,
+      "p1": [
+        "head_cy+det_crest_y-0.3",
+        "floor_z"
+      ],
+      "p2": [
+        "head_cy+det_crest_y-0.3",
+        "floor_z-0.6"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 23,
+      "p1": [
+        "head_cy+det_crest_y-0.3",
+        "floor_z-0.6"
+      ],
+      "p2": [
+        "head_cy+det_tip_y",
+        "floor_z-0.6"
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 23,
+      "p1": [
+        "head_cy+det_tip_y",
+        "floor_z-0.6"
+      ],
+      "p2": [
+        "head_cy+det_tip_y",
+        "floor_z"
+      ]
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 23,
+      "distance": "det_bump_x1-det_bump_x0",
+      "name": "detent_bump",
+      "color": [
+        0.62,
+        0.64,
+        0.67,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 24,
+      "translation": [
+        "det_bump_x0",
+        0.0,
+        0.0
+      ],
+      "rotation_deg": null,
+      "scale": null
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        22,
+        24
+      ],
+      "name": "mount",
+      "color": null
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 1
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 3
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 4
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 5
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 6
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 7
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 8
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 10
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 11
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 12
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 13
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 14
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 15
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 16
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 17
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 18
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 19
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 20
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 21
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 24
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 23
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 22
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 9
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 2
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 25,
+      "translation": [
+        0.0,
+        0.0,
+        22.1299991607666
+      ],
+      "rotation_deg": null,
+      "scale": null
+    },
+    {
+      "method": "set_material",
+      "doc": 1,
+      "entity": 25,
+      "material": "asa",
+      "density_g_cm3": null,
+      "cost_per_kg": null
+    }
+  ],
+  "source": {
+    "language": "python",
+    "text": "#!/usr/bin/env python3\n\"\"\"Out-front bike computer mount for a 31.8 mm road handlebar.\n\nSingle printed part: split bar clamp (one M5 bolt) + out-front arm ending in a\nGarmin-compatible quarter-turn cradle.\n\nRun `python mount.py` to rebuild the document and write mount.stl / mount.wcad.\n\"\"\"\nfrom __future__ import annotations\n\nimport sys\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).resolve().parent / \"python\"))\n\nfrom wright import Wright  # noqa: E402\n\nDOC = \"handlebar_mount\"\nHERE = Path(__file__).resolve().parent\n\nGREY = (0.62, 0.64, 0.67, 1.0)\n\n# ---------------------------------------------------------------- parameters\nP = {\n    # bar clamp\n    \"bar_d\": 31.8,       # handlebar clamp diameter (road \"oversize\")\n    \"bore_clr\": 0.3,     # radial print clearance in the bore\n    \"wall\": 3.5,         # clamp wall thickness\n    \"clamp_w\": 16.0,     # clamp width along the bar\n    \"slit_w\": 1.8,       # clamp gap closed by the bolt\n    \"bolt_d\": 5.0,       # M5 bolt\n    \"bolt_y\": -23.0,     # bolt position behind the bar\n    \"ear_r\": 8.0,\n    # arm\n    \"arm_w\": 20.0,\n    \"arm_z\": 15.0,       # arm underside height at the clamp\n    \"arm_root_y\": 10.0,  # where the arm leaves the clamp\n    # cradle\n    \"floor_z\": 22.0,     # cradle floor / arm top\n    \"head_z\": 19.0,      # underside of the cradle plate\n    \"head_r\": 17.5,      # cradle outside radius (Ø35)\n    \"head_cy\": 52.0,\n    \"lip_in_r\": 13.0,    # Ø26 lip opening\n    \"lip_bot\": 23.8,     # 1.8 slot above the floor\n    \"top_z\": 25.5,\n    \"tab_w\": 11.0,\n    \"notch_clr\": 0.4,\n    \"bed_flat_z\": -18.76,  # bottom land the print stands on\n    \"head_chamfer\": 1.0,   # bevel under the cradle plate\n\n    # detent: a spring tongue cut into the cradle floor, carrying a ramp that the\n    # device's tab rides over on the last few degrees of the quarter turn.\n    # Tuned as a rib: deep in the bending direction (3 mm floor) but thin across,\n    # so it springs in Z without a thin membrane that is awkward to print.\n    \"det_rib_x0\": 12.5,    # tongue inner edge (radial)\n    \"det_rib_x1\": 13.7,    # tongue outer edge  (under the lip band 13..14.5)\n    \"det_root_y\": -7.0,    # continuous with the floor here\n    \"det_tip_y\": 7.0,      # free end\n    \"det_slot\": 0.8,       # width of the cut that frees the tongue\n    \"det_crest_y\": 4.8,    # ramp crest, local to the cradle centre (+Y = entry side)\n    \"det_bump_h\": 0.4,     # crest height above the floor = size of the click\n    \"det_bump_x0\": 12.5,   # ramp ridge, runs radially under the tab\n    \"det_bump_x1\": 13.7,\n}\n\n\ndef build(cad) -> int:\n    doc = cad.document(DOC, reset=True)\n    for name, value in P.items():\n        cad.set_parameter(doc, name, value)\n\n    bore_r = \"bar_d/2+bore_clr\"\n    ring_r = f\"{bore_r}+wall\"\n    cad.set_parameter(doc, \"bore_r\", bore_r)\n    cad.set_parameter(doc, \"ring_r\", ring_r)\n\n    def cyl(name, c, r, h):\n        return cad.add_cylinder(doc, name=name, center=c, radius=r, height=h, color=GREY)[\"entity\"]\n\n    def box(name, c, s):\n        return cad.add_box(doc, name=name, center=c, size=s, color=GREY)[\"entity\"]\n\n    def axis_x(e):\n        cad.transform(doc, e, rotation_deg=(0, 90, 0))\n\n    # ---- solids\n    ring = cyl(\"ring\", (0, 0, 0), \"ring_r\", \"clamp_w\")\n    axis_x(ring)\n\n    # arm + head, one silhouette: underside tapers up into the cradle plate\n    sk = cad.add_sketch(doc, name=\"arm_profile\", plane=\"yz\")[\"entity\"]\n    pts = [(\"arm_root_y\", \"arm_z\"),\n           (\"head_cy-head_r\", \"head_z\"),\n           (\"head_cy+14\", \"head_z\"),\n           (\"head_cy+14\", \"floor_z\"),\n           (\"arm_root_y\", \"floor_z\")]\n    for i in range(len(pts)):\n        p1, p2 = pts[i], pts[(i + 1) % len(pts)]\n        cad.add_sketch_line(doc, sk, p1, p2)\n    arm = cad.extrude(doc, sk, \"arm_w\", name=\"arm\", color=GREY)[\"entity\"]\n    cad.transform(doc, arm, translation=(\"-arm_w/2\", 0, 0)) \n\n    head = cyl(\"head\", (0, \"head_cy\", \"floor_z-1.5\"), \"head_r\", 3)\n    cad.chamfer(doc, head, \"head_chamfer\", edges={\"normals\": [[0, 0, -1]]})\n    wall_o = cyl(\"wall_o\", (0, \"head_cy\", \"(floor_z+top_z)/2\"), \"head_r\", \"top_z-floor_z\")\n    lip_o = cyl(\"lip_o\", (0, \"head_cy\", \"(lip_bot+top_z)/2\"), \"head_r\", \"top_z-lip_bot\")\n\n    ear_up = cyl(\"ear_up\", (0, \"bolt_y\", 4.25), \"ear_r\", 6.7)\n    ear_dn = cyl(\"ear_dn\", (0, \"bolt_y\", -4.25), \"ear_r\", 6.7)\n\n    body = cad.boolean(doc, \"union\",\n                       [ring, arm, head, wall_o, lip_o, ear_up, ear_dn],\n                       name=\"mount\")[\"entity\"]\n\n    # ---- cutters\n    bore = cyl(\"bore_cut\", (0, 0, 0), \"bore_r\", 60)\n    axis_x(bore)\n\n    wall_in = cyl(\"wall_in\", (0, \"head_cy\", \"(floor_z+top_z+1)/2\"),\n                  \"lip_in_r+1.5\", \"top_z+1-floor_z\")\n    lip_in = cyl(\"lip_in\", (0, \"head_cy\", \"(lip_bot+top_z+1)/2\"),\n                 \"lip_in_r\", \"top_z+1-lip_bot\")\n\n    # entry notches, 180 deg apart, front and back of the cradle\n    notch_y = \"head_cy+14.75\"\n    notch1 = box(\"notch1\", (0, notch_y, \"(floor_z+top_z)/2+0.1\"),\n                 (\"tab_w+notch_clr\", 9.5, \"top_z-floor_z+0.3\"))\n    notch2 = box(\"notch2\", (0, \"head_cy-14.75\", \"(floor_z+top_z)/2+0.1\"),\n                 (\"tab_w+notch_clr\", 9.5, \"top_z-floor_z+0.3\"))\n\n    bolt = cyl(\"bolt_hole\", (0, \"bolt_y\", 0), \"bolt_d/2+0.2\", 30)\n    cbore = cyl(\"cbore\", (0, \"bolt_y\", 5.3), \"bolt_d/2+2.4\", 4.6)\n    slit = box(\"slit\", (0, \"bolt_y\", 0), (26, 22, \"slit_w\"))\n\n    bed = box(\"bed\", (0, 0, \"bed_flat_z-21\"), (90, 180, 42))\n\n    # detent tongue: a U-shaped slot frees a thin rib of the floor; the root\n    # (lower Y) stays attached, so the free end can spring down under the tab\n    mid_y = \"(det_tip_y+det_root_y)/2\"\n    len_y = \"det_tip_y-det_root_y+2*det_slot\"\n    det_in = box(\"det_slot_in\", (\"det_rib_x0-det_slot/2\", f\"head_cy+{mid_y}\", 20.0),\n                 (\"det_slot\", len_y, 4.06))\n    det_out = box(\"det_slot_out\", (\"det_rib_x1+det_slot/2\", f\"head_cy+{mid_y}\", 20.0),\n                  (\"det_slot\", len_y, 4.06))\n    det_end = box(\"det_slot_end\", (\"(det_rib_x0+det_rib_x1)/2+det_slot/2\",\n                                   \"head_cy+det_tip_y+det_slot/2\", 20.0),\n                  (\"det_rib_x1-det_rib_x0+2*det_slot\", \"det_slot\", 4.06))\n\n    cut = cad.boolean(doc, \"difference\",\n                      [body, bore, wall_in, lip_in, notch1, notch2,\n                       bolt, cbore, slit, bed, det_in, det_out, det_end],\n                      name=\"mount\")[\"entity\"]\n\n    # ---- detent ramp: a ridge embossed on the freed tongue, thick enough to\n    # merge into it but not to bridge the slot.  Gentle climb from +Y, steep\n    # drop on the far side: the tab holds it down for the last few degrees and\n    # it pops up behind the tab when the device is locked.\n    dsk = cad.add_sketch(doc, name=\"detent_profile\", plane=\"yz\")[\"entity\"]\n    # the ramp's foot sits on the tongue's edge, so the feather edge is a boundary\n    dpts = [(\"head_cy+det_tip_y\", \"floor_z\"),\n            (\"head_cy+det_crest_y\", \"floor_z+det_bump_h\"),\n            (\"head_cy+det_crest_y-0.3\", \"floor_z\"),\n            (\"head_cy+det_crest_y-0.3\", \"floor_z-0.6\"),\n            (\"head_cy+det_tip_y\", \"floor_z-0.6\")]\n    for i in range(len(dpts)):\n        cad.add_sketch_line(doc, dsk, dpts[i], dpts[(i + 1) % len(dpts)])\n    bump = cad.extrude(doc, dsk, \"det_bump_x1-det_bump_x0\", name=\"detent_bump\",\n                       color=GREY)[\"entity\"]\n    cad.transform(doc, bump, translation=(\"det_bump_x0\", 0, 0))\n    solid = cad.boolean(doc, \"union\", [cut, bump], name=\"mount\")[\"entity\"]\n\n    # ---- tidy: drop the construction sources, keep the result\n    for e in (ring, arm, head, wall_o, lip_o, ear_up, ear_dn,\n              bore, wall_in, lip_in, notch1, notch2, bolt, cbore, slit, bed,\n              det_in, det_out, det_end, bump, dsk, cut, body):\n        cad.delete(doc, e)\n    # anything still in the scene besides the result is construction leftovers\n    for e in cad.get_scene(doc)[\"entities\"]:\n        if e[\"id\"] != solid:\n            cad.delete(doc, e[\"id\"])\n    return solid\n\n\ndef main() -> None:\n    with Wright.open() as cad:\n        solid = build(cad)\n        doc = cad.document(DOC)\n\n        # drop it onto the bed, centred in X/Y (transform places the bbox centre)\n        b = cad.validate(doc, entities=[solid])[\"solids\"][0][\"bbox\"]\n        cad.transform(doc, solid, translation=(0, 0, (b[\"max\"][2] - b[\"min\"][2]) / 2))\n        cad.set_material(doc, solid, \"asa\")\n\n        rep = cad.validate(doc, entities=[solid], overhang_angle_deg=45,\n                           layer_height_mm=0.2, min_feature_mm=0.8)\n        s = rep[\"solids\"][0]\n        p = s[\"print\"]\n        print(f\"watertight={s['watertight']} printable={s['printable']} \"\n              f\"min_wall={s['min_wall']:.2f} vol={s['volume'] / 1000:.1f}cm3\")\n        print(f\"bbox {s['bbox']['min']} -> {s['bbox']['max']}\")\n        print(f\"overhang {p['overhang_fraction'] * 100:.0f}%  bridge<= {p['max_bridge_span']:.1f}mm  \"\n              f\"on_bed={p['first_layer']['on_bed']} contact={p['first_layer']['contact_area']:.0f}mm2\")\n\n        # detent spring: a rectangular leaf, so the click is easy to predict\n        w = P[\"det_rib_x1\"] - P[\"det_rib_x0\"]\n        t = P[\"floor_z\"] - P[\"head_z\"]\n        L = P[\"det_crest_y\"] - (P[\"det_root_y\"] - P[\"det_slot\"])\n        E = 2000.0  # ASA, first-order\n        I = w * t ** 3 / 12\n        k = 3 * E * I / L ** 3\n        d = P[\"det_bump_h\"]\n        print(f\"detent leaf {w:.1f} x {t:.1f} x {L:.1f} mm: k={k:.1f} N/mm, \"\n              f\"click at {d}mm = {k * d:.1f} N, peak stress {3 * E * t * d / (2 * L ** 2):.0f} MPa\")\n\n        cad.export_stl(doc, str(HERE / \"mount.stl\"), entities=[solid])\n        cad.export_3mf(doc, str(HERE / \"mount.3mf\"), entities=[solid])\n        cad.save_document(doc, str(HERE / \"mount.wcad\"),\n                          source={\"language\": \"python\", \"text\": Path(__file__).read_text()})\n\n        cad.export_drawing(doc, str(HERE / \"mount_drawing.svg\"), format=\"svg\",\n                           views=[\"front\", \"top\", \"right\", \"iso\"], dimensions=True,\n                           balloons=False, title=\"Out-front computer mount, 31.8 mm bar\")\n\n        out = Path(\"/tmp/opencode\")\n        out.mkdir(parents=True, exist_ok=True)\n        c = (0, 20, 20)\n        # render from a replay of the saved file: deleting construction sketches\n        # leaves their wires in the live engine's render cache\n        fresh = cad.open_document(str(HERE / \"mount.wcad\"), name=\"render\")[\"doc\"]\n        cad.render_offscreen(fresh, 1100, 760, path=str(out / \"m_iso.png\"))\n        cad.render_offscreen(fresh, 1100, 760, eye=(190, 10, 30), target=c,\n                             path=str(out / \"m_side.png\"), ortho=True)\n        cad.render_offscreen(fresh, 900, 900, eye=(0, 20, 300), target=c, up=(0, 1, 0),\n                             path=str(out / \"m_top.png\"), ortho=True)\n        cad.render_offscreen(fresh, 1000, 750, eye=(55, 20, 78), target=(0, 32.7, 40),\n                             path=str(HERE / \"docs_cradle.png\"))\n        cad.close_document(fresh)\n        print(\"wrote mount.stl mount.3mf mount.wcad mount_drawing.svg\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  }
+}
