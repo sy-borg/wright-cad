@@ -1,6 +1,13 @@
 //! `assembly` modeling commands.
 
-use crate::*;
+use crate::{
+    Document, Result, assembly,
+};
+
+use wright_protocol::{
+    Command, CommandResult,
+};
+
 
 pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
     match command {

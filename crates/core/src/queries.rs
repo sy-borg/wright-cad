@@ -1,6 +1,16 @@
 //! Read-only inspection: validation, scene diffs, references, orientation and arrangement.
 
-use crate::*;
+use crate::{
+    Document, Entity, Error, Result, Shape, edges, fillet, mat4, print, refs, sketch,
+    transform_mesh, validate, world_bbox,
+};
+
+use wright_protocol::{
+    Bbox, Command, DocId, EntityChange, EntityId, EntitySummary, Mesh, OrientationCandidate,
+    OrientationReport, ParameterChange, ReferenceChange, ReferenceCheck, SceneDiffReport,
+    SketchPlane, SketchValidation, SolidValidation, ValidationTotals, Vec3,
+};
+
 
 /// One solid's trust report (see [`Command::Validate`]).
 pub(crate) fn solid_validation(

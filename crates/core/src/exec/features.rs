@@ -1,6 +1,14 @@
 //! `features` modeling commands.
 
-use crate::*;
+use crate::{
+    Document, Entity, Error, Result, Shape, create_copy, ensure_solid, normalize3, pattern,
+    pattern_result, rebuild, refs, resolve_mirror_plane, sketch_profile, solid, validate_count,
+};
+
+use wright_protocol::{
+    Command, CommandResult, RevolveAxis,
+};
+
 
 pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
     match command {

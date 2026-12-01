@@ -1,6 +1,14 @@
 //! Shared modeling helpers: entity creation, solid replacement and pattern/copy plumbing.
 
-use crate::*;
+use crate::{
+    Document, Entity, Error, Result, Shape, boolean, exec, fillet, geo, hole, mat4, pattern, plane,
+    rebuild, refs, shell,
+};
+
+use wright_protocol::{
+    Command, CommandResult, DocId, EntityId, Mat4, Mesh, MirrorPlane, ReferenceReport, Rgba, Vec3,
+};
+
 
 /// Replace an entity's local mesh with a world-space result, mapping through
 /// the inverse placement and re-deriving crease normals.

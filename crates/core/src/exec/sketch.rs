@@ -1,6 +1,16 @@
 //! `sketch` modeling commands.
 
-use crate::*;
+use crate::{
+    Document, Entity, Error, Result, Shape, SketchOutcome, bind_face_expect, edited_result,
+    ensure_solid, fill_sketch, import2d, mat4, nc_ref_remap, new_sketch_entity, plane, rebuild,
+    refresh_sketch, resolve_sketch_plane, resolve_work_plane, section, sketch, sketch_parts,
+    sketch_profile, sketch_result, solid, transform_mesh, validate_count,
+};
+
+use wright_protocol::{
+    Command, CommandResult, SketchElement, Vec3,
+};
+
 
 pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
     match command {

@@ -1,6 +1,13 @@
 //! `entity` modeling commands.
 
-use crate::*;
+use crate::{
+    Document, Error, Result, Shape, ensure_solid, print,
+};
+
+use wright_protocol::{
+    Command, CommandResult, EntityId,
+};
+
 
 pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
     match command {

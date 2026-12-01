@@ -1,6 +1,16 @@
 //! `solid` modeling commands.
 
-use crate::*;
+use crate::{
+    Document, Entity, Error, Result, Shape, adopt_world_mesh, boolean, fillet, hole, hole_solid,
+    loft, loft_centroid, mat4, mesh_import, poly_signed_area, rebuild, recenter, repair, reshape,
+    resolve_work_plane, ring_area, shell_solid, sketch, sketch_profile, solid, sweep, thread,
+    transform_mesh,
+};
+
+use wright_protocol::{
+    BooleanOp, Command, CommandResult, Mesh, Vec3,
+};
+
 
 pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
     match command {

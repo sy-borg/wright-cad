@@ -1,6 +1,14 @@
 //! `primitives` modeling commands.
 
-use crate::*;
+use crate::{
+    DEFAULT_SEGMENTS, Document, Entity, Error, Result, Shape, add_entity, mesh_import, rebuild,
+    recenter,
+};
+
+use wright_protocol::{
+    Command, CommandResult,
+};
+
 
 pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
     match command {

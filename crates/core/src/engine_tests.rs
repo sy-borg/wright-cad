@@ -1,4 +1,5 @@
 use super::*;
+use wright_protocol::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use wright_protocol::{

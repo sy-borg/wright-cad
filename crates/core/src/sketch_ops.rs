@@ -1,6 +1,16 @@
 //! Sketch and profile helpers shared by the modeling command families.
 
-use crate::*;
+use crate::{
+    Document, Engine, Entity, Error, Result, Shape, boolean, drawing, fillet, import2d, mat4,
+    plane, rebuild, refs, sketch, solid, transform_mesh,
+};
+
+use crate::sketch::SketchEdit;
+use wright_protocol::{
+    Command, CommandResult, CurveMode, DocId, DrawingFormat, EdgeFilter, EntityId, ReferenceReport,
+    RevolveAxis, SketchConstraint, SketchElement, SketchPlane, Vec3, WorkPlane,
+};
+
 
 /// Resolve a requested sketch plane into the entity placement that puts the
 /// sketch's local XY on it. Face selection is world-space; `near` and the
@@ -721,7 +731,6 @@ pub(crate) fn edited_result(
     sketch: EntityId,
     edit: sketch::SketchEdit,
 ) -> CommandResult {
-    use crate::sketch::SketchEdit;
     let SketchEdit { created, removed, modified } = edit;
     let (solved, residual, dof, diagnostics) = match d.state.entities.get(&sketch).map(|e| &e.shape) {
         Some(Shape::Sketch { solved, residual, dof, diagnostics, .. }) => {
