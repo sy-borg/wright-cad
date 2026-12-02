@@ -4,7 +4,7 @@
 //! into that frame — origin, outward normal (local +Z) and in-plane X — and
 //! then into the entity's `(translation, rotation_deg)` placement.
 //!
-//! Face selection is geometric, like [`crate::edges::EdgeFilter`]: the mesh
+//! Face selection is geometric, like [`wright_protocol::EdgeFilter`]: the mesh
 //! is welded by exact f32 bits, triangles are grouped into maximal coplanar
 //! patches, and the caller picks a patch by outward normal and/or a
 //! world-space point. A curved surface is never merged into one face (its
@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use wright_protocol::{DatumPlane, EntityId, Mesh, Vec3};
 
-use crate::vecmath::{cross, dot, mul, normalize, sub};
+use crate::vecmath::{cross, dot, is_finite, mul, normalize, sub};
 use crate::{edges, mat4, Error};
 
 /// Cos of the angle below which two adjacent triangles count as coplanar.
@@ -39,10 +39,6 @@ impl Frame {
     }
 }
 
-fn finite(v: Vec3) -> bool {
-    v.iter().all(|x| x.is_finite())
-}
-
 /// A standard datum plane, offset along its normal.
 pub fn datum_frame(plane: DatumPlane, offset: f64) -> Result<Frame, Error> {
     if !offset.is_finite() {
@@ -60,10 +56,10 @@ pub fn datum_frame(plane: DatumPlane, offset: f64) -> Result<Frame, Error> {
 
 /// A plane given by an origin and a normal, with an optional in-plane X.
 pub fn custom_frame(origin: Vec3, normal: Vec3, x_axis: Option<Vec3>) -> Result<Frame, Error> {
-    if !finite(origin) {
+    if !is_finite(origin) {
         return Err(Error::Invalid("sketch plane origin must be finite".into()));
     }
-    if !finite(normal) || dot(normal, normal) < 1e-12 {
+    if !is_finite(normal) || dot(normal, normal) < 1e-12 {
         return Err(Error::Invalid(
             "sketch plane normal must be a non-zero vector (e.g. [0,0,1] for an upward-facing plane)"
                 .into(),
@@ -72,7 +68,7 @@ pub fn custom_frame(origin: Vec3, normal: Vec3, x_axis: Option<Vec3>) -> Result<
     let normal = normalize(normal);
     let x_axis = match x_axis {
         Some(v) => {
-            if !finite(v) || dot(v, v) < 1e-12 {
+            if !is_finite(v) || dot(v, v) < 1e-12 {
                 return Err(Error::Invalid(
                     "sketch plane x_axis must be a non-zero vector when given".into(),
                 ));
@@ -93,7 +89,7 @@ pub fn custom_frame(origin: Vec3, normal: Vec3, x_axis: Option<Vec3>) -> Result<
 /// Pick a deterministic in-plane X for a normal: world +X projected onto the
 /// plane, or world +Y when the plane is nearly perpendicular to X. The
 /// result is always well-defined because one of those projections is long.
-fn in_plane_x(normal: Vec3) -> Vec3 {
+pub fn in_plane_x(normal: Vec3) -> Vec3 {
     let mut helper = [1.0, 0.0, 0.0];
     if dot(normal, helper).abs() > 0.9 {
         helper = [0.0, 1.0, 0.0];
@@ -130,12 +126,12 @@ pub fn face_frame(
     angle_tol_deg: Option<f64>,
     entity: EntityId,
 ) -> Result<Frame, Error> {
-    if near.is_some_and(|v| !finite(v)) {
+    if near.is_some_and(|v| !is_finite(v)) {
         return Err(Error::Invalid("sketch plane near point must be finite".into()));
     }
     let want = match normal_filter {
         Some(v) => {
-            if !finite(v) || dot(v, v) < 1e-12 {
+            if !is_finite(v) || dot(v, v) < 1e-12 {
                 return Err(Error::Invalid(
                     "sketch plane face.normal must be a non-zero vector (e.g. [0,0,1])".into(),
                 ));

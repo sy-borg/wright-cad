@@ -1,8 +1,8 @@
 //! `features` modeling commands.
 
 use crate::{
-    Document, Entity, Error, Result, Shape, create_copy, ensure_solid, normalize3, pattern,
-    pattern_result, rebuild, refs, resolve_mirror_plane, sketch_profile, solid, validate_count,
+    Document, Entity, Error, Result, Shape, create_copy, ensure_solid, pattern, pattern_result,
+    rebuild, refs, resolve_mirror_plane, sketch_profile, solid, validate_count, vecmath,
 };
 
 use wright_protocol::{
@@ -108,7 +108,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             if !spacing.is_finite() {
                 return Err(Error::Invalid("linear_pattern spacing must be finite".into()));
             }
-            let dir = normalize3(direction);
+            let dir = vecmath::normalize(direction);
             let mut created = Vec::new();
             for &source in entities {
                 let e = d.state.entities.get(&source).ok_or(Error::UnknownEntity { doc: *doc, entity: source })?;
@@ -127,7 +127,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 Some(c) => d.resolve3(c)?,
                 None => [0.0; 3],
             };
-            let axis = axis.map(normalize3).unwrap_or([0.0, 0.0, 1.0]);
+            let axis = axis.map(vecmath::normalize).unwrap_or([0.0, 0.0, 1.0]);
             if axis.iter().all(|v| v.abs() < 1e-12) {
                 return Err(Error::Invalid(
                     "circular_pattern axis must be a non-zero vector (e.g. [0,0,1])".into(),

@@ -953,7 +953,7 @@ mod tests {
             }
         }
         let mask = mask_from_pixels(&px, w, h, 3, 0.08).unwrap();
-        assert!(mask[1 * w + 2] && mask[2 * w + 3]);
+        assert!(mask[w + 2] && mask[2 * w + 3]);
         assert!(!mask[0] && !mask[3 * w + 4]);
         let bitmap = Bitmap::from_mask(w, h, mask).unwrap();
         assert_eq!(

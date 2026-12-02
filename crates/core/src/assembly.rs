@@ -17,7 +17,7 @@
 //! that puts its connector point (and axis) on instance `a`'s. That is enough
 //! for the common assembly joints — a screw into a hole, a plate on a spacer —
 //! and it is deterministic and replayable. The system solver in
-//! [`crate::assembly_solve`] (`add_mate`/`solve_mates`) registers constraints
+//! `assembly_solve` (`add_mate`/`solve_mates`) registers constraints
 //! and fits the whole set at once, reporting degrees of freedom and conflicts;
 //! it is the mode to use when one body carries several constraints or when a
 //! gear/rack/cam relation couples two bodies.
@@ -31,7 +31,7 @@ use wright_protocol::{
 };
 
 use crate::mat4;
-use crate::meshutil::bbox_of;
+use crate::meshutil::{bbox_of, bbox_overlaps};
 use crate::vecmath::{cross, try_normalize};
 use crate::{measure, print, rebuild, Document, Error, Result, Shape};
 
@@ -1051,11 +1051,6 @@ pub fn mate(
     })
 }
 
-/// Signed local volume of a mesh (positive when outward-wound).
-fn mesh_volume(mesh: &Mesh) -> f64 {
-    crate::fillet::signed_volume(mesh)
-}
-
 pub fn bill_of_materials(d: &Document) -> (Vec<BomRow>, AssemblyMassProperties) {
     let mut by_part: BTreeMap<String, Vec<&Instance>> = BTreeMap::new();
     for inst in d.instances().values() {
@@ -1134,10 +1129,6 @@ pub fn bill_of_materials(d: &Document) -> (Vec<BomRow>, AssemblyMassProperties) 
     (rows, assembly)
 }
 
-fn aabb_overlap(a: &Bbox, b: &Bbox, tol: f64) -> bool {
-    (0..3).all(|i| a.min[i] <= b.max[i] + tol && b.min[i] <= a.max[i] + tol)
-}
-
 pub fn check_interference(
     d: &Document,
     doc: DocId,
@@ -1205,7 +1196,7 @@ pub fn check_interference(
         }
         let ba = a.snapshot().world_bbox;
         let bb = b.snapshot().world_bbox;
-        if !aabb_overlap(&ba, &bb, 0.0) {
+        if !bbox_overlaps(&ba, &bb, 0.0) {
             continue;
         }
         checked += 1;
@@ -1215,7 +1206,7 @@ pub fn check_interference(
             Ok(mesh) => mesh,
             Err(_) => continue, // open/non-manifold operand: no reliable overlap
         };
-        let volume = mesh_volume(&mesh).abs();
+        let volume = crate::fillet::signed_volume(&mesh).abs();
         if volume <= tolerance {
             continue;
         }

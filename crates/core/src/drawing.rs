@@ -10,6 +10,8 @@
 //! drawing geometry, construction geometry (dashed), and closed profile loops
 //! (the exact loops an extrude/revolve consumes).
 
+pub use crate::vecmath::norm360;
+
 /// What a layer means, which drives the DXF color/linetype and SVG styling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -182,15 +184,6 @@ impl Drawing {
 pub fn point(center: [f64; 2], radius: f64, deg: f64) -> [f64; 2] {
     let t = deg.to_radians();
     [center[0] + radius * t.cos(), center[1] + radius * t.sin()]
-}
-
-/// Normalize degrees into `[0, 360)`.
-pub fn norm360(mut a: f64) -> f64 {
-    a %= 360.0;
-    if a < 0.0 {
-        a += 360.0;
-    }
-    a
 }
 
 /// Approximate advance width of a line of text at `height` (mm), based on

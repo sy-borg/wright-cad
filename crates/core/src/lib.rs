@@ -23,9 +23,11 @@
 //! commands by family; `modeling`, `sketch_ops` and `queries` hold the
 //! helpers those commands share; `assembly_solve` is the system mate solver.
 //! `vecmath` and `meshutil` hold the shared vector operations and
-//! welded-triangle/bounds helpers, and `linalg` the dense solver plumbing
-//! shared by the sketch and assembly solvers. The internal
-//! modules are private and re-exported here, so [`Engine`], [`Document`] and
+//! welded-triangle/bounds helpers, `linalg` the dense solver plumbing shared
+//! by the sketch and assembly solvers, and `hash` the FNV and sketch-content
+//! serialization shared by references, signatures and geometry keys. The
+//! internal modules are private and re-exported here, so [`Engine`],
+//! [`Document`] and
 //! [`Command`](wright_protocol::Command) keep their paths.
 
 pub mod assembly;
@@ -75,6 +77,7 @@ pub mod vecmath;
 mod document;
 mod engine;
 mod exec;
+mod hash;
 mod linalg;
 mod modeling;
 mod assembly_solve;

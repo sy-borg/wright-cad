@@ -30,7 +30,7 @@ use wright_protocol::{
 };
 
 use crate::edges;
-use crate::meshutil::{bbox_of, plane_cut};
+use crate::meshutil::{bbox_of, bbox_overlaps, plane_cut};
 use crate::plane::{self, Frame};
 use crate::vecmath::{add, length, length2};
 use crate::{Document, Error, Result, Shape};
@@ -325,7 +325,7 @@ pub fn clearance(
     let mut overlap_volume = 0.0;
     let ba = bbox_of(&mesh_a);
     let bb = bbox_of(&mesh_b);
-    if aabb_overlap(&ba, &bb) {
+    if bbox_overlaps(&ba, &bb, 0.0) {
         match crate::boolean::boolean(
             wright_protocol::BooleanOp::Intersection,
             &[mesh_a.clone(), mesh_b.clone()],
@@ -1587,10 +1587,6 @@ fn bbox_of_indices(mesh: &Mesh) -> Bbox {
     } else {
         Bbox { min: lo, max: hi }
     }
-}
-
-fn aabb_overlap(a: &Bbox, b: &Bbox) -> bool {
-    (0..3).all(|i| a.min[i] <= b.max[i] && b.min[i] <= a.max[i])
 }
 
 fn class_rank(class: FitClass) -> usize {

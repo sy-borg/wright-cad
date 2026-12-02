@@ -20,14 +20,9 @@ use crate::boolean::from_manifold;
 use crate::vecmath::{add, cross, dot, mul, normalize, sub};
 use crate::{solid, Error};
 
-/// A deterministic in-plane X for a normal (world +X, or +Y when parallel).
-pub fn in_plane_x(normal: Vec3) -> Vec3 {
-    let mut helper = [1.0, 0.0, 0.0];
-    if dot(normal, helper).abs() > 0.9 {
-        helper = [0.0, 1.0, 0.0];
-    }
-    normalize(sub(helper, mul(normal, dot(helper, normal))))
-}
+/// Re-exported from [`crate::plane::in_plane_x`] for callers that only need
+/// the sweep path helpers.
+pub use crate::plane::in_plane_x;
 
 /// Resolve a sweep path into world-space stations.
 ///

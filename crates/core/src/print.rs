@@ -610,7 +610,7 @@ fn cups(tris: &[PTri], scale: f64, min_area: f64) -> (Vec<CupReport>, f64) {
         let origin = edges::sub(centroid(t), edges::scale(t.n, -offset));
         let mut nearest = f64::INFINITY;
         for (j, u) in tris.iter().enumerate() {
-            if j == i || u.degenerate || shares_vertex(t, u) {
+            if j == i || u.degenerate || t.shares_vertex(u) {
                 continue;
             }
             // A cup ceiling is an underside; an upward face above the floor
@@ -676,10 +676,6 @@ fn cups(tris: &[PTri], scale: f64, min_area: f64) -> (Vec<CupReport>, f64) {
     });
     out.truncate(MAX_PATCHES);
     (out, total)
-}
-
-fn shares_vertex(a: &PTri, b: &PTri) -> bool {
-    a.v.iter().any(|x| b.v.contains(x))
 }
 
 // --- materials and fits ---------------------------------------------------------

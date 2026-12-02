@@ -2,9 +2,9 @@
 
 use crate::{
     Document, Entity, Error, Result, Shape, adopt_world_mesh, boolean, fillet, hole, hole_solid,
-    loft, loft_centroid, mat4, mesh_import, poly_signed_area, rebuild, recenter, repair, reshape,
+    loft, mat4, mesh_import, poly_signed_area, rebuild, recenter, repair, reshape,
     resolve_work_plane, ring_area, shell_solid, sketch, sketch_profile, solid, sweep, thread,
-    transform_mesh,
+    transform_mesh, vecmath,
 };
 
 use wright_protocol::{
@@ -632,8 +632,8 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     for k in 0..n_hole {
                         let mut rings: Vec<Vec<Vec3>> =
                             profiles.iter().map(|(_, holes)| holes[k].clone()).collect();
-                        let first = loft_centroid(&rings[0]);
-                        let last = loft_centroid(rings.last().unwrap());
+                        let first = vecmath::centroid(&rings[0]);
+                        let last = vecmath::centroid(rings.last().unwrap());
                         let up = [
                             last[0] - first[0],
                             last[1] - first[1],

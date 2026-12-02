@@ -98,6 +98,20 @@ pub fn midpoint(a: Vec3, b: Vec3) -> Vec3 {
     mul(add(a, b), 0.5)
 }
 
+/// Normalize degrees into `[0, 360)`.
+pub fn norm360(mut a: f64) -> f64 {
+    a %= 360.0;
+    if a < 0.0 {
+        a += 360.0;
+    }
+    a
+}
+
+/// True when every component is finite.
+pub fn is_finite(v: Vec3) -> bool {
+    v.iter().all(|x| x.is_finite())
+}
+
 /// Arithmetic mean of a point list (`[0, 0, 0]` for an empty slice).
 pub fn centroid(points: &[Vec3]) -> Vec3 {
     let mut c = [0.0; 3];

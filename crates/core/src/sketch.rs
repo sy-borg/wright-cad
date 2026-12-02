@@ -24,6 +24,8 @@ use std::collections::BTreeMap;
 
 use wright_protocol::{ConstraintKind, Mesh, SketchConstraint, SketchElement, SketchRef};
 
+use crate::vecmath::norm360;
+
 /// Solve until the worst residual is below this (mm). 1e-7 mm is far
 /// below any manufacturing tolerance; the regularizer below sets the
 /// practical floor around 1e-8.
@@ -924,14 +926,6 @@ fn same_ref_set(a: &[SketchRef], b: &[SketchRef]) -> bool {
 }
 
 // --- curve geometry ----------------------------------------------------------
-
-fn norm360(mut a: f64) -> f64 {
-    a %= 360.0;
-    if a < 0.0 {
-        a += 360.0;
-    }
-    a
-}
 
 /// Counter-clockwise sweep from `start_deg` to `end_deg`, in (0, 360].
 pub fn arc_sweep(start_deg: f64, end_deg: f64) -> f64 {
@@ -1890,14 +1884,11 @@ fn target_accepts(target: &SketchElement, p: [f64; 2]) -> bool {
     match target {
         SketchElement::Circle { .. } => true,
         SketchElement::Arc { center, start_deg, end_deg, .. } => point_in_arc(p, *center, *start_deg, *end_deg),
-        SketchElement::Ellipse { start_deg, end_deg, .. } => {
-            // Approximate: a partial ellipse accepts points in its angular
-            // span; a full ellipse accepts all.
-            if start_deg.is_none() || end_deg.is_none() {
-                true
-            } else {
-                true
-            }
+        SketchElement::Ellipse { .. } => {
+            // `collect_intersections` does not produce ellipse intersection
+            // parameters yet, so a partial ellipse never reaches the point
+            // filter. Accept everything until ellipse trimming exists.
+            true
         },
         _ => true,
     }

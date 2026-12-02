@@ -1,6 +1,5 @@
 //! Shared modeling helpers: entity creation, solid replacement and pattern/copy plumbing.
 
-use crate::vecmath;
 use crate::{
     Document, Entity, Error, Result, Shape, boolean, exec, fillet, geo, hole, mat4, pattern, plane,
     rebuild, refs, shell,
@@ -99,11 +98,6 @@ pub(crate) fn validate_count(count: f64) -> Result<u32> {
         )));
     }
     Ok(count as u32)
-}
-
-pub(crate) fn normalize3(v: Vec3) -> Vec3 {
-    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if len < 1e-12 { [0.0; 3] } else { [v[0] / len, v[1] / len, v[2] / len] }
 }
 
 pub(crate) fn ensure_solid(entity: &Entity, what: &str) -> Result<()> {
@@ -319,9 +313,7 @@ pub(crate) fn transform_mesh(mesh: &Mesh, m: &Mat4) -> Mesh {
     }
 }
 
-/// Compute a mesh's bounding-box center and shift positions so the box is
-/// centered on the origin. Returns `(mesh, center)` where `center` is the
-/// translation that undoes the shift (i.e. the original center).
+/// Signed area of a 2D polygon loop (positive when counter-clockwise).
 pub(crate) fn poly_signed_area(pts: &[[f64; 2]]) -> f64 {
     let mut a = 0.0;
     for i in 0..pts.len() {
@@ -342,10 +334,9 @@ pub(crate) fn ring_area(ring: &[Vec3]) -> f64 {
     a.abs() * 0.5
 }
 
-pub(crate) fn loft_centroid(ring: &[Vec3]) -> Vec3 {
-    vecmath::centroid(ring)
-}
-
+/// Compute a mesh's bounding-box center and shift positions so the box is
+/// centered on the origin. Returns `(mesh, center)` where `center` is the
+/// translation that undoes the shift (i.e. the original center).
 pub(crate) fn recenter(mesh: &Mesh) -> (Mesh, Vec3) {
     let bbox = crate::meshutil::bbox_of(mesh);
     let center = if mesh.positions.is_empty() {

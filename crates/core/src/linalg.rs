@@ -7,6 +7,8 @@
 //! they need the same four pieces: a finite-difference Jacobian, the normal
 //! equations, a dense solve and a numerical rank for diagnostics.
 
+use wright_protocol::Vec3;
+
 /// Forward-difference Jacobian with a caller-chosen step: rows = residuals,
 /// columns = variables.
 pub(crate) fn numeric_jacobian(
@@ -136,4 +138,27 @@ pub(crate) fn solve_linear(a: &mut [Vec<f64>], b: &mut [f64]) -> Option<Vec<f64>
         out[row] = (b[row] - s) / a[row][row];
     }
     Some(out)
+}
+
+/// Solve a symmetric 3x3 system by the closed-form adjugate. `None` when the
+/// matrix is singular (an isolated vertex, with no usable face directions).
+pub(crate) fn solve_symmetric(a: [[f64; 3]; 3], b: Vec3) -> Option<Vec3> {
+    let det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[1][2])
+        - a[0][1] * (a[0][1] * a[2][2] - a[1][2] * a[0][2])
+        + a[0][2] * (a[0][1] * a[1][2] - a[1][1] * a[0][2]);
+    if !det.is_finite() || det.abs() < 1e-16 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let i00 = (a[1][1] * a[2][2] - a[1][2] * a[1][2]) * inv;
+    let i01 = (a[0][2] * a[1][2] - a[0][1] * a[2][2]) * inv;
+    let i02 = (a[0][1] * a[1][2] - a[0][2] * a[1][1]) * inv;
+    let i11 = (a[0][0] * a[2][2] - a[0][2] * a[0][2]) * inv;
+    let i12 = (a[0][2] * a[0][1] - a[0][0] * a[1][2]) * inv;
+    let i22 = (a[0][0] * a[1][1] - a[0][1] * a[0][1]) * inv;
+    Some([
+        i00 * b[0] + i01 * b[1] + i02 * b[2],
+        i01 * b[0] + i11 * b[1] + i12 * b[2],
+        i02 * b[0] + i12 * b[1] + i22 * b[2],
+    ])
 }

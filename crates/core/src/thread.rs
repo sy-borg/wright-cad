@@ -20,7 +20,7 @@ use wright_protocol::{Hand, Mesh, Vec3};
 
 use crate::boolean::{from_manifold, to_manifold};
 use crate::fillet::signed_volume;
-use crate::sweep::in_plane_x;
+use crate::plane::in_plane_x;
 use crate::vecmath::{add, cross, mul};
 use crate::Error;
 

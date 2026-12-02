@@ -180,7 +180,7 @@ fn view_projection(items: &[RenderItem<'_>], camera: Camera, width: u32, height:
 }
 
 /// Physical size of one screen pixel for an orthographic camera, using the
-/// same framing math as [`view_projection`]. `None` for a perspective camera,
+/// same framing math as `view_projection`. `None` for a perspective camera,
 /// where the scale varies with depth.
 pub fn ortho_mm_per_px(camera: Camera, items: &[RenderItem<'_>], height: u32) -> Option<f64> {
     if !camera.ortho {
@@ -726,7 +726,7 @@ mod tests {
         // Center pixel must be red-ish, corner must be background.
         let c = (16 * 33 + 16) * 3;
         assert!(rgb[c] > 200 && rgb[c + 1] < 60 && rgb[c + 2] < 60, "center not red: {:?}", &rgb[c..c + 3]);
-        let corner = (0 * 33 + 0) * 3;
+        let corner = 0;
         assert_eq!(&rgb[corner..corner + 3], &[0, 0, 0], "corner not background");
     }
 

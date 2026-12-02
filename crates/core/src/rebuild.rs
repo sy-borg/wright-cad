@@ -31,6 +31,7 @@
 use wright_protocol::{BooleanOp, EdgeFilter, Mesh, RevolveAxis, SketchElement, Vec3};
 
 use crate::fillet;
+use crate::hash::{sketch_elements, Sink};
 use crate::pattern::CopyKind;
 
 /// Content key of one geometry result: two independent 64-bit hashes.
@@ -199,6 +200,24 @@ impl Hasher {
     }
 }
 
+impl Sink for Hasher {
+    fn str(&mut self, s: &str) {
+        Hasher::str(self, s);
+    }
+
+    fn u64(&mut self, v: u64) {
+        Hasher::u64(self, v);
+    }
+
+    fn f64(&mut self, v: f64) {
+        Hasher::f64(self, v);
+    }
+
+    fn xy(&mut self, v: [f64; 2]) {
+        Hasher::xy(self, v);
+    }
+}
+
 fn start(tag: &str) -> Hasher {
     let mut h = Hasher::new();
     h.str("wright/geom/1");
@@ -261,70 +280,7 @@ pub fn add_mesh_key(
 /// build from it.
 pub fn sketch_key(elements: &[SketchElement]) -> GeomKey {
     let mut h = start("sketch");
-    h.u64(elements.len() as u64);
-    for element in elements {
-        match element {
-            SketchElement::Line { id, p1, p2, construction } => {
-                h.str("line");
-                h.u64(*id);
-                h.u64(u64::from(*construction));
-                h.xy(*p1);
-                h.xy(*p2);
-            },
-            SketchElement::Circle { id, center, radius, construction } => {
-                h.str("circle");
-                h.u64(*id);
-                h.u64(u64::from(*construction));
-                h.xy(*center);
-                h.f64(*radius);
-            },
-            SketchElement::Arc { id, center, radius, start_deg, end_deg, construction } => {
-                h.str("arc");
-                h.u64(*id);
-                h.u64(u64::from(*construction));
-                h.xy(*center);
-                h.f64(*radius);
-                h.f64(*start_deg);
-                h.f64(*end_deg);
-            },
-            SketchElement::Spline { id, points, closed, construction } => {
-                h.str("spline");
-                h.u64(*id);
-                h.u64(u64::from(*construction));
-                h.u64(u64::from(*closed));
-                h.u64(points.len() as u64);
-                for p in points {
-                    h.xy(*p);
-                }
-            },
-            SketchElement::Ellipse {
-                id,
-                center,
-                rx,
-                ry,
-                rotation_deg,
-                start_deg,
-                end_deg,
-                construction,
-            } => {
-                h.str("ellipse");
-                h.u64(*id);
-                h.u64(u64::from(*construction));
-                h.xy(*center);
-                h.f64(*rx);
-                h.f64(*ry);
-                h.f64(*rotation_deg);
-                h.f64(start_deg.unwrap_or(0.0));
-                h.f64(end_deg.unwrap_or(360.0));
-            },
-            SketchElement::Point { id, point, construction } => {
-                h.str("point");
-                h.u64(*id);
-                h.u64(u64::from(*construction));
-                h.xy(*point);
-            },
-        }
-    }
+    sketch_elements(&mut h, elements);
     h.finish()
 }
 
@@ -561,13 +517,9 @@ fn hole_opt(h: &mut Hasher, v: Option<f64>) {
 }
 
 /// Pairs with `Command::Sweep`: the scaled profile loops, the sketch's in-plane
-/// X reference (its placement re-orients the profile) and the fully resolved
-/// path points. `segments` reaches the key through those sampled points.
-#[allow(dead_code)]
-pub fn sweep_key(profile: &[Vec<[f64; 2]>], x_ref: Vec3, path: &[Vec3]) -> GeomKey {
-    sweep_key_tapered(profile, x_ref, path, 0.0, 1.0)
-}
-
+/// X reference (its placement re-orients the profile), the twist/taper and the
+/// fully resolved path points. `segments` reaches the key through those sampled
+/// points.
 pub fn sweep_key_tapered(
     profile: &[Vec<[f64; 2]>],
     x_ref: Vec3,
@@ -587,8 +539,6 @@ pub fn sweep_key_tapered(
     h.finish()
 }
 
-/// Pairs with `Command::Loft`: the world-space rings resolved from every
-/// sketch (placement included) and the segment count.
 /// Pairs with multi-loop lofts: every ring in order plus the outer/hole
 /// grouping, so a hole set change cannot reuse an outer-only mesh.
 pub fn loft_profiles_key(
@@ -611,7 +561,8 @@ pub fn loft_profiles_key(
     h.finish()
 }
 
-#[allow(dead_code)]
+/// Pairs with the single-loop loft path: every world-space ring and the segment
+/// count. The multi-loop path uses [`loft_profiles_key`] instead.
 pub fn loft_key(rings: &[Vec<Vec3>], segments: u32) -> GeomKey {
     let mut h = start("loft");
     h.u64(rings.len() as u64);

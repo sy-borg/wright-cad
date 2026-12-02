@@ -7,29 +7,9 @@
 
 use wright_protocol::{Mesh, Vec3};
 
+use crate::linalg::solve_symmetric;
 use crate::vecmath::{cross, dot, normalize, sub};
 use crate::{boolean, edges, fillet, Error};
-
-fn solve_symmetric(a: [[f64; 3]; 3], b: Vec3) -> Option<Vec3> {
-    let det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[1][2])
-        - a[0][1] * (a[0][1] * a[2][2] - a[1][2] * a[0][2])
-        + a[0][2] * (a[0][1] * a[1][2] - a[1][1] * a[0][2]);
-    if !det.is_finite() || det.abs() < 1e-16 {
-        return None;
-    }
-    let inv = 1.0 / det;
-    let i00 = (a[1][1] * a[2][2] - a[1][2] * a[1][2]) * inv;
-    let i01 = (a[0][2] * a[1][2] - a[0][1] * a[2][2]) * inv;
-    let i02 = (a[0][1] * a[1][2] - a[0][2] * a[1][1]) * inv;
-    let i11 = (a[0][0] * a[2][2] - a[0][2] * a[0][2]) * inv;
-    let i12 = (a[0][2] * a[0][1] - a[0][0] * a[1][2]) * inv;
-    let i22 = (a[0][0] * a[1][1] - a[0][1] * a[0][1]) * inv;
-    Some([
-        i00 * b[0] + i01 * b[1] + i02 * b[2],
-        i01 * b[0] + i11 * b[1] + i12 * b[2],
-        i02 * b[0] + i12 * b[1] + i22 * b[2],
-    ])
-}
 
 /// Offset a world-space closed solid. Positive grows, negative shrinks.
 pub fn offset(mesh: &Mesh, distance: f64) -> Result<Mesh, Error> {

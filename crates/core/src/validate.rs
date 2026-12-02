@@ -22,12 +22,13 @@
 
 use std::collections::BTreeMap;
 
+use crate::hash::{sketch_elements, Fnv};
 use crate::meshutil::{
     bbox_from_positions, bbox_of, build_triangles, centroid, diagonal, ray_triangle, Tri,
 };
 use crate::vecmath::midpoint;
 use crate::{Entity, Shape, edges};
-use wright_protocol::{Bbox, EntityId, Mesh, SketchElement, Vec3};
+use wright_protocol::{Bbox, EntityId, Mesh, Vec3};
 
 /// Cap on the number of reported self-intersection locations.
 const MAX_INTERSECTION_POINTS: usize = 8;
@@ -127,7 +128,7 @@ pub fn check_solid(mesh: &Mesh) -> MeshCheck {
 /// the solved drawing and constraints (sketches). Derived normals are left
 /// out; they are a pure function of positions and indices.
 pub fn entity_signature(entity: &Entity) -> String {
-    let mut h = Hasher::new();
+    let mut h = Fnv::new();
     h.str("wright/entity/1");
     h.str(&entity.name);
     h.vec3(entity.translation);
@@ -148,70 +149,7 @@ pub fn entity_signature(entity: &Entity) -> String {
             ..
         } => {
             h.str("sketch");
-            h.u64(elements.len() as u64);
-            for element in elements {
-                match element {
-                    SketchElement::Line { id, p1, p2, construction } => {
-                        h.str("line");
-                        h.u64(*id);
-                        h.u64(u64::from(*construction));
-                        h.xy(*p1);
-                        h.xy(*p2);
-                    }
-                    SketchElement::Circle { id, center, radius, construction } => {
-                        h.str("circle");
-                        h.u64(*id);
-                        h.u64(u64::from(*construction));
-                        h.xy(*center);
-                        h.f64(*radius);
-                    }
-                    SketchElement::Arc { id, center, radius, start_deg, end_deg, construction } => {
-                        h.str("arc");
-                        h.u64(*id);
-                        h.u64(u64::from(*construction));
-                        h.xy(*center);
-                        h.f64(*radius);
-                        h.f64(*start_deg);
-                        h.f64(*end_deg);
-                    }
-                    SketchElement::Spline { id, points, closed, construction } => {
-                        h.str("spline");
-                        h.u64(*id);
-                        h.u64(u64::from(*construction));
-                        h.u64(u64::from(*closed));
-                        h.u64(points.len() as u64);
-                        for p in points {
-                            h.xy(*p);
-                        }
-                    }
-                    SketchElement::Ellipse {
-                        id,
-                        center,
-                        rx,
-                        ry,
-                        rotation_deg,
-                        start_deg,
-                        end_deg,
-                        construction,
-                    } => {
-                        h.str("ellipse");
-                        h.u64(*id);
-                        h.u64(u64::from(*construction));
-                        h.xy(*center);
-                        h.f64(*rx);
-                        h.f64(*ry);
-                        h.f64(*rotation_deg);
-                        h.f64(start_deg.unwrap_or(0.0));
-                        h.f64(end_deg.unwrap_or(360.0));
-                    }
-                    SketchElement::Point { id, point, construction } => {
-                        h.str("point");
-                        h.u64(*id);
-                        h.u64(u64::from(*construction));
-                        h.xy(*point);
-                    }
-                }
-            }
+            sketch_elements(&mut h, elements);
             h.u64(constraints.len() as u64);
             for constraint in constraints {
                 h.u64(constraint.id);
@@ -250,7 +188,7 @@ pub fn entity_signature(entity: &Entity) -> String {
 
 /// A fingerprint over every entity id + signature, in id order.
 pub fn scene_signature(entities: &BTreeMap<EntityId, Entity>) -> String {
-    let mut h = Hasher::new();
+    let mut h = Fnv::new();
     h.str("wright/scene/1");
     h.u64(entities.len() as u64);
     for (id, entity) in entities {
@@ -290,7 +228,7 @@ fn self_intersections(tris: &[Tri], positions: &[[f64; 3]]) -> (usize, Vec<Vec3>
             if b.lo[0] > a.hi[0] + tol {
                 break; // sorted by min X: no later triangle can overlap
             }
-            if !aabb_overlap(a, b, tol) || shares_vertex(a, b) {
+            if !aabb_overlap(a, b, tol) || a.shares_vertex(b) {
                 continue;
             }
             if tri_tri_intersect(a, b, tol) {
@@ -316,10 +254,6 @@ fn negligible_area(scale: f64) -> f64 {
 
 fn aabb_overlap(a: &Tri, b: &Tri, tol: f64) -> bool {
     (0..3).all(|i| a.lo[i] <= b.hi[i] + tol && b.lo[i] <= a.hi[i] + tol)
-}
-
-fn shares_vertex(a: &Tri, b: &Tri) -> bool {
-    a.v.iter().any(|x| b.v.contains(x))
 }
 
 /// Non-coplanar intersection: both triangles must straddle the other's plane
@@ -529,56 +463,6 @@ fn estimate_min_wall(tris: &[Tri], positions: &[[f64; 3]]) -> (Option<f64>, Opti
 fn shares_edge(a: &Tri, b: &Tri) -> bool {
     let shared = a.v.iter().filter(|x| b.v.contains(x)).count();
     shared >= 2
-}
-
-// --- signatures ----------------------------------------------------------------
-
-/// FNV-1a, chosen because it is tiny, deterministic and dependency-free.
-struct Hasher(u64);
-
-impl Hasher {
-    fn new() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-    fn bytes(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 ^= u64::from(b);
-            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    fn str(&mut self, s: &str) {
-        self.bytes(s.as_bytes());
-        self.bytes(&[0]);
-    }
-    fn u64(&mut self, v: u64) {
-        self.bytes(&v.to_le_bytes());
-    }
-    fn u32(&mut self, v: u32) {
-        self.bytes(&v.to_le_bytes());
-    }
-    fn f32(&mut self, v: f32) {
-        self.u32(v.to_bits());
-    }
-    fn f64(&mut self, v: f64) {
-        self.u64(v.to_bits());
-    }
-    fn vec3(&mut self, v: [f64; 3]) {
-        for x in v {
-            self.f64(x);
-        }
-    }
-    fn vec3f(&mut self, v: [f32; 3]) {
-        for x in v {
-            self.f32(x);
-        }
-    }
-    fn xy(&mut self, v: [f64; 2]) {
-        self.f64(v[0]);
-        self.f64(v[1]);
-    }
-    fn finish(self) -> String {
-        format!("{:016x}", self.0)
-    }
 }
 
 #[cfg(test)]

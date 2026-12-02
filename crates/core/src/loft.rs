@@ -196,7 +196,7 @@ pub fn loft(rings: &[Vec<Vec3>], segments: u32) -> Result<Mesh, Error> {
     // Projected 2D coordinates for the caps, using a right-handed basis in the
     // loft plane. The ring order is CCW viewed from +up, so a CCW ear triangle
     // has normal +up.
-    let x_axis = crate::sweep::in_plane_x(up);
+    let x_axis = crate::plane::in_plane_x(up);
     let y_axis = cross(up, x_axis);
     let project = |p: Vec3| [dot(p, x_axis), dot(p, y_axis)];
 

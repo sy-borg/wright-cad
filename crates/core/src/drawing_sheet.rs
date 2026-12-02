@@ -1609,7 +1609,10 @@ pub fn build(d: &Document, opts: &SheetOptions<'_>) -> Result<(Drawing, usize)> 
             line(
                 &mut out,
                 l_note,
-                [c[0] + radius * 0.7071, c[1] + radius * 0.7071],
+                [
+                    c[0] + radius * std::f64::consts::FRAC_1_SQRT_2,
+                    c[1] + radius * std::f64::consts::FRAC_1_SQRT_2,
+                ],
                 [c[0] + radius + 3.0, c[1] + radius + 3.0],
             );
         }

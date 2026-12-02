@@ -21,7 +21,7 @@ use wright_protocol::{Bbox, CylinderInfo, FaceGroupInfo, FaceSelector, HoleCandi
 
 use crate::edges::{self, cross, dot, normalize, sub};
 use crate::plane;
-use crate::refs;
+use crate::refs::{self, axis_name, hash_str, include, point, vec_key};
 use crate::Error;
 
 /// Facets turning less than this are treated as one smooth surface.
@@ -57,7 +57,7 @@ fn simple_faces(world: &Mesh, entity: u64) -> Result<Vec<FaceGroupInfo>, Error> 
     let mut ranks: BTreeMap<String, u32> = BTreeMap::new();
     let mut out = Vec::with_capacity(patches.len());
     for (index, patch) in patches.iter().enumerate() {
-        let (nx, ny, nz) = vec_key(patch.normal, 1e4);
+        let (nx, ny, nz) = vec_key(patch.normal, 1e4, false);
         let base = format!("face:{nx}:{ny}:{nz}");
         let ordinal = ranks.get(&base).copied().unwrap_or(0);
         ranks.insert(base.clone(), ordinal + 1);
@@ -220,7 +220,7 @@ fn cylinders(world: &Mesh) -> Result<Vec<CylinderInfo>, Error> {
         else {
             continue;
         };
-        let (ax, ay, az) = vec_key(axis, 1e4);
+        let (ax, ay, az) = vec_key(axis, 1e4, false);
         let base = format!("cylinder:{ax}:{ay}:{az}:{}", if inner { "inner" } else { "outer" });
         let ordinal = ranks.get(&base).copied().unwrap_or(0);
         ranks.insert(base.clone(), ordinal + 1);
@@ -531,51 +531,6 @@ fn eig_sym(mut a: [[f64; 3]; 3]) -> ([f64; 3], [Vec3; 3]) {
         }
     }
     (values, vectors)
-}
-
-// --- formatting helpers ------------------------------------------------------
-
-fn include(bbox: &mut Bbox, p: Vec3) {
-    for i in 0..3 {
-        bbox.min[i] = bbox.min[i].min(p[i]);
-        bbox.max[i] = bbox.max[i].max(p[i]);
-    }
-}
-
-fn vec_key(v: Vec3, scale: f64) -> (i64, i64, i64) {
-    (
-        (v[0] * scale).round() as i64,
-        (v[1] * scale).round() as i64,
-        (v[2] * scale).round() as i64,
-    )
-}
-
-fn axis_name(n: Vec3) -> String {
-    let axes = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"];
-    let best = (0..3)
-        .flat_map(|i| [(i, 1.0), (i, -1.0)])
-        .max_by(|a, b| {
-            (n[a.0] * a.1).abs().partial_cmp(&(n[b.0] * b.1).abs()).unwrap()
-        });
-    if let Some((axis, sign)) = best {
-        if n[axis] * sign > 0.999 {
-            return axes[axis * 2 + if sign > 0.0 { 0 } else { 1 }].to_string();
-        }
-    }
-    format!("({:.3}, {:.3}, {:.3})", n[0], n[1], n[2])
-}
-
-fn point(p: Vec3) -> String {
-    format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2])
-}
-
-fn hash_str(text: &str) -> String {
-    let mut hash = 0xcbf29ce484222325u64;
-    for b in text.as_bytes() {
-        hash ^= *b as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    format!("{hash:016x}")
 }
 
 #[cfg(test)]

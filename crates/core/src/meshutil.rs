@@ -30,6 +30,11 @@ pub fn bbox_of(mesh: &Mesh) -> Bbox {
     )
 }
 
+/// True when two boxes overlap or touch within `tol`.
+pub fn bbox_overlaps(a: &Bbox, b: &Bbox, tol: f64) -> bool {
+    (0..3).all(|i| a.min[i] <= b.max[i] + tol && b.min[i] <= a.max[i] + tol)
+}
+
 /// Tight bounds over already-f64 positions.
 pub fn bbox_from_positions(positions: &[[f64; 3]]) -> Bbox {
     bbox_of_positions(positions.iter().copied())
@@ -87,6 +92,13 @@ pub struct Tri {
     /// Triangle area (mm²).
     pub area: f64,
     pub degenerate: bool,
+}
+
+impl Tri {
+    /// True when the two triangles share a welded vertex id.
+    pub fn shares_vertex(&self, other: &Tri) -> bool {
+        self.v.iter().any(|x| other.v.contains(x))
+    }
 }
 
 /// Build the welded triangle list. `welded` is a flat index buffer into

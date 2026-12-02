@@ -35,6 +35,7 @@ use wright_protocol::{
 };
 
 use crate::edges::{self, SharpEdge};
+use crate::hash::Fnv;
 use crate::plane;
 use crate::Error;
 
@@ -684,7 +685,7 @@ fn vertex_key(p: Vec3) -> [i64; 3] {
     ]
 }
 
-fn include(b: &mut Bbox, p: Vec3) {
+pub(crate) fn include(b: &mut Bbox, p: Vec3) {
     for i in 0..3 {
         b.min[i] = b.min[i].min(p[i]);
         b.max[i] = b.max[i].max(p[i]);
@@ -822,17 +823,17 @@ fn set_hash<'a>(items: impl Iterator<Item = &'a str>) -> Option<String> {    let
     Some(h.finish())
 }
 
-fn hash_str(s: &str) -> String {
+pub(crate) fn hash_str(s: &str) -> String {
     let mut h = Fnv::new();
     h.str(s);
     h.finish()
 }
 
-fn point(p: Vec3) -> String {
+pub(crate) fn point(p: Vec3) -> String {
     format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2])
 }
 
-fn axis_name(v: Vec3) -> String {
+pub(crate) fn axis_name(v: Vec3) -> String {
     let n = edges::normalize(v);
     let axes = [
         ([1.0, 0.0, 0.0], "+X"),
@@ -850,7 +851,7 @@ fn axis_name(v: Vec3) -> String {
     format!("({:.3}, {:.3}, {:.3})", n[0], n[1], n[2])
 }
 
-fn vec_key(v: Vec3, scale: f64, canonical: bool) -> (i64, i64, i64) {
+pub(crate) fn vec_key(v: Vec3, scale: f64, canonical: bool) -> (i64, i64, i64) {
     let mut q = [
         (v[0] * scale).round() as i64,
         (v[1] * scale).round() as i64,
@@ -865,31 +866,6 @@ fn vec_key(v: Vec3, scale: f64, canonical: bool) -> (i64, i64, i64) {
 fn key_string(v: Vec3, scale: f64, canonical: bool) -> String {
     let (x, y, z) = vec_key(v, scale, canonical);
     format!("{x},{y},{z}")
-}
-
-/// FNV-1a, the same parameters the entity signatures use.
-struct Fnv(u64);
-
-impl Fnv {
-    fn new() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-    fn bytes(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 ^= u64::from(b);
-            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    fn str(&mut self, s: &str) {
-        self.bytes(s.as_bytes());
-        self.bytes(&[0]);
-    }
-    fn u64(&mut self, v: u64) {
-        self.bytes(&v.to_le_bytes());
-    }
-    fn finish(self) -> String {
-        format!("{:016x}", self.0)
-    }
 }
 
 #[cfg(test)]

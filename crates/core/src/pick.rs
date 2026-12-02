@@ -20,7 +20,7 @@ use wright_protocol::{
 use crate::{
     edges::{self, SharpEdge},
     mat4, plane,
-    vecmath::{cross, dot, length, sub},
+    vecmath::{cross, dot, is_finite, length, sub},
     world_bbox, Entity, Error, Shape,
 };
 
@@ -28,10 +28,6 @@ use crate::{
 /// fillet/chamfer default: a 32-segment cylinder seam (11.25°) is smooth,
 /// a box corner (90°) is sharp.
 const EDGE_ANGLE_DEG: f64 = 30.0;
-
-fn finite(v: [f64; 3]) -> bool {
-    v.iter().all(|x| x.is_finite())
-}
 
 /// Nearest forward intersection with one triangle. Both windings hit; a
 /// ray from inside a hollow-looking mesh still reports its wall.
@@ -77,10 +73,10 @@ pub fn pick(
     ray: &Ray,
     tolerance: Option<f64>,
 ) -> Result<Option<PickHit>, Error> {
-    if !finite(ray.origin) {
+    if !is_finite(ray.origin) {
         return Err(Error::Invalid("pick ray.origin must be a finite point".into()));
     }
-    if !finite(ray.direction) || length(ray.direction) < 1e-12 {
+    if !is_finite(ray.direction) || length(ray.direction) < 1e-12 {
         return Err(Error::Invalid(
             "pick ray.direction must be a non-zero vector (hint: eye → point, e.g. [0,0,-1] for top-down)"
                 .into(),

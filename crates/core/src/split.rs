@@ -9,12 +9,12 @@ use wright_protocol::{BooleanOp, Mesh, Vec3};
 
 use crate::meshutil::bbox_diagonal;
 use crate::vecmath::{cross, dot, normalize};
-use crate::{boolean, geo, sweep, Error};
+use crate::{boolean, geo, plane, Error};
 
 /// A box covering `2*reach` on the requested side of the plane.
 fn half_box(origin: Vec3, normal: Vec3, reach: f64, positive: bool) -> Mesh {
     let n = normalize(normal);
-    let u = sweep::in_plane_x(n);
+    let u = plane::in_plane_x(n);
     let v = cross(n, u);
     let mut box_mesh = geo::box_mesh([reach * 2.0; 3]);
     for p in &mut box_mesh.positions {

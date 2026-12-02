@@ -35,23 +35,6 @@ fn set_num(e: &mut Engine, name: &str, value: f64) -> CommandResult {
     .unwrap()
 }
 
-// Kept for tests that set an expression directly (set_derived is the usual path).
-#[allow(dead_code)]
-fn set_expr(e: &mut Engine, name: &str, value: &str) -> CommandResult {
-    e.execute(Command::SetParameter {
-        doc: 1,
-        name: name.into(),
-        value: Scalar::Expression(value.into()),
-        description: None,
-        min: None,
-        max: None,
-        step: None,
-        unit: None,
-        derived: false,
-    })
-    .unwrap()
-}
-
 fn set_derived(e: &mut Engine, name: &str, value: &str) -> CommandResult {
     e.execute(Command::SetParameter {
         doc: 1,

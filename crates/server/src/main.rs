@@ -225,12 +225,6 @@ impl Broadcaster {
         }
     }
 
-    #[allow(dead_code)] // kept for future all-client broadcasts
-    fn send(&self, line: &str) {
-        for sink in self.sinks.lock().unwrap().iter() {
-            let _ = sink.send(line.to_string());
-        }
-    }
 }
 
 fn scene_changed(command: &Command, result: &CommandResult) -> String {
