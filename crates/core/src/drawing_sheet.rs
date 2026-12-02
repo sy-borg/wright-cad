@@ -834,7 +834,7 @@ pub fn build(d: &Document, opts: &SheetOptions<'_>) -> Result<(Drawing, usize)> 
         }
     }
 
-    let rows = assembly::bill_of_materials(d);
+    let (rows, _) = assembly::bill_of_materials(d);
     let item_of: BTreeMap<&str, u32> = rows.iter().map(|r| (r.part.as_str(), r.item)).collect();
 
     // Balloons in the first orthographic view. Anchors are projected
@@ -1304,6 +1304,8 @@ mod tests {
                 rotation_deg: None,
                 scale: None,
                 parameters: None,
+                color: None,
+                material: None,
             })
             .unwrap();
         }

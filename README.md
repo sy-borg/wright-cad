@@ -17,7 +17,8 @@ is the Python client an agent drives. Mesh import turns an STL, OBJ or 3MF into
 an ordinary editable solid, so an agent handed an existing part can participate
 instead of starting over. DXF/SVG export closes the drawing loop, STEP export
 hands the solids to another CAD kernel as an explicit faceted B-rep, and
-assemblies add reusable parts, mates, interference checks and dimensioned
+assemblies add reusable parts, solvable mate systems with DOF/conflict reports,
+interference and mass-properties checks, exploded views and dimensioned
 multi-view drawing sheets.
 
 ```
@@ -107,8 +108,10 @@ Commands, grouped by intent:
   `fillet`, `chamfer`, `split`, `offset_solid`, `draft`, `emboss`
 - **Shape leverage**: `linear_pattern`, `circular_pattern`, `mirror`,
   `shell`, `hole`, `sweep`, `loft`, `thread`, `thicken`, `rib`
-- **Assemblies**: `import_part`, `add_part`, `add_instance`, `add_connector`,
-  `move_instance`, `mate`, `bill_of_materials`, `check_interference`
+- **Assemblies**: `import_part`, `add_part`, `refresh_part`, `replace_part`,
+  `add_instance`, `set_instance_appearance`, `add_connector`, `move_instance`,
+  `explode`, `mate`, `add_mate`, `solve_mates`, `get_mates`,
+  `ground_instance`, `bill_of_materials`, `check_interference`
 - **Parameters**: `set_parameter`, `remove_parameter`, `get_parameters`
   (values may be plain numbers, expressions, or read-only derived values;
   `min`/`max`/`step`/`unit` describe the knob)
@@ -622,8 +625,9 @@ saved knob values for that instance only (expressions resolve against the
 *assembly's* parameters). Instances move as a rigid group (rotation + uniform
 scale); members stay ordinary solids for fillets, booleans and exports.
 Sketches are display-only inside a part and are not copied. Nested assemblies
-work. A part is a snapshot, not a live link: to adopt a changed design, re-author
-the assembly script and re-import it.
+work. A part is a snapshot, not a live link: `refresh_part` adopts a changed
+design without re-authoring the assembly, and a fresh re-import is still the
+way to start over.
 
 **Mates** join two instances through named **connectors** — points (and optional
 axes) in instance-local coordinates:
@@ -641,13 +645,73 @@ puts the points together and tilts B's axis `offset` degrees from A's. The fixed
 side A may instead be a named datum, which lets a part mate to a document-level
 fixture or work plane: `cad.mate(asm, "coincident", "socket", (top["instance"],
 "bottom"))` uses the datum's point (a plane contributes its origin and normal,
-an axis its origin and direction). Mates are solved sequentially in program
-order — each is a rigid motion of B — so they replay deterministically rather
-than solving a global system. `move_instance` is the direct placement override.
+an axis its origin and direction). These one-shot mates are rigid motions of B,
+solved sequentially in program order, so they replay deterministically.
+
+M28 adds the other mode: **system mates**. `add_mate` registers a constraint
+and fits the whole set at once, so a body can carry several constraints without
+the last one silently overriding the others:
+
+```python
+report = cad.add_mate(asm, "coincident", (base["instance"], "top"),
+                      (top["instance"], "bottom"))
+print(report["dof"], report["conflicts"], report["mates"])
+```
+
+Instances that only ever appear as the fixed side are **grounded**; with no
+datum and no explicit grounding, the lowest participating instance id is the
+base. The rest get six solver variables (translation plus an axis-angle
+rotation increment), and a Levenberg–Marquardt Gauss–Newton loop drives the
+residuals to zero.
+`dof` is the rank answer `6 × moving bodies − rank(J)`, each instance reports
+its own remaining freedom, and a mate whose residual stays above tolerance is
+listed in `conflicts` instead of winning or losing silently. `get_mates`
+inspects the set without moving anything; `solve_mates` re-solves after a
+direct move; `ground_instance` pins or releases a body explicitly. Like every
+other modeling command, the system solve replays, so a knob change reproduces
+it. The joint kinds work as above; `parallel` and `angle` constrain
+orientation only.
+
+**Gear, rack and cam mates** are motion relations:
+
+```python
+cad.add_mate(asm, "gear", (ring["instance"], "axis"), (pinion["instance"], "axis"),
+             ratio=-36 / 12)                    # external mesh: opposite turns
+cad.add_mate(asm, "rack", (pinion["instance"], "axis"), (rack["instance"], "travel"),
+             pitch_radius=10)                   # travel = radius × angle
+cad.add_mate(asm, "cam", (cam["instance"], "axis"), (follower["instance"], "travel"),
+             profile=[[0, 0], [90, 6], [180, 3], [270, 0]])
+```
+
+A gear keeps the axes parallel and couples B's rotation about its axis to A's
+(measured from the pose when the mate was registered; a negative ratio is an
+external mesh). A rack turns A's rotation into B's travel along B's connector
+axis, with the axes perpendicular and B held against rotation. A cam indexes a
+periodic, linearly interpolated `[angle_deg, lift_mm]` table (plus `offset`) to
+move the follower along its axis. Driving A with `move_instance` and calling
+`solve_mates` poses the mechanism; drive angles are measured in (-180°, 180°]
+from the registration pose.
+
+A part is a snapshot, not a live link, but `refresh_part` makes adopting a
+changed design explicit: it reads a new `.wcad` or open document and rebuilds
+every existing instance in place, reusing member entity ids by source solid and
+keeping placements, parameter overrides, connectors and appearance overrides.
+The refreshed snapshot is recorded in the assembly program, so the assembly
+stays self-contained and replays without the source.
+
+`set_instance_appearance` (or `color`/`material` on `add_instance`) finishes one
+instance: a display color and/or a print material applied to all its members,
+kept across a refresh. `explode` spreads instances into an exploded view by
+ordering their centers along an axis and spacing them `distance` mm apart; it is
+a modeling step, so it undoes and replays, and a render or drawing taken after
+it shows the exploded assembly.
 
 `bill_of_materials` groups instances by part into item-numbered rows with
-quantity, current member count, total world volume, material(s), mass and cost
-(once `set_material` assigned a material), plus instance names.
+quantity, current member count, total world volume, surface area, volume
+centroid, mass-weighted center of mass, material(s), mass, cost and inertia,
+plus the document totals and an assembly mass-properties roll-up; `full=True` in
+the client returns the whole report. Per-instance materials flow straight into
+the rows, so a two-material assembly reports both and their masses.
 `check_interference` checks placed instances against each other by default (or
 explicit `entities`), pruning by AABB and measuring the boolean intersection;
 `ok` is the short answer and each hit carries its volume and world bounds.
@@ -803,7 +867,9 @@ clearance, a material hole-shrink allowance per side, the modeled hole/shaft,
 an elephant-foot removal recommendation, and the full class table. `set_material`
 accepts the built-in `pla`, `petg`, `abs`, `asa`, `tpu`, `nylon` and `resin`
 presets (or a custom density/price); it is a program step, so it replays, and
-`bill_of_materials` rows gain materials, mass in grams and cost. `list_materials`
+`bill_of_materials` rows gain materials, mass in grams and cost (M28 adds
+surface area, centroid, center of mass, inertia and an assembly roll-up, and
+`set_instance_appearance` can assign a material per instance). `list_materials`
 exposes the presets.
 
 ## Measurement and mass properties (M24)
@@ -1269,19 +1335,24 @@ editing is deliberately not a goal: replay is deterministic and
       rib, emboss/engrave, variable and partial fillets, asymmetric chamfers,
       lofts with inner loops and sweeps with twist/scale. These are the
       everyday moves a parametric part needs before the script can stay small.
+- [x] **M28 — Assembly maturity**: `add_mate` registers a constraint and
+      `solve_mates` fits the whole mate set as one system, reporting remaining
+      degrees of freedom per body and conflicts instead of letting the last
+      mate win; `get_mates` inspects without moving and `ground_instance` pins
+      or releases a body. Gear (ratio), rack (pitch radius) and cam (lift table)
+      mates turn rotation into coupled motion. `refresh_part` re-syncs an
+      embedded snapshot from its source and rebuilds instances in place;
+      `explode` lays out an exploded view as a replayable step; per-instance
+      color/material finish a part; and `bill_of_materials` rolls up area,
+      centroid, center of mass, mass, cost and inertia. The assembly is now a
+      design that can be checked, not only a placement record.
 
 ### Next
 
-The next milestone makes assemblies checkable rather than only placeable.
+The next milestone carries the assembly's new checks onto the drawing sheet.
 
 The remaining milestones, in dependency order:
 
-- [ ] **M28 — Assembly maturity**: mates solve as a system with DOF and
-      conflict reporting instead of only sequentially; gear/rack/cam mates;
-      `refresh_part` re-syncs a snapshot from its source document; exploded
-      views; per-instance material and color; and mass properties roll up
-      through the BOM. The assembly stops being a placement record and becomes
-      a design that can be checked.
 - [ ] **M29 — Drawing maturity**: section, detail and auxiliary views with
       hatching; per-feature dimensions and hole callouts instead of overall
       width/height; tolerances and GD&T; revision tables; multi-sheet output;
@@ -1300,15 +1371,17 @@ The remaining milestones, in dependency order:
 
 ## Status
 
-Milestone 27 is complete: the sketch and solid vocabulary is broad enough for
-everyday parts. Sketches have ellipses and conic arcs, points, corner
-fillet/chamfer, 2D patterns, profile booleans and text as closed profiles.
-Solids split by plane, offset their surfaces, thicken profiles, draft walls,
-build ribs and emboss/engrave profiles; fillets vary along an edge or cover
-part of one, chamfers can be asymmetric, lofts carry inner loops and sweeps
-twist and taper. The suite is **375 tests** (345 core + 6 protocol + 7 server
-+ 17 viewer), covering the solver and sketches,
-solids/booleans/edges, persistence and export, picking and script-as-source,
+Milestone 28 is complete: assemblies are now solved and checked as a system.
+`add_mate` records a constraint and `solve_mates` fits the whole set, reporting
+remaining degrees of freedom per body and conflicts instead of letting the last
+mate win; `get_mates` inspects without moving and `ground_instance` pins or
+releases a body. Gear, rack and cam mates couple rotation to motion. Parts can
+be refreshed from their source in place, exploded views are replayable steps,
+instances carry their own color and material, and the BOM rolls up surface
+area, centroid, center of mass, mass, cost and inertia. The suite is **390
+tests** (359 core + 6 protocol + 8 server + 17 viewer), covering the solver and
+sketches, solids/booleans/edges, persistence and export, picking and
+script-as-source,
 validation and scene diffs, stable face/edge references, incremental rebuilds,
 program patching and suppression, parametric pattern counts, shape leverage,
 interoperability (STL/OBJ/3MF, DXF/SVG import and export, STEP), import →
@@ -1321,12 +1394,14 @@ mass properties and clearance fits), visual verification (image/mesh
 reference masks, calibration, multi-view and per-region mismatch), and
 variants (safe expression functions and units, bounded and derived parameters,
 configuration switching/diffing/suppression, per-variant exports, named datums
-and datum mates), and the M27 vocabulary (ellipses and points, corner
+and datum mates), the M27 vocabulary (ellipses and points, corner
 fillet/chamfer, 2D patterns and booleans, text loops, split/offset/thicken/
 draft/rib/emboss, variable and partial fillets, asymmetric chamfers, holed
-lofts, twisted/tapered sweeps) — including byte-stable saves and exports,
-cold-replay determinism, and self-contained assemblies that reopen without
-their part files.
+lofts, twisted/tapered sweeps), and M28 assembly maturity (system mate solve
+with DOF/conflict reports, gear/rack/cam relations, part refresh, exploded
+views, per-instance finish and BOM mass-properties roll-up) — including
+byte-stable saves and exports, cold-replay determinism, and self-contained
+assemblies that reopen without their part files.
 
 End-to-end printable examples: `examples/printable_bracket.py`,
 `revolve_bushing.py`, `face_sketch.py`, `sketch_complete.py`, `pick.py`,
@@ -1335,7 +1410,8 @@ End-to-end printable examples: `examples/printable_bracket.py`,
 `cross_block.py`, `bottle_cage.py`, `save_load.py`,
 `incremental_rebuild.py`, `import_mesh.py`,
 `import_parametric.py`, `export_2d.py`, `step_export.py`,
-`assembly_drawing.py`, `variants.py`, `m27_sketch.py`, `m27_solids.py`, and
+`assembly_drawing.py`, `variants.py`, `m27_sketch.py`, `m27_solids.py`,
+`m28_assembly.py`, and
 `visual_verify.py`. Each runs profile → solid → validate → render → export; `cross_block.py` is the picture-to-part loop above,
 and `visual_verify.py` turns that loop into a score. `differential.py` is an
 assembly demo: an open car differential with visible bevel side/spider gears,
@@ -1345,6 +1421,12 @@ live in `examples/differential/`. The two M27 samples are a nameplate
 patterned holes, 2D boolean keyhole) and a shelf of solid moves
 (`m27_solids.py`: draft, split, rib, emboss, variable/partial fillets,
 asymmetric chamfer, holed loft, twisted/tapered sweep, thicken and offset).
+`m28_assembly.py` is the mechanism check: a gear pair driven by a parameter,
+a rack and a cam follower, an exploded view, per-instance materials, a part
+refresh, and the BOM mass-properties roll-up. It ships with the
+[assembled drawing](examples/m28_assembly/m28_assembly.svg), the
+[exploded render](examples/m28_assembly/m28_exploded.png) and its
+[self-contained `.wcad`](examples/m28_assembly/m28_assembly.wcad).
 
 ## What agents say
 

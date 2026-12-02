@@ -93,11 +93,16 @@ countersink hole in place, sweep carries a profile along a polyline or helix,
 loft morphs between two or more profiles, and thread builds a real screw thread
 (union it for a screw, subtract it for a threaded hole).
 Assemblies reuse whole parts: import_part (a .wcad file or an open document)
-embeds the part's program, add_instance places it (with per-instance parameter
-overrides), add_connector names attachment points and mate joins two instances
-(coincident/distance/parallel/angle). bill_of_materials and check_interference
-answer the assembly questions, and export_drawing writes an SVG or DXF sheet
-with front/top/right/iso views, hidden lines, dimensions, balloons and a BOM.
+embeds the part's program, refresh_part adopts a changed source in place, and
+add_instance places it (with per-instance parameter, color and material
+overrides). add_connector names attachment points. mate is a one-shot joint;
+add_mate registers a constraint solved as a system with DOF/conflict reporting,
+including gear/rack/cam relations (solve_mates re-solves, get_mates inspects,
+ground_instance pins a body). explode lays out an exploded view.
+bill_of_materials rolls up volume, surface area, centroid, mass, cost and
+inertia, check_interference answers overlaps, and export_drawing writes an SVG
+or DXF sheet with front/top/right/iso views, hidden lines, dimensions, balloons
+and a BOM.
 Printability preflight: validate also reports overhang area, bridge spans,
 first-layer contact, minimum feature, shells/floating islands, closed cavities
 with a suggested drainage hole, and cups; suggest_orientation scores stable
@@ -341,23 +346,55 @@ import_part{doc,path?|from?:doc_id,name?} (register a part for assembly: `path`
   source again; nothing is placed yet. Replays the part once to validate it),
 add_part{doc,name,part} (register an already-embedded part snapshot — the
   program step import_part records; agents normally use import_part),
-add_instance{doc,part,name,translation?,rotation_deg?,scale?=1,parameters?}
-  (place a part; every printable solid becomes an entity named
+refresh_part{doc,name,path?|from?:doc_id} (adopt a changed part: reads the new
+  source and records a replace_part step. Every instance rebuilds in place,
+  reusing member entity ids by source solid and keeping placement, parameter
+  overrides, connectors and appearance; the assembly stays self-contained),
+replace_part{doc,name,part} (low-level recorded refresh step),
+add_instance{doc,part,name,translation?,rotation_deg?,scale?=1,parameters?,
+  color?,material?} (place a part; every printable solid becomes an entity named
   "<instance>.<member>" and returns its ids. parameters overrides the part's
   saved knob values for this instance only; values may be expressions over
-  the ASSEMBLY parameters. Instances move as a rigid group),
+  the ASSEMBLY parameters. color/material finish every member of this instance.
+  Instances move as a rigid group),
+set_instance_appearance{doc,instance,color?,material?,density_g_cm3?,
+  cost_per_kg?,clear?} (finish one instance: display color and/or print material
+  for all its members; survives refresh_part. clear:true falls back to the part),
 add_connector{doc,instance,name,point:[x,y,z],axis?:[x,y,z]} (named attachment
   point in instance-local coordinates; mates use these),
 move_instance{doc,instance,translation?,rotation_deg?,scale?} (move one
   instance and all its members; omitted parts stay),
+explode{doc,distance?=25,direction?=[0,0,1],instances?} (exploded view: order
+  instances along direction and place their centers `distance` mm apart around
+  the group center; a modeling step, so it replays and undoes as one action.
+  Render or export_drawing afterwards; suppress the step to reassemble),
 mate{doc,kind:"coincident"|"distance"|"parallel"|"angle",a:{instance,connector},
-  b:{instance,connector},offset?} (moves instance b so its connector meets a's:
-  coincident = points together + axes anti-parallel; distance = same with a gap
-  along a's axis (mm); parallel = align axes only; angle = points together and
-  b's axis offset degrees from a's. Mates solve sequentially in program order),
-bill_of_materials{doc} (rows per part: item number, quantity, current entities,
-  total world volume, materials, mass_g and cost (USD); plus document totals;
-  session query),
+  b:{instance,connector},offset?} (one-shot rigid motion of instance b so its
+  connector meets a's: coincident = points together + axes anti-parallel;
+  distance = same with a gap along a's axis (mm); parallel = align axes only;
+  angle = points together and b's axis offset degrees from a's. Mates solve
+  sequentially in program order),
+add_mate{doc,kind,a,b,offset?,ratio?,pitch_radius?,profile?} (register a SYSTEM
+  mate and solve the whole set: bodies used only as a fixed side are grounded,
+  free bodies move together, and the report gives DOF, per-mate position/angle
+  errors, conflicts and moves. The four joint kinds above, plus:
+    gear — axes parallel and B's rotation = ratio × A's rotation, measured from
+      the pose when the mate was added (negative ratio = external mesh);
+    rack — A's rotation × pitch_radius moves B along B's connector axis; axes
+      perpendicular, B does not rotate;
+    cam — A's rotation (degrees) indexes profile=[[angle_deg,lift_mm],...]
+      (periodic, linear) to move B along its axis, plus `offset`; axes
+      perpendicular, B does not rotate),
+solve_mates{doc,max_iterations?,tolerance_mm?,tolerance_deg?} (re-solve the
+  registered system after a direct move; a modeling step so it replays),
+get_mates{doc} (inspect DOF, grounded/free instances, per-mate errors and
+  conflicts without moving anything; session query),
+ground_instance{doc,instance,grounded?=true} (pin/release a body for the system
+  solver; by default an instance that is only a fixed side is grounded),
+bill_of_materials{doc} (rows per part: item number, quantity, current
+  entities, total world volume, surface area, centroid/center of mass, materials,
+  mass_g, cost (USD), inertia; the result also carries document totals and the
+  assembly mass-properties roll-up; session query),
 check_interference{doc,instances?,entities?,tolerance?=0.001} (pairwise
   volumetric overlap: by default across placed instances; or pass `entities`
   to check specific solids. Returns ok, checked and hits with intersection

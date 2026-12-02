@@ -142,6 +142,9 @@ pub(crate) struct DocState {
     pub(crate) parts: BTreeMap<String, assembly::Part>,
     /// Placed parts and their connectors. Also derived from the program.
     pub(crate) instances: BTreeMap<u64, assembly::Instance>,
+    /// Registered system mates (`add_mate`), in program order. Derived from
+    /// the program by replay, like instances.
+    pub(crate) mates: Vec<crate::assembly_solve::MateConstraint>,
     /// Raw modeling commands in execution order — the parametric function.
     pub(crate) program: Vec<Command>,
     /// Program steps that replay skips, by index. Suppression is durable
@@ -446,6 +449,16 @@ impl Document {
 
     pub(crate) fn instances_mut(&mut self) -> &mut BTreeMap<u64, assembly::Instance> {
         &mut self.state.instances
+    }
+
+    pub(crate) fn mates(&self) -> &[crate::assembly_solve::MateConstraint] {
+        &self.state.mates
+    }
+
+    pub(crate) fn mates_mut(
+        &mut self,
+    ) -> &mut Vec<crate::assembly_solve::MateConstraint> {
+        &mut self.state.mates
     }
 
     pub(crate) fn materials(&self) -> &BTreeMap<EntityId, MaterialSpec> {
@@ -857,6 +870,7 @@ impl Document {
         self.state.entities.clear();
         self.state.parts.clear();
         self.state.instances.clear();
+        self.state.mates.clear();
         self.state.materials.clear();
         self.state.next_entity = 1;
         self.state.next_instance = 1;
@@ -1243,9 +1257,26 @@ fn remap_command(
             }
         },
         Command::AddConnector { instance, .. }
-        | Command::MoveInstance { instance, .. } => i(instance)?,
+        | Command::MoveInstance { instance, .. }
+        | Command::SetInstanceAppearance { instance, .. }
+        | Command::GroundInstance { instance, .. } => i(instance)?,
+        Command::Explode { instances, .. } => {
+            if let Some(ids) = instances {
+                for id in ids {
+                    i(id)?;
+                }
+            }
+        },
         Command::Mate { a, b, .. } => {
-            i(&mut a.instance)?;
+            if a.datum.is_none() {
+                i(&mut a.instance)?;
+            }
+            i(&mut b.instance)?;
+        },
+        Command::AddMate { a, b, .. } => {
+            if a.datum.is_none() {
+                i(&mut a.instance)?;
+            }
             i(&mut b.instance)?;
         },
         // `AddPart` embeds another document with its own id space; never

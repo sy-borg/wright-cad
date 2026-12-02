@@ -73,7 +73,12 @@ pub const DOCUMENT_FORMAT: &str = "wright-document";
 /// new sketch edits (fillet, chamfer, pattern, text, 2D boolean) and new
 /// solid commands (split, offset, thicken, draft, rib, emboss); fillet and
 /// chamfer grew optional fields. An older reader would silently drop them.
-pub const DOCUMENT_VERSION: u32 = 8;
+///
+/// 9: M28 assembly maturity. New program steps (`add_mate`, `solve_mates`,
+/// `ground_instance`, `set_instance_appearance`, `explode`, `replace_part`)
+/// and new mate kinds (gear, rack, cam). An older reader would silently drop
+/// a system mate, a grounding, an exploded-view offset or a part refresh.
+pub const DOCUMENT_VERSION: u32 = 9;
 
 pub type DocId = u64;
 pub type EntityId = u64;
@@ -631,6 +636,33 @@ pub enum Command {
         part: DocumentSnapshot,
     },
 
+    /// Re-sync an embedded part from a newer source (M28): read a `.wcad`
+    /// file or another open document and record a [`Command::ReplacePart`]
+    /// step. Every existing instance of the part is rebuilt in place: member
+    /// entity ids are reused where the member still exists, member transforms
+    /// and per-instance parameter overrides are kept, and connectors stay in
+    /// instance-local coordinates. The assembly remains self-contained.
+    RefreshPart {
+        doc: DocId,
+        /// The registered part to refresh.
+        name: String,
+        /// A `.wcad` file the *server* reads; absolute paths avoid surprises.
+        #[serde(default)]
+        path: Option<String>,
+        /// Snapshot this open document as the new part.
+        #[serde(default)]
+        from: Option<DocId>,
+    },
+
+    /// Replace a part definition and rebuild its instances. This is the
+    /// program step `refresh_part` records; agents normally use
+    /// `refresh_part`.
+    ReplacePart {
+        doc: DocId,
+        name: String,
+        part: DocumentSnapshot,
+    },
+
     /// Place a part in the assembly. Every printable solid of the part
     /// becomes an ordinary entity in this document, named
     /// `"<instance>.<member>"`, with `Shape::PartMember` linking it back to
@@ -656,6 +688,38 @@ pub enum Command {
         /// over the *assembly* parameters (resolved before the part replays).
         #[serde(default)]
         parameters: Option<std::collections::BTreeMap<String, Scalar>>,
+        /// Display color for every member of this instance (M28). Overrides
+        /// the part's own colors; `set_instance_appearance` can change it later.
+        #[serde(default)]
+        color: Option<Rgba>,
+        /// Print material for every member of this instance (M28): a preset
+        /// name (`pla`, `petg`, ...). A custom material needs
+        /// `set_instance_appearance`, which can also carry density and price.
+        /// Overrides the part's assignments.
+        #[serde(default)]
+        material: Option<String>,
+    },
+
+    /// Change one instance's display color and/or print material (M28). The
+    /// override applies to every current and future member of the instance,
+    /// built from the instance itself, so a `refresh_part` keeps it. Use
+    /// `clear: true` to drop both overrides and fall back to the part.
+    SetInstanceAppearance {
+        doc: DocId,
+        instance: u64,
+        #[serde(default)]
+        color: Option<Rgba>,
+        /// Material preset or custom name (see `set_material`).
+        #[serde(default)]
+        material: Option<String>,
+        /// Override density/price for a custom material name.
+        #[serde(default)]
+        density_g_cm3: Option<f64>,
+        #[serde(default)]
+        cost_per_kg: Option<f64>,
+        /// Remove the instance's color and material overrides.
+        #[serde(default)]
+        clear: bool,
     },
 
     /// Add a named connector to an instance: a point (and optional axis) in
@@ -686,6 +750,25 @@ pub enum Command {
         scale: Option<Scalar>,
     },
 
+    /// Lay instances out for an exploded view (M28): order the selected
+    /// instances by their current position along `direction`, then offset
+    /// them so consecutive instances are `distance` mm apart, centered on the
+    /// original group. A modeling command, so it replays after the mates and
+    /// undoes in one step; suppress the step to return to the assembled view.
+    Explode {
+        doc: DocId,
+        /// Gap between consecutive instances along `direction` (mm, default
+        /// 25). May be an expression.
+        #[serde(default)]
+        distance: Option<Scalar>,
+        /// Explode axis (default +Z). Non-zero.
+        #[serde(default)]
+        direction: Option<[f64; 3]>,
+        /// Instances to explode. Omit for every placed instance.
+        #[serde(default)]
+        instances: Option<Vec<u64>>,
+    },
+
     /// Constrain instance `b` to instance `a` through two connectors, then
     /// move `b` (and all its members) to satisfy the mate. Mates are solved
     /// sequentially in program order; each one is a rigid motion of `b`.
@@ -708,6 +791,83 @@ pub enum Command {
         /// Distance (mm) for `distance`, degrees for `angle`.
         #[serde(default)]
         offset: Option<Scalar>,
+    },
+
+    /// Register a mate with the assembly's **system** solver (M28). Unlike
+    /// [`Command::Mate`], this stores a constraint and solves the whole mate
+    /// set together, so several mates on one body are consistent and the
+    /// result reports remaining degrees of freedom and conflicts. Bodies that
+    /// are grounded, or that appear only as the fixed side of a mate, stay
+    /// put; the others move. With no datum and no explicit grounding, the
+    /// lowest participating instance id is the base.
+    ///
+    /// Kinds:
+    /// * `coincident`, `distance`, `parallel`, `angle` — as `mate`, but
+    ///   `parallel` and `angle` constrain orientation only.
+    /// * `gear` — the two axes stay parallel and B's rotation about its axis
+    ///   is `ratio` times A's rotation (negative for an external mesh), both
+    ///   measured from the pose when the mate was added.
+    /// * `rack` — A's rotation drives B's translation along B's connector
+    ///   axis: travel = `pitch_radius` × angle. The axes stay perpendicular.
+    /// * `cam` — A's rotation drives B's translation along B's connector axis
+    ///   by the `profile` lift table (degrees → mm, periodic, linear), plus
+    ///   `offset`. The axes stay perpendicular.
+    ///
+    /// Drive angles are measured in (-180°, 180°] from the registration pose,
+    /// so pose the mechanism inside that range before solving.
+    AddMate {
+        doc: DocId,
+        kind: MateKind,
+        a: MateRef,
+        b: MateRef,
+        /// Distance (mm), angle (degrees), or the cam's base lift (mm).
+        #[serde(default)]
+        offset: Option<Scalar>,
+        /// Gear: B's rotation per A's rotation (default -1).
+        #[serde(default)]
+        ratio: Option<Scalar>,
+        /// Rack: pinion pitch radius in mm (required for `rack`).
+        #[serde(default)]
+        pitch_radius: Option<Scalar>,
+        /// Cam: `[[angle_deg, lift_mm], ...]`, at least two rows, sorted by
+        /// angle; the table wraps at 360°.
+        #[serde(default)]
+        profile: Option<Vec<[f64; 2]>>,
+    },
+
+    /// Re-solve every system mate registered by `add_mate` and move the free
+    /// instances. A modeling command: the solve replays in program order, so
+    /// a parameter change reproduces it. Reports DOF, per-mate errors and
+    /// conflicts (mates that cannot all be satisfied together).
+    SolveMates {
+        doc: DocId,
+        /// Solver iteration cap (default 200).
+        #[serde(default)]
+        max_iterations: Option<usize>,
+        /// Position tolerance in mm (default 1e-4).
+        #[serde(default)]
+        tolerance_mm: Option<f64>,
+        /// Angular tolerance in degrees (default 1e-3).
+        #[serde(default)]
+        tolerance_deg: Option<f64>,
+    },
+
+    /// Inspect the system mate set without moving anything (M28): each
+    /// mate's current errors, the remaining degrees of freedom, grounded and
+    /// free instances, and conflicts. A session query — no state change.
+    GetMates { doc: DocId },
+
+    /// Pin an instance in place for the system mate solver, or release it.
+    /// By default an instance used only as the fixed side of a mate is
+    /// grounded; this command overrides that choice. A system with no datum
+    /// reference still grounds its lowest participating instance id, so the
+    /// set cannot float; that fallback applies after this override.
+    GroundInstance {
+        doc: DocId,
+        instance: u64,
+        /// `true` pins the instance (the default), `false` releases it.
+        #[serde(default = "default_true")]
+        grounded: bool,
     },
 
     /// Bill of materials: one row per part used in the assembly, with the
@@ -1986,10 +2146,22 @@ impl Command {
             Command::GetScene { doc } => CommandMeta::query("get_scene", Some(*doc)),
             Command::ImportPart { doc, .. } => CommandMeta::session("import_part", Some(*doc)),
             Command::AddPart { doc, .. } => CommandMeta::modeling("add_part", *doc),
+            Command::RefreshPart { doc, .. } => CommandMeta::session("refresh_part", Some(*doc)),
+            Command::ReplacePart { doc, .. } => CommandMeta::modeling("replace_part", *doc),
             Command::AddInstance { doc, .. } => CommandMeta::modeling("add_instance", *doc),
+            Command::SetInstanceAppearance { doc, .. } => {
+                CommandMeta::modeling("set_instance_appearance", *doc)
+            },
             Command::AddConnector { doc, .. } => CommandMeta::modeling("add_connector", *doc),
             Command::MoveInstance { doc, .. } => CommandMeta::modeling("move_instance", *doc),
+            Command::Explode { doc, .. } => CommandMeta::modeling("explode", *doc),
             Command::Mate { doc, .. } => CommandMeta::modeling("mate", *doc),
+            Command::AddMate { doc, .. } => CommandMeta::modeling("add_mate", *doc),
+            Command::SolveMates { doc, .. } => CommandMeta::modeling("solve_mates", *doc),
+            Command::GetMates { doc } => CommandMeta::query("get_mates", Some(*doc)),
+            Command::GroundInstance { doc, .. } => {
+                CommandMeta::modeling("ground_instance", *doc)
+            },
             Command::BillOfMaterials { doc } => {
                 CommandMeta::query("bill_of_materials", Some(*doc))
             },
@@ -2158,10 +2330,18 @@ impl Command {
             | Command::GetScene { doc: d }
             | Command::ImportPart { doc: d, .. }
             | Command::AddPart { doc: d, .. }
+            | Command::RefreshPart { doc: d, .. }
+            | Command::ReplacePart { doc: d, .. }
             | Command::AddInstance { doc: d, .. }
+            | Command::SetInstanceAppearance { doc: d, .. }
             | Command::AddConnector { doc: d, .. }
             | Command::MoveInstance { doc: d, .. }
+            | Command::Explode { doc: d, .. }
             | Command::Mate { doc: d, .. }
+            | Command::AddMate { doc: d, .. }
+            | Command::SolveMates { doc: d, .. }
+            | Command::GetMates { doc: d }
+            | Command::GroundInstance { doc: d, .. }
             | Command::BillOfMaterials { doc: d }
             | Command::CheckInterference { doc: d, .. }
             | Command::ExportDrawing { doc: d, .. }
@@ -3402,6 +3582,13 @@ pub enum MateKind {
     Distance,
     Parallel,
     Angle,
+    /// System mate only: parallel axes with B's rotation coupled to A's.
+    Gear,
+    /// System mate only: A's rotation drives B's translation.
+    Rack,
+    /// System mate only: A's rotation drives B's translation through a lift
+    /// table.
+    Cam,
 }
 
 impl MateKind {
@@ -3411,7 +3598,15 @@ impl MateKind {
             Self::Distance => "distance",
             Self::Parallel => "parallel",
             Self::Angle => "angle",
+            Self::Gear => "gear",
+            Self::Rack => "rack",
+            Self::Cam => "cam",
         }
+    }
+
+    /// True for the motion-coupling kinds that only `add_mate` accepts.
+    pub fn is_drive(&self) -> bool {
+        matches!(self, Self::Gear | Self::Rack | Self::Cam)
     }
 }
 
@@ -3435,6 +3630,90 @@ pub struct MateRef {
     /// its origin and normal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub datum: Option<String>,
+}
+
+/// One registered system mate and its current errors (M28).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MateInfo {
+    /// 0-based registration order.
+    pub index: usize,
+    pub kind: MateKind,
+    /// `instance.connector`, or the datum name for the fixed side.
+    pub a: String,
+    /// `instance.connector`.
+    pub b: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub a_instance: Option<u64>,
+    pub b_instance: u64,
+    pub offset: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_radius: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profile: Vec<[f64; 2]>,
+    /// Point/plane/rack/cam displacement error in mm (0 for pure
+    /// orientation mates).
+    pub position_error_mm: f64,
+    /// Axis alignment, angle or gear-coupling error in degrees (0 for pure
+    /// translation mates).
+    pub angle_error_deg: f64,
+    /// Both errors are within the solve tolerances.
+    pub satisfied: bool,
+}
+
+/// One participating instance's remaining freedom (M28).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstanceDof {
+    pub instance: u64,
+    pub name: String,
+    /// 6 minus the number of constrained freedoms (0 when grounded).
+    pub dof: i64,
+    pub grounded: bool,
+}
+
+/// A placement change made by the solver or an exploded view (M28).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstanceMove {
+    pub instance: u64,
+    pub name: String,
+    pub from: Vec3,
+    pub to: Vec3,
+    pub from_rotation_deg: Vec3,
+    pub to_rotation_deg: Vec3,
+}
+
+/// Result of `add_mate`, `solve_mates` or `get_mates` (M28): the mate set,
+/// remaining degrees of freedom, errors and conflicts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MateSystemReport {
+    pub doc: DocId,
+    /// Every registered mate is satisfied within tolerance.
+    pub solved: bool,
+    /// Remaining degrees of freedom over the movable participating instances.
+    pub dof: i64,
+    /// Scalar constraint equations in the system (before rank reduction).
+    pub equations: usize,
+    /// Solver iterations used (0 for `get_mates`).
+    pub iterations: usize,
+    pub tolerance_mm: f64,
+    pub tolerance_deg: f64,
+    /// Instances the solver holds fixed.
+    #[serde(default)]
+    pub grounded: Vec<String>,
+    /// Participating instances and their remaining freedom.
+    #[serde(default)]
+    pub instances: Vec<InstanceDof>,
+    /// Placed instances no system mate mentions.
+    #[serde(default)]
+    pub free: Vec<String>,
+    pub mates: Vec<MateInfo>,
+    /// Indexes into `mates` that could not be satisfied.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<usize>,
+    /// Instances the solve actually moved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<InstanceMove>,
 }
 
 /// A drawing sheet format. Both reuse the existing deterministic 2D writers.
@@ -3532,8 +3811,17 @@ pub struct BomRow {
     pub quantity: u32,
     /// Member entities currently present.
     pub entities: usize,
-    /// Total signed world volume of the present members (mm³).
+    /// Total world volume of the present members (mm³).
     pub volume: f64,
+    /// Total world-space surface area of the present members (mm²).
+    #[serde(default)]
+    pub surface_area: f64,
+    /// Volume-weighted centroid of the present members, when they have volume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centroid: Option<Vec3>,
+    /// Mass-weighted center of mass, when every member has a density.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center_of_mass: Option<Vec3>,
     /// Material name when every member uses the same one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
@@ -3544,6 +3832,10 @@ pub struct BomRow {
     pub mass_g: f64,
     /// Cost in the BOM currency; zero for unassigned members.
     pub cost: f64,
+    /// Inertia tensor about `center_of_mass` in g·mm², when every member has
+    /// a density.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inertia: Option<[[f64; 3]; 3]>,
     /// Instance names, in creation order.
     pub instances: Vec<String>,
 }
@@ -3729,6 +4021,42 @@ pub enum CommandResult {
     },
     ConnectorAdded { doc: DocId, instance: u64, name: String },
     InstanceMoved { doc: DocId, instance: u64 },
+    /// An instance's color/material override changed (M28).
+    InstanceAppearanceSet {
+        doc: DocId,
+        instance: u64,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<Rgba>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        material: Option<MaterialSpec>,
+        /// Member entities carrying the override.
+        entities: Vec<EntityId>,
+    },
+    /// An instance was pinned/released for the system mate solver (M28).
+    InstanceGrounded { doc: DocId, instance: u64, name: String, grounded: bool },
+    /// An embedded part was refreshed and its instances rebuilt (M28).
+    PartRefreshed {
+        doc: DocId,
+        name: String,
+        /// Instances of the part that were rebuilt.
+        instances: usize,
+        /// Member solids after the refresh.
+        members: usize,
+        added: Vec<EntityId>,
+        removed: Vec<EntityId>,
+    },
+    /// An exploded view was applied (M28).
+    Exploded {
+        doc: DocId,
+        direction: Vec3,
+        distance: f64,
+        moves: Vec<InstanceMove>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bbox: Option<Bbox>,
+    },
+    /// The system mate set was solved or inspected (M28).
+    MatesReported(MateSystemReport),
     /// A mate was solved by moving instance `b` (see [`Command::Mate`]).
     MateSolved {
         doc: DocId,
@@ -3747,12 +4075,19 @@ pub enum CommandResult {
     Bom {
         doc: DocId,
         rows: Vec<BomRow>,
+        /// Sum of `rows.volume` (mm³).
+        total_volume: f64,
+        /// Sum of `rows.surface_area` (mm²).
+        total_surface_area: f64,
         /// Sum of `rows.mass_g`.
         total_mass_g: f64,
         /// Sum of `rows.cost`.
         total_cost: f64,
         /// Currency code for cost values (USD).
         currency: String,
+        /// Mass-properties roll-up of every member in the BOM (M28), using
+        /// the same density rules as `mass_properties`.
+        assembly: AssemblyMassProperties,
     },
     /// Interference report (see [`Command::CheckInterference`]). `ok` is true
     /// when no pair overlapped above the tolerance. `checked` counts the pairs

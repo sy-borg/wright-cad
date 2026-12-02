@@ -1364,6 +1364,8 @@ class Wright:
         rotation_deg: tuple[float | str, float | str, float | str] | None = None,
         scale: float | str | None = None,
         parameters: dict[str, float | str] | None = None,
+        color: tuple[float, float, float, float] | None = None,
+        material: str | None = None,
     ) -> dict[str, Any]:
         """Place a part. Every printable solid becomes an entity named
         ``"<instance>.<member>"`` and moves with the instance.
@@ -1371,6 +1373,9 @@ class Wright:
         ``parameters`` overrides the part's saved parameter values for this
         instance only (values may be expressions over the assembly's
         parameters). The part is replayed privately; sketches are not copied.
+        ``color`` and ``material`` (M28) finish every member of this instance;
+        ``material`` is a preset name (a custom density/price needs
+        :meth:`set_instance_appearance`).
         """
         return self._request(
             "add_instance",
@@ -1381,6 +1386,8 @@ class Wright:
             rotation_deg=rotation_deg,
             scale=scale,
             parameters=parameters,
+            color=color,
+            material=material,
         )
 
     def add_connector(
@@ -1441,19 +1448,154 @@ class Wright:
         (same, with a gap along a's axis), ``parallel`` (axes aligned, no
         translation) and ``angle`` (points together, b's axis at ``offset``
         degrees from a's).
+
+        This is the one-shot joint: it moves B immediately. For several
+        constraints on the same body, or for gear/rack/cam relations, use
+        :meth:`add_mate` + :meth:`solve_mates`, which solve the whole set and
+        report DOF and conflicts.
         """
         return self._request(
             "mate", doc=doc, kind=kind,
             a=self._mate_ref(a), b=self._mate_ref(b), offset=offset,
         )
 
-    def bill_of_materials(self, doc: int) -> list[dict[str, Any]]:
+    def add_mate(
+        self,
+        doc: int,
+        kind: str,
+        a: Any,
+        b: Any,
+        offset: float | str | None = None,
+        ratio: float | str | None = None,
+        pitch_radius: float | str | None = None,
+        profile: list[tuple[float, float]] | None = None,
+    ) -> dict[str, Any]:
+        """Register a **system** mate and solve the whole mate set (M28).
+
+        Kinds are ``coincident``, ``distance``, ``parallel``, ``angle`` plus
+        the motion relations ``gear`` (B's rotation = ``ratio`` × A's; negative
+        for an external mesh), ``rack`` (A's rotation × ``pitch_radius`` moves
+        B along its connector axis) and ``cam`` (A's rotation indexes the
+        ``profile`` lift table, degrees → mm, periodic). Instances used only
+        as the fixed side are grounded; :meth:`ground_instance` overrides it.
+
+        Returns the solve report: ``solved``, ``dof``, per-instance remaining
+        freedom, per-mate position/angle errors, ``conflicts`` and ``moves``.
+        """
+        return self._request(
+            "add_mate", doc=doc, kind=kind,
+            a=self._mate_ref(a), b=self._mate_ref(b),
+            offset=offset, ratio=ratio, pitch_radius=pitch_radius,
+            profile=profile,
+        )
+
+    def solve_mates(
+        self,
+        doc: int,
+        max_iterations: int | None = None,
+        tolerance_mm: float | None = None,
+        tolerance_deg: float | None = None,
+    ) -> dict[str, Any]:
+        """Re-solve every system mate and move the free instances (M28).
+
+        Use it after :meth:`move_instance` or a direct placement change. The
+        solve is a program step, so it replays after a parameter change.
+        Returns the same report as :meth:`add_mate`.
+        """
+        return self._request(
+            "solve_mates", doc=doc, max_iterations=max_iterations,
+            tolerance_mm=tolerance_mm, tolerance_deg=tolerance_deg,
+        )
+
+    def get_mates(self, doc: int) -> dict[str, Any]:
+        """Inspect the system mate set without moving anything (M28):
+        remaining DOF, grounded/free instances, per-mate errors and conflicts.
+        A session query."""
+        return self._request("get_mates", doc=doc)
+
+    def ground_instance(self, doc: int, instance: int, grounded: bool = True) -> dict[str, Any]:
+        """Pin or release an instance for the system mate solver (M28).
+
+        By default an instance that only appears as a mate's fixed side is
+        grounded. ``grounded=False`` explicitly frees it (a system with no
+        world anchor still grounds its lowest instance id).
+        """
+        return self._request(
+            "ground_instance", doc=doc, instance=instance, grounded=grounded
+        )
+
+    def set_instance_appearance(
+        self,
+        doc: int,
+        instance: int,
+        color: tuple[float, float, float, float] | None = None,
+        material: str | None = None,
+        density_g_cm3: float | None = None,
+        cost_per_kg: float | None = None,
+        clear: bool = False,
+    ) -> dict[str, Any]:
+        """Set one instance's display color and/or print material (M28).
+
+        The override applies to every current and future member of the
+        instance, so it survives :meth:`refresh_part`. ``material`` is a preset
+        name (``pla``, ``petg``, …) or a custom name with ``density_g_cm3`` and
+        ``cost_per_kg``. ``clear=True`` drops both overrides and falls back to
+        the part's own finish.
+        """
+        return self._request(
+            "set_instance_appearance", doc=doc, instance=instance,
+            color=color, material=material, density_g_cm3=density_g_cm3,
+            cost_per_kg=cost_per_kg, clear=clear,
+        )
+
+    def explode(
+        self,
+        doc: int,
+        distance: float | str | None = None,
+        direction: tuple[float, float, float] | None = None,
+        instances: list[int] | None = None,
+    ) -> dict[str, Any]:
+        """Spread instances into an exploded view (M28).
+
+        Orders the selected instances along ``direction`` (default +Z) and
+        places their centers ``distance`` mm apart (default 25), keeping the
+        group center. A modeling step, so it replays and undoes in one action;
+        render or export a drawing afterwards. Suppress the step to return to
+        the assembled view.
+        """
+        return self._request(
+            "explode", doc=doc, distance=distance, direction=direction,
+            instances=instances,
+        )
+
+    def refresh_part(
+        self,
+        doc: int,
+        name: str,
+        path: str | None = None,
+        from_doc: int | None = None,
+    ) -> dict[str, Any]:
+        """Re-sync an embedded part from a newer source (M28).
+
+        Give ``path`` to a ``.wcad`` file or ``from_doc`` for an open document.
+        Every existing instance of the part is rebuilt in place: member entity
+        ids are reused by source solid, instance placements, parameter
+        overrides, connectors and appearance overrides are kept. The assembly
+        stays self-contained.
+        """
+        return self._request(
+            "refresh_part", doc=doc, name=name, path=path, **{"from": from_doc}
+        )
+
+    def bill_of_materials(self, doc: int, full: bool = False) -> Any:
         """One row per part: item number, quantity, current members, total
-        world volume, material(s), mass in grams and cost. Rows with a
-        ``set_material`` assignment carry mass and cost; the server also
-        returns document totals (the client method returns the rows). A
-        session query — changes no state."""
-        return self._request("bill_of_materials", doc=doc)["rows"]
+        world volume, surface area, centroid/center of mass, materials, mass in
+        grams, cost and inertia. Rows with a ``set_material`` or
+        ``set_instance_appearance`` assignment carry mass and cost; ``full=True``
+        returns the whole report including the assembly mass-properties
+        roll-up. A session query — changes no state."""
+        result = self._request("bill_of_materials", doc=doc)
+        return result if full else result["rows"]
 
     def check_interference(
         self,

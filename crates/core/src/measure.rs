@@ -673,18 +673,18 @@ fn validate_density(density: f64) -> Result<()> {
 
 // --- mass properties ------------------------------------------------------------
 
-struct MeshProperties {
-    volume: f64,
-    surface_area: f64,
-    centroid: Vec3,
-    bbox: Bbox,
-    tris: usize,
+pub(crate) struct MeshProperties {
+    pub(crate) volume: f64,
+    pub(crate) surface_area: f64,
+    pub(crate) centroid: Vec3,
+    pub(crate) bbox: Bbox,
+    pub(crate) tris: usize,
     /// Inertia about the centroid for density 1 g/mm³, in mm⁵ (multiply by
     /// density/1000 to get g·mm²).
-    inertia_unit: [[f64; 3]; 3],
+    pub(crate) inertia_unit: [[f64; 3]; 3],
 }
 
-fn mesh_mass_properties(mesh: &Mesh) -> MeshProperties {
+pub(crate) fn mesh_mass_properties(mesh: &Mesh) -> MeshProperties {
     let tris = mesh.indices.len() / 3;
     let bbox = bbox_of(mesh);
     let mut volume = 0.0;
@@ -771,7 +771,7 @@ fn mesh_mass_properties(mesh: &Mesh) -> MeshProperties {
     }
 }
 
-fn assemble(solids: &[SolidMassProperties]) -> AssemblyMassProperties {
+pub(crate) fn assemble(solids: &[SolidMassProperties]) -> AssemblyMassProperties {
     let mut volume = 0.0;
     let mut surface_area = 0.0;
     let mut lo = [f64::MAX; 3];
@@ -858,7 +858,7 @@ fn assemble(solids: &[SolidMassProperties]) -> AssemblyMassProperties {
     }
 }
 
-fn scale_tensor(t: [[f64; 3]; 3], factor: f64) -> [[f64; 3]; 3] {
+pub(crate) fn scale_tensor(t: [[f64; 3]; 3], factor: f64) -> [[f64; 3]; 3] {
     let mut out = t;
     for row in &mut out {
         for value in row {

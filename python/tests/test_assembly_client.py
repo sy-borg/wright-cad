@@ -70,6 +70,51 @@ class AssemblyClientTests(unittest.TestCase):
         )
         self.assertEqual(params["scale"], 2)
 
+    def test_add_mate_uses_the_shared_ref_sugar(self) -> None:
+        self.cad.add_mate(
+            3,
+            "gear",
+            (1, "axis"),
+            {"instance": 2, "connector": "axis"},
+            ratio=-3,
+        )
+        msg = self.last()
+        self.assertEqual(msg["method"], "add_mate")
+        params = msg["params"]
+        self.assertEqual(params["kind"], "gear")
+        self.assertEqual(params["a"], {"instance": 1, "connector": "axis"})
+        self.assertEqual(params["b"], {"instance": 2, "connector": "axis"})
+        self.assertEqual(params["ratio"], -3)
+        self.assertIsNone(params["pitch_radius"])
+        self.assertIsNone(params["profile"])
+
+    def test_add_instance_carries_color_and_material(self) -> None:
+        self.cad.add_instance(
+            2,
+            "plate",
+            "base",
+            color=(1, 0, 0, 1),
+            material="petg",
+        )
+        params = self.last()["params"]
+        self.assertEqual(params["color"], [1, 0, 0, 1])
+        self.assertEqual(params["material"], "petg")
+
+    def test_refresh_part_uses_the_reserved_from_key(self) -> None:
+        self.cad.refresh_part(2, "plate", from_doc=1)
+        msg = self.last()
+        self.assertEqual(msg["method"], "refresh_part")
+        self.assertEqual(msg["params"]["name"], "plate")
+        self.assertEqual(msg["params"]["from"], 1)
+        self.assertIsNone(msg["params"]["path"])
+
+    def test_explode_forwards_the_layout(self) -> None:
+        self.cad.explode(2, distance=30, direction=(0, 0, 1), instances=[1, 2])
+        params = self.last()["params"]
+        self.assertEqual(params["distance"], 30)
+        self.assertEqual(params["direction"], [0, 0, 1])
+        self.assertEqual(params["instances"], [1, 2])
+
 
 if __name__ == "__main__":
     unittest.main()

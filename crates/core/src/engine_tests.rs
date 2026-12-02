@@ -3038,7 +3038,7 @@ fn save_is_byte_stable_across_reopen() {
 
     let text = String::from_utf8(first).unwrap();
     assert!(text.contains("\"format\": \"wright-document\""));
-    assert!(text.contains("\"version\": 8"));
+    assert!(text.contains("\"version\": 9"));
     assert!(text.contains("print('hi')"), "the embedded source is preserved");
     // The file is the program, not the geometry.
     assert!(!text.contains("\"mesh\""));
@@ -4112,6 +4112,8 @@ fn set_material_feeds_bom_mass_and_cost() {
         rotation_deg: None,
         scale: None,
         parameters: None,
+        color: None,
+        material: None,
     })
     .unwrap();
     match e.execute(Command::BillOfMaterials { doc: 1 }).unwrap() {
@@ -5353,6 +5355,8 @@ fn instance_override_change_matches_a_cold_replay() {
             rotation_deg: None,
             scale: None,
             parameters: Some(BTreeMap::from([("w".to_string(), num(10.0))])),
+            color: None,
+            material: None,
         })
         .unwrap()
     {

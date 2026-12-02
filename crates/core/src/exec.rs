@@ -71,10 +71,16 @@ pub(crate) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
         | Command::CircularPattern { .. }
         | Command::Mirror { .. } => features::exec(d, command),
         Command::AddPart { .. }
+        | Command::ReplacePart { .. }
         | Command::AddInstance { .. }
+        | Command::SetInstanceAppearance { .. }
         | Command::AddConnector { .. }
         | Command::MoveInstance { .. }
-        | Command::Mate { .. } => assembly::exec(d, command),
+        | Command::Explode { .. }
+        | Command::Mate { .. }
+        | Command::AddMate { .. }
+        | Command::SolveMates { .. }
+        | Command::GroundInstance { .. } => assembly::exec(d, command),
         _ => Err(Error::Invalid("not a modeling command".into())),
     }
 }

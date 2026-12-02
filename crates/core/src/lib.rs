@@ -21,8 +21,10 @@
 //! `document` owns the program, its replay and the saved snapshot;
 //! `engine` is the session command surface; `exec` dispatches modeling
 //! commands by family; `modeling`, `sketch_ops` and `queries` hold the
-//! helpers those commands share. `vecmath` and `meshutil` hold the shared
-//! vector operations and welded-triangle/bounds helpers. The internal
+//! helpers those commands share; `assembly_solve` is the system mate solver.
+//! `vecmath` and `meshutil` hold the shared vector operations and
+//! welded-triangle/bounds helpers, and `linalg` the dense solver plumbing
+//! shared by the sketch and assembly solvers. The internal
 //! modules are private and re-exported here, so [`Engine`], [`Document`] and
 //! [`Command`](wright_protocol::Command) keep their paths.
 
@@ -72,7 +74,9 @@ pub mod vecmath;
 mod document;
 mod engine;
 mod exec;
+mod linalg;
 mod modeling;
+mod assembly_solve;
 mod queries;
 mod rebuild;
 mod sketch_ops;

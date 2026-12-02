@@ -13,22 +13,27 @@
 //! instance rewrites the members' transforms; their meshes stay local, so
 //! fillets and booleans keep working on them like any other solid.
 //!
-//! **Mates** are sequential, not a global constraint solver: each mate is a
-//! rigid motion of instance `b` that puts its connector point (and axis) on
-//! instance `a`'s. That is enough for the common assembly joints — a screw
-//! into a hole, a plate on a spacer — and it is deterministic and replayable.
+//! **Mates** have two modes. [`mate`] is one rigid motion of instance `b`
+//! that puts its connector point (and axis) on instance `a`'s. That is enough
+//! for the common assembly joints — a screw into a hole, a plate on a spacer —
+//! and it is deterministic and replayable. The system solver in
+//! [`crate::assembly_solve`] (`add_mate`/`solve_mates`) registers constraints
+//! and fits the whole set at once, reporting degrees of freedom and conflicts;
+//! it is the mode to use when one body carries several constraints or when a
+//! gear/rack/cam relation couples two bodies.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::{
-    Bbox, BomRow, BooleanOp, CommandResult, DocId, DocumentSnapshot, EntityId, InterferenceHit,
-    MateKind, MateRef, Mesh, Scalar, Vec3, DOCUMENT_FORMAT, DOCUMENT_VERSION,
+    AssemblyMassProperties, Bbox, BomRow, BooleanOp, CommandResult, DocId, DocumentSnapshot,
+    EntityId, InterferenceHit, InstanceMove, MateKind, MateRef, MaterialSpec, Mesh, Rgba, Scalar,
+    SolidMassProperties, Vec3, DOCUMENT_FORMAT, DOCUMENT_VERSION,
 };
 
 use crate::mat4;
 use crate::meshutil::bbox_of;
 use crate::vecmath::{cross, try_normalize};
-use crate::{rebuild, Document, Error, Result, Shape};
+use crate::{measure, print, rebuild, Document, Error, Result, Shape};
 
 /// A registered part: its embedded document plus precomputed facts used in
 /// results and BOM rows.
@@ -74,6 +79,13 @@ pub struct Instance {
     pub parameters: BTreeMap<String, f64>,
     pub members: Vec<Member>,
     pub connectors: BTreeMap<String, Connector>,
+    /// Display color override for every member (M28).
+    pub color: Option<Rgba>,
+    /// Print material override for every member (M28).
+    pub material: Option<MaterialSpec>,
+    /// Explicit grounding choice for the system mate solver; `None` means the
+    /// default rule (fixed-side instances are grounded).
+    pub ground_override: Option<bool>,
 }
 
 impl Instance {
@@ -131,9 +143,22 @@ pub fn register_part(
         )));
     }
 
-    // Replay once now: a broken part file should fail at import, not at the
-    // first instance. The private document id is 1, which is what the
-    // snapshot's commands were normalized to.
+    let part = part_definition(name, snapshot)?;
+    d.parts_mut().insert(name.to_string(), part);
+    Ok(CommandResult::PartDefined {
+        doc,
+        name: name.to_string(),
+        solids: d.parts()[name].solids,
+        parameters: d.parts()[name].parameters,
+    })
+}
+
+/// Replay a part snapshot once and build its definition.
+///
+/// A broken part file should fail at import (or refresh), not at the first
+/// instance. The private document id is 1, which is what the snapshot's
+/// commands were normalized to.
+fn part_definition(name: &str, snapshot: DocumentSnapshot) -> Result<Part> {
     let private = Document::from_snapshot(snapshot.clone(), 1, snapshot.name.clone())?;
     let solids = private
         .entities()
@@ -146,20 +171,12 @@ pub fn register_part(
              extrude/revolve the part before importing it)"
         )));
     }
-
-    let part = Part {
+    Ok(Part {
         name: name.to_string(),
         description: snapshot.name.clone(),
         solids,
         parameters: snapshot.parameters.len(),
         snapshot,
-    };
-    d.parts_mut().insert(name.to_string(), part);
-    Ok(CommandResult::PartDefined {
-        doc,
-        name: name.to_string(),
-        solids,
-        parameters: d.parts()[name].parameters,
     })
 }
 
@@ -221,6 +238,8 @@ pub fn add_instance(
     rotation_deg: Option<&wright_protocol::SVec3>,
     scale: Option<&Scalar>,
     parameters: Option<&BTreeMap<String, Scalar>>,
+    color: Option<Rgba>,
+    material: Option<&str>,
 ) -> Result<CommandResult> {
     let name = name.trim();
     if name.is_empty() {
@@ -266,6 +285,10 @@ pub fn add_instance(
     }
 
     let private = build_part(&part, &overrides)?;
+    let material = match material {
+        Some(name) => Some(print::resolve_material(name, None, None)?),
+        None => None,
+    };
     let instance_id = d.next_instance();
     let mut instance = Instance {
         id: instance_id,
@@ -277,6 +300,9 @@ pub fn add_instance(
         parameters: overrides.clone(),
         members: Vec::new(),
         connectors: BTreeMap::new(),
+        color,
+        material: material.clone(),
+        ground_override: None,
     };
 
     let solids: Vec<(
@@ -307,7 +333,7 @@ pub fn add_instance(
         .collect();
 
     let mut entities = Vec::with_capacity(solids.len());
-    for (source, lt, lr, ls, member_name, color, mesh, material) in solids {
+    for (source, lt, lr, ls, member_name, part_color, mesh, part_material) in solids {
         let member = Member {
             entity: 0, // filled below
             source,
@@ -329,12 +355,12 @@ pub fn add_instance(
             translation: t,
             rotation_deg: r,
             scale: s,
-            color,
+            color: color.unwrap_or(part_color),
             geom_key: key,
         };
         d.entities_mut().insert(id, entity);
-        if let Some(material) = material {
-            d.materials_mut().insert(id, material);
+        if let Some(spec) = material.clone().or(part_material) {
+            d.materials_mut().insert(id, spec);
         }
         instance.members.push(Member {
             entity: id,
@@ -452,6 +478,386 @@ pub fn move_instance(
     Ok(CommandResult::InstanceMoved { doc, instance })
 }
 
+/// Re-apply an instance's color/material overrides to its member entities,
+/// falling back to the part's own values. `base` is the privately replayed
+/// part document.
+fn apply_instance_appearance(d: &mut Document, inst: &Instance, base: &Document) {
+    for member in &inst.members {
+        let base_color = base
+            .entities()
+            .get(&member.source)
+            .map(|e| e.color)
+            .unwrap_or([0.7, 0.72, 0.75, 1.0]);
+        let base_material = base.materials().get(&member.source).cloned();
+        if let Some(e) = d.entities_mut().get_mut(&member.entity) {
+            e.color = inst.color.unwrap_or(base_color);
+        }
+        match inst.material.clone().or(base_material) {
+            Some(spec) => {
+                d.materials_mut().insert(member.entity, spec);
+            },
+            None => {
+                d.materials_mut().remove(&member.entity);
+            },
+        }
+    }
+}
+
+/// Set or clear one instance's display color and material (M28).
+pub fn set_instance_appearance(
+    d: &mut Document,
+    doc: DocId,
+    instance: u64,
+    color: Option<Rgba>,
+    material: Option<&str>,
+    density_g_cm3: Option<f64>,
+    cost_per_kg: Option<f64>,
+    clear: bool,
+) -> Result<CommandResult> {
+    if !clear && color.is_none() && material.is_none() {
+        return Err(Error::Invalid(
+            "set_instance_appearance needs `color` or `material` (or clear:true)".into(),
+        ));
+    }
+    let resolved = match material {
+        Some(name) => Some(print::resolve_material(name, density_g_cm3, cost_per_kg)?),
+        None => None,
+    };
+    let part = {
+        let inst = d.instances().get(&instance).ok_or_else(|| {
+            Error::Invalid(format!(
+                "unknown instance {instance} (hint: add_instance returns the id)"
+            ))
+        })?;
+        d.parts().get(&inst.part).cloned().ok_or_else(|| {
+            Error::Invalid(format!(
+                "instance '{}' belongs to part '{}', which is no longer defined",
+                inst.name, inst.part
+            ))
+        })?
+    };
+    let mut inst = d.instances().get(&instance).cloned().ok_or_else(|| {
+        Error::Invalid(format!(
+            "unknown instance {instance} (hint: add_instance returns the id)"
+        ))
+    })?;
+    let base = build_part(&part, &inst.parameters)?;
+    let entities: Vec<EntityId> = inst.members.iter().map(|m| m.entity).collect();
+    if clear {
+        inst.color = None;
+        inst.material = None;
+    } else {
+        if let Some(c) = color {
+            inst.color = Some(c);
+        }
+        if resolved.is_some() {
+            inst.material = resolved.clone();
+        }
+    }
+    apply_instance_appearance(d, &inst, &base);
+    let name = inst.name.clone();
+    let out_color = inst.color;
+    let out_material = inst.material.clone();
+    d.instances_mut().insert(instance, inst);
+    Ok(CommandResult::InstanceAppearanceSet {
+        doc,
+        instance,
+        name,
+        color: out_color,
+        material: out_material,
+        entities,
+    })
+}
+
+/// Pin or release an instance for the system mate solver (M28).
+pub fn ground_instance(
+    d: &mut Document,
+    doc: DocId,
+    instance: u64,
+    grounded: bool,
+) -> Result<CommandResult> {
+    let inst = d.instances_mut().get_mut(&instance).ok_or_else(|| {
+        Error::Invalid(format!(
+            "unknown instance {instance} (hint: add_instance returns the id)"
+        ))
+    })?;
+    inst.ground_override = Some(grounded);
+    Ok(CommandResult::InstanceGrounded {
+        doc,
+        instance,
+        name: inst.name.clone(),
+        grounded,
+    })
+}
+
+/// Apply an exploded-view layout: order the selected instances along
+/// `direction`, then space them `distance` mm apart, centered on the group.
+pub fn explode(
+    d: &mut Document,
+    doc: DocId,
+    distance: Option<&Scalar>,
+    direction: Option<&[f64; 3]>,
+    instances: Option<&[u64]>,
+) -> Result<CommandResult> {
+    let distance = match distance {
+        Some(v) => d.resolve(v)?,
+        None => 25.0,
+    };
+    if !distance.is_finite() || distance < 0.0 {
+        return Err(Error::Invalid("explode distance must be finite and >= 0".into()));
+    }
+    let direction = match direction {
+        Some(v) => try_normalize(*v, 1e-12).ok_or_else(|| {
+            Error::Invalid("explode direction must be a non-zero vector".into())
+        })?,
+        None => [0.0, 0.0, 1.0],
+    };
+    let ids: Vec<u64> = match instances {
+        Some(ids) => {
+            for id in ids {
+                if !d.instances().contains_key(id) {
+                    return Err(Error::Invalid(format!(
+                        "unknown instance {id} (hint: add_instance returns the id)"
+                    )));
+                }
+            }
+            ids.to_vec()
+        },
+        None => d.instances().keys().copied().collect(),
+    };
+    // Deduplicate while keeping the id order deterministic; the layout order
+    // is decided by the projection below.
+    let ids: Vec<u64> = ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+    if ids.is_empty() {
+        return Err(Error::Invalid(
+            "explode has no instances to lay out (hint: add_instance first)".into(),
+        ));
+    }
+
+    // Order by the visual center of each instance's members along `direction`,
+    // then place those centers evenly around the group's current center.
+    let mut ordered: Vec<(u64, f64, Vec3, Vec3)> = Vec::with_capacity(ids.len());
+    for id in &ids {
+        let inst = d.instances().get(id).expect("validated instance exists");
+        let mut lo = [f64::MAX; 3];
+        let mut hi = [f64::MIN; 3];
+        let mut any = false;
+        for member in &inst.members {
+            if let Some(e) = d.entities().get(&member.entity) {
+                let b = crate::world_bbox(&e.mesh, &e.transform());
+                for k in 0..3 {
+                    lo[k] = lo[k].min(b.min[k]);
+                    hi[k] = hi[k].max(b.max[k]);
+                }
+                any = true;
+            }
+        }
+        let center = if any {
+            [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5]
+        } else {
+            inst.translation
+        };
+        let projection = center[0] * direction[0]
+            + center[1] * direction[1]
+            + center[2] * direction[2];
+        ordered.push((*id, projection, inst.translation, center));
+    }
+    ordered.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+
+    let n = ordered.len() as f64;
+    let mut group_center = [0.0; 3];
+    for (_, _, _, center) in &ordered {
+        for k in 0..3 {
+            group_center[k] += center[k] / n;
+        }
+    }
+    let mut moves = Vec::with_capacity(ordered.len());
+    for (index, (id, _, from, center)) in ordered.iter().enumerate() {
+        let offset = (index as f64 - (n - 1.0) * 0.5) * distance;
+        let target = [
+            group_center[0] + direction[0] * offset,
+            group_center[1] + direction[1] * offset,
+            group_center[2] + direction[2] * offset,
+        ];
+        let to = [
+            from[0] + target[0] - center[0],
+            from[1] + target[1] - center[1],
+            from[2] + target[2] - center[2],
+        ];
+        if let Some(inst) = d.instances_mut().get_mut(id) {
+            inst.translation = to;
+            moves.push(InstanceMove {
+                instance: *id,
+                name: inst.name.clone(),
+                from: *from,
+                to,
+                from_rotation_deg: inst.rotation_deg,
+                to_rotation_deg: inst.rotation_deg,
+            });
+        }
+        place_instance(d, *id)?;
+    }
+
+    let mut lo = [f64::MAX; 3];
+    let mut hi = [f64::MIN; 3];
+    let mut any = false;
+    for id in &ids {
+        if let Some(inst) = d.instances().get(id) {
+            for member in &inst.members {
+                if let Some(e) = d.entities().get(&member.entity) {
+                    let b = crate::world_bbox(&e.mesh, &e.transform());
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(b.min[k]);
+                        hi[k] = hi[k].max(b.max[k]);
+                    }
+                    any = true;
+                }
+            }
+        }
+    }
+    Ok(CommandResult::Exploded {
+        doc,
+        direction,
+        distance,
+        moves,
+        bbox: any.then_some(Bbox { min: lo, max: hi }),
+    })
+}
+
+/// Re-sync an embedded part from a newer snapshot, rebuilding every instance
+/// in place. Member entity ids are reused by source solid so downstream steps
+/// keep addressing the same member.
+pub fn replace_part(
+    d: &mut Document,
+    doc: DocId,
+    name: &str,
+    snapshot: DocumentSnapshot,
+) -> Result<CommandResult> {
+    if !d.parts().contains_key(name) {
+        let valid: Vec<&str> = d.parts().keys().map(String::as_str).collect();
+        return Err(Error::Invalid(format!(
+            "no part '{name}' to refresh (defined: {})",
+            if valid.is_empty() { "none".to_string() } else { valid.join(", ") }
+        )));
+    }
+    if snapshot.format != DOCUMENT_FORMAT {
+        return Err(Error::Invalid(format!(
+            "part '{name}' is not a wright document (format: '{}')",
+            snapshot.format
+        )));
+    }
+    if snapshot.version > DOCUMENT_VERSION {
+        return Err(Error::Invalid(format!(
+            "part '{name}' is version {} but this build reads up to {DOCUMENT_VERSION} \
+             (hint: upgrade the server)",
+            snapshot.version
+        )));
+    }
+    let part = part_definition(name, snapshot)?;
+    d.parts_mut().insert(name.to_string(), part.clone());
+
+    let instance_ids: Vec<u64> = d
+        .instances()
+        .values()
+        .filter(|i| i.part == name)
+        .map(|i| i.id)
+        .collect();
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut members_total = 0usize;
+    for instance_id in &instance_ids {
+        let mut inst = d.instances().get(instance_id).cloned().expect("instance exists");
+        let base = build_part(&part, &inst.parameters)?;
+        let new_members: Vec<(EntityId, Vec3, Vec3, Vec3, String, Rgba, Mesh, Option<MaterialSpec>)> =
+            base.entities()
+                .values()
+                .filter(|e| !matches!(e.shape, Shape::Sketch { .. }))
+                .map(|e| {
+                    (
+                        e.id,
+                        e.translation,
+                        e.rotation_deg,
+                        e.scale,
+                        e.name.clone(),
+                        e.color,
+                        e.mesh.clone(),
+                        base.materials().get(&e.id).cloned(),
+                    )
+                })
+                .collect();
+
+        // Reuse entity ids by source solid; the rest are removed.
+        let mut pool: BTreeMap<EntityId, Member> =
+            inst.members.iter().map(|m| (m.source, *m)).collect();
+        let mut members = Vec::with_capacity(new_members.len());
+        for (source, lt, lr, ls, member_name, part_color, mesh, part_material) in new_members {
+            let member = match pool.remove(&source) {
+                Some(existing) => Member {
+                    source,
+                    local_translation: lt,
+                    local_rotation_deg: lr,
+                    local_scale: ls,
+                    entity: existing.entity,
+                },
+                None => {
+                    let id = d.next_entity();
+                    added.push(id);
+                    Member {
+                        entity: id,
+                        source,
+                        local_translation: lt,
+                        local_rotation_deg: lr,
+                        local_scale: ls,
+                    }
+                },
+            };
+            let (t, r, s) = combine(&inst, &member);
+            let key = rebuild::part_member_key(&part.name, source, &inst.parameters);
+            let entity = crate::Entity {
+                id: member.entity,
+                name: format!("{}.{}", inst.name, member_name),
+                shape: Shape::PartMember {
+                    instance: inst.id,
+                    part: part.name.clone(),
+                },
+                mesh,
+                translation: t,
+                rotation_deg: r,
+                scale: s,
+                color: inst.color.unwrap_or(part_color),
+                geom_key: key,
+            };
+            d.entities_mut().insert(member.entity, entity);
+            match inst.material.clone().or(part_material) {
+                Some(spec) => {
+                    d.materials_mut().insert(member.entity, spec);
+                },
+                None => {
+                    d.materials_mut().remove(&member.entity);
+                },
+            }
+            members.push(member);
+        }
+        for member in pool.values() {
+            d.entities_mut().remove(&member.entity);
+            d.materials_mut().remove(&member.entity);
+            removed.push(member.entity);
+        }
+        inst.members = members;
+        members_total += inst.members.len();
+        d.instances_mut().insert(*instance_id, inst);
+    }
+
+    Ok(CommandResult::PartRefreshed {
+        doc,
+        name: name.to_string(),
+        instances: instance_ids.len(),
+        members: members_total,
+        added,
+        removed,
+    })
+}
+
 fn connector_world(inst: &Instance, name: &str) -> Result<(Vec3, Option<Vec3>)> {
     let c = inst.connectors.get(name).ok_or_else(|| {
         let valid: Vec<&str> = inst.connectors.keys().map(String::as_str).collect();
@@ -476,6 +882,12 @@ pub fn mate(
     b: &MateRef,
     offset: Option<&Scalar>,
 ) -> Result<CommandResult> {
+    if kind.is_drive() {
+        return Err(Error::Invalid(format!(
+            "`mate` applies one rigid motion; {kind} is a motion relation — use `add_mate` and \
+             `solve_mates` for the system solver"
+        )));
+    }
     if a.datum.is_none() && a.instance == b.instance {
         return Err(Error::Invalid(
             "a mate needs two different instances (hint: two connectors on the same \
@@ -584,6 +996,9 @@ pub fn mate(
             let target = mat4::transform_direction(&rot, axis_a);
             (pa, Some(target))
         }
+        MateKind::Gear | MateKind::Rack | MateKind::Cam => {
+            unreachable!("drive mates are rejected at the top of `mate`")
+        }
     };
 
     // New rotation: align B's connector axis with the target (if any).
@@ -641,40 +1056,56 @@ fn mesh_volume(mesh: &Mesh) -> f64 {
     crate::fillet::signed_volume(mesh)
 }
 
-/// World-space volume of an entity: local volume times the absolute
-/// determinant of its placement scale.
-fn world_volume(e: &crate::Entity) -> f64 {
-    let det = (e.scale[0] * e.scale[1] * e.scale[2]).abs();
-    mesh_volume(&e.mesh) * det
-}
-
-pub fn bill_of_materials(d: &Document) -> Vec<BomRow> {
+pub fn bill_of_materials(d: &Document) -> (Vec<BomRow>, AssemblyMassProperties) {
     let mut by_part: BTreeMap<String, Vec<&Instance>> = BTreeMap::new();
     for inst in d.instances().values() {
         by_part.entry(inst.part.clone()).or_default().push(inst);
     }
     let mut rows = Vec::with_capacity(by_part.len());
+    let mut all_solids = Vec::new();
     for (item, (part_name, instances)) in by_part.iter().enumerate() {
         let mut entities = 0usize;
         let mut volume = 0.0;
         let mut mass_g = 0.0;
         let mut cost = 0.0;
         let mut materials = std::collections::BTreeSet::new();
+        let mut solids = Vec::new();
         for inst in instances {
             for m in &inst.members {
                 if let Some(e) = d.entities().get(&m.entity) {
                     entities += 1;
-                    let member_volume = world_volume(e);
-                    volume += member_volume;
-                    if let Some(material) = d.materials().get(&m.entity) {
-                        let mass = member_volume / 1000.0 * material.density_g_cm3;
+                    let world = crate::transform_mesh(&e.mesh, &e.transform());
+                    let props = measure::mesh_mass_properties(&world);
+                    volume += props.volume;
+                    let assigned = d.materials().get(&m.entity);
+                    let mass = assigned
+                        .as_ref()
+                        .map(|material| props.volume / 1000.0 * material.density_g_cm3);
+                    if let (Some(material), Some(mass)) = (assigned, mass) {
                         mass_g += mass;
                         cost += mass / 1000.0 * material.cost_per_kg;
                         materials.insert(material.name.clone());
                     }
+                    solids.push(SolidMassProperties {
+                        entity: m.entity,
+                        name: e.name.clone(),
+                        kind: e.shape.kind().to_string(),
+                        volume: props.volume,
+                        surface_area: props.surface_area,
+                        centroid: props.centroid,
+                        bbox: props.bbox,
+                        tris: props.tris,
+                        material: assigned.map(|m| m.name.clone()),
+                        density_g_cm3: assigned.map(|m| m.density_g_cm3),
+                        mass_g: mass,
+                        inertia: assigned
+                            .map(|m| measure::scale_tensor(props.inertia_unit, m.density_g_cm3 / 1000.0)),
+                    });
                 }
             }
         }
+        let rolled = measure::assemble(&solids);
+        all_solids.extend(solids);
         let description = d.parts().get(part_name).map(|p| p.description.clone());
         let material = if materials.len() == 1 {
             materials.iter().next().cloned()
@@ -688,14 +1119,19 @@ pub fn bill_of_materials(d: &Document) -> Vec<BomRow> {
             quantity: instances.len() as u32,
             entities,
             volume,
+            surface_area: rolled.surface_area,
+            centroid: rolled.centroid,
+            center_of_mass: rolled.center_of_mass,
             material,
             materials: materials.into_iter().collect(),
             mass_g,
             cost,
+            inertia: rolled.inertia,
             instances: instances.iter().map(|i| i.name.clone()).collect(),
         });
     }
-    rows
+    let assembly = measure::assemble(&all_solids);
+    (rows, assembly)
 }
 
 fn aabb_overlap(a: &Bbox, b: &Bbox, tol: f64) -> bool {
@@ -909,6 +1345,8 @@ mod tests {
                         .map(|(k, v)| (k.to_string(), num(*v)))
                         .collect(),
                 ),
+                color: None,
+                material: None,
             })
             .unwrap()
         {
@@ -1056,6 +1494,8 @@ mod tests {
                 rotation_deg: Some(vec3([0.0, 0.0, 90.0])),
                 scale: Some(num(2.0)),
                 parameters: None,
+                color: None,
+                material: None,
             })
             .unwrap()
         {
@@ -1374,6 +1814,8 @@ mod tests {
                 rotation_deg: None,
                 scale: None,
                 parameters: None,
+                color: None,
+                material: None,
             })
             .unwrap_err()
             .to_string();
@@ -1516,6 +1958,8 @@ mod tests {
                 rotation_deg: None,
                 scale: None,
                 parameters: None,
+                color: None,
+                material: None,
             })
             .unwrap()
         {
@@ -1581,6 +2025,8 @@ mod tests {
                 rotation_deg: None,
                 scale: None,
                 parameters: None,
+                color: None,
+                material: None,
             })
             .unwrap_err()
             .to_string();
@@ -1597,6 +2043,8 @@ mod tests {
                 rotation_deg: None,
                 scale: None,
                 parameters: Some([("nope".to_string(), num(1.0))].into_iter().collect()),
+                color: None,
+                material: None,
             })
             .unwrap_err()
             .to_string();
@@ -1668,5 +2116,637 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("fixed side"), "{err}");
+    }
+
+    // --- M28: system mates, refresh, exploded views, per-instance finish ---
+
+    fn add_connector(
+        e: &mut Engine,
+        doc: DocId,
+        instance: u64,
+        name: &str,
+        point: [f64; 3],
+        axis: [f64; 3],
+    ) {
+        e.execute(Command::AddConnector {
+            doc,
+            instance,
+            name: name.into(),
+            point: vec3(point),
+            axis: Some(axis),
+        })
+        .unwrap();
+    }
+
+    fn mate_ref(instance: u64, connector: &str) -> MateRef {
+        MateRef {
+            instance,
+            connector: connector.into(),
+            datum: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_mate(
+        e: &mut Engine,
+        doc: DocId,
+        kind: MateKind,
+        a: MateRef,
+        b: MateRef,
+        offset: Option<f64>,
+        ratio: Option<f64>,
+        pitch_radius: Option<f64>,
+        profile: Option<Vec<[f64; 2]>>,
+    ) -> wright_protocol::MateSystemReport {
+        match e
+            .execute(Command::AddMate {
+                doc,
+                kind,
+                a,
+                b,
+                offset: offset.map(num),
+                ratio: ratio.map(num),
+                pitch_radius: pitch_radius.map(num),
+                profile,
+            })
+            .unwrap()
+        {
+            CommandResult::MatesReported(report) => report,
+            r => panic!("unexpected {r:?}"),
+        }
+    }
+
+    fn report_of(result: CommandResult) -> wright_protocol::MateSystemReport {
+        match result {
+            CommandResult::MatesReported(report) => report,
+            r => panic!("unexpected {r:?}"),
+        }
+    }
+
+    fn two_brick_setup(
+        e: &mut Engine,
+        offset: [f64; 3],
+    ) -> (DocId, u64, u64) {
+        let part = create(e, "brick");
+        box_part(e, part, [0.0, 0.0, 5.0], [10.0, 10.0, 10.0]);
+        let asm = create(e, "system");
+        import_from(e, asm, part, "brick");
+        add_instance(e, asm, "brick", "a", [0.0, 0.0, 0.0], &[]);
+        add_instance(e, asm, "brick", "b", offset, &[]);
+        add_connector(e, asm, 1, "top", [0.0, 0.0, 10.0], [0.0, 0.0, 1.0]);
+        add_connector(e, asm, 2, "bottom", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
+        (asm, 1, 2)
+    }
+
+    #[test]
+    fn system_mate_solves_and_reports_one_spinning_dof() {
+        let mut e = Engine::new();
+        let (asm, a, b) = two_brick_setup(&mut e, [50.0, 0.0, 0.0]);
+        let report = add_mate(
+            &mut e,
+            asm,
+            MateKind::Coincident,
+            mate_ref(a, "top"),
+            mate_ref(b, "bottom"),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(report.solved, "{report:?}");
+        assert!(report.conflicts.is_empty());
+        assert_eq!(report.grounded, vec!["a"]);
+        assert_eq!(report.dof, 1, "one spin around the shared axis remains");
+        assert_eq!(report.mates.len(), 1);
+        assert!(report.mates[0].position_error_mm < 1e-6);
+        let bb = bbox_of(&mut e, asm, "b.body");
+        assert!((bb.min[2] - 10.0).abs() < 1e-4 && (bb.max[2] - 20.0).abs() < 1e-4);
+        assert!((bb.min[0] + 5.0).abs() < 1e-4 && (bb.max[0] - 5.0).abs() < 1e-4);
+
+        // A cold replay reproduces the solved placement.
+        let path = temp_file("system");
+        e.execute(Command::SaveDocument { doc: asm, path: path.clone(), source: None }).unwrap();
+        let reopened = match e
+            .execute(Command::OpenDocument { path: path.clone(), name: None })
+            .unwrap()
+        {
+            CommandResult::DocumentOpened { doc, .. } => doc,
+            r => panic!("unexpected {r:?}"),
+        };
+        let bb2 = bbox_of(&mut e, reopened, "b.body");
+        assert!((bb2.min[2] - 10.0).abs() < 1e-4);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn system_mates_report_conflicts_instead_of_silently_winning() {
+        let mut e = Engine::new();
+        let (asm, _a, _b) = two_brick_setup(&mut e, [50.0, 0.0, 0.0]);
+        add_connector(&mut e, asm, 1, "far", [20.0, 0.0, 10.0], [0.0, 0.0, 1.0]);
+        add_connector(&mut e, asm, 2, "bottom2", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
+        add_mate(
+            &mut e,
+            asm,
+            MateKind::Coincident,
+            mate_ref(1, "top"),
+            mate_ref(2, "bottom"),
+            None,
+            None,
+            None,
+            None,
+        );
+        let report = add_mate(
+            &mut e,
+            asm,
+            MateKind::Coincident,
+            mate_ref(1, "far"),
+            mate_ref(2, "bottom2"),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(!report.solved, "two different points cannot both be met");
+        assert_eq!(report.conflicts.len(), 2, "{report:?}");
+        assert!(report.mates.iter().all(|m| m.position_error_mm > 1e-3));
+
+        // The same answer is available without moving anything.
+        let before = scene(&mut e, asm);
+        let report2 = report_of(e.execute(Command::GetMates { doc: asm }).unwrap());
+        assert!(!report2.solved);
+        assert!(report2.moves.is_empty());
+        let after = scene(&mut e, asm);
+        assert_eq!(before.len(), after.len());
+        for (a, b) in before.iter().zip(&after) {
+            assert_eq!(a.translation, b.translation);
+        }
+    }
+
+    #[test]
+    fn gear_mate_couples_rotation_to_the_driver() {
+        let mut e = Engine::new();
+        let (asm, a, b) = two_brick_setup(&mut e, [50.0, 0.0, 0.0]);
+        // A gear's coupling angle is measured about each connector's own
+        // axis, so give B a +Z axis to make the sign convention obvious.
+        add_connector(&mut e, asm, b, "gear", [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let report = add_mate(
+            &mut e,
+            asm,
+            MateKind::Gear,
+            mate_ref(a, "top"),
+            mate_ref(b, "gear"),
+            None,
+            Some(-2.0),
+            None,
+            None,
+        );
+        assert!(report.solved, "{report:?}");
+        assert_eq!(report.mates[0].ratio, Some(-2.0));
+
+        e.execute(Command::MoveInstance {
+            doc: asm,
+            instance: a,
+            translation: None,
+            rotation_deg: Some(vec3([0.0, 0.0, 30.0])),
+            scale: None,
+        })
+        .unwrap();
+        let report = report_of(e.execute(Command::SolveMates {
+            doc: asm,
+            max_iterations: None,
+            tolerance_mm: None,
+            tolerance_deg: None,
+        }).unwrap());
+        assert!(report.solved, "driver at 30° should turn B by -60°: {report:?}");
+        let snap = scene(&mut e, asm)
+            .into_iter()
+            .find(|s| s.name == "b.body")
+            .unwrap();
+        assert!((snap.rotation_deg[2] + 60.0).abs() < 1e-3, "{:?}", snap.rotation_deg);
+        // Orientation-only coupling leaves B's position alone.
+        assert!((snap.translation[0] - 50.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn rack_mate_turns_rotation_into_travel() {
+        let mut e = Engine::new();
+        let (asm, a, b) = two_brick_setup(&mut e, [30.0, 0.0, 0.0]);
+        add_connector(&mut e, asm, 2, "rack", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+        let report = add_mate(
+            &mut e,
+            asm,
+            MateKind::Rack,
+            mate_ref(a, "top"),
+            mate_ref(b, "rack"),
+            None,
+            None,
+            Some(10.0),
+            None,
+        );
+        assert!(report.solved, "{report:?}");
+
+        e.execute(Command::MoveInstance {
+            doc: asm,
+            instance: a,
+            translation: None,
+            rotation_deg: Some(vec3([0.0, 0.0, 90.0])),
+            scale: None,
+        })
+        .unwrap();
+        let report = report_of(e.execute(Command::SolveMates {
+            doc: asm,
+            max_iterations: None,
+            tolerance_mm: None,
+            tolerance_deg: None,
+        }).unwrap());
+        assert!(report.solved, "{report:?}");
+        let expected = 10.0 * std::f64::consts::FRAC_PI_2;
+        let snap = scene(&mut e, asm)
+            .into_iter()
+            .find(|s| s.name == "b.body")
+            .unwrap();
+        assert!((snap.translation[0] - (30.0 + expected)).abs() < 1e-3, "{:?}", snap.translation);
+        assert!((snap.rotation_deg[2]).abs() < 1e-6, "the rack must not spin");
+    }
+
+    #[test]
+    fn cam_mate_lifts_the_follower_by_the_profile() {
+        let mut e = Engine::new();
+        let (asm, a, b) = two_brick_setup(&mut e, [0.0, 0.0, 30.0]);
+        add_connector(&mut e, asm, 1, "cam", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+        add_connector(&mut e, asm, 2, "follower", [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let report = add_mate(
+            &mut e,
+            asm,
+            MateKind::Cam,
+            mate_ref(a, "cam"),
+            mate_ref(b, "follower"),
+            Some(2.5),
+            None,
+            None,
+            Some(vec![[0.0, 0.0], [90.0, 5.0], [180.0, 0.0]]),
+        );
+        assert!(report.solved, "{report:?}");
+
+        e.execute(Command::MoveInstance {
+            doc: asm,
+            instance: a,
+            translation: None,
+            rotation_deg: Some(vec3([90.0, 0.0, 0.0])),
+            scale: None,
+        })
+        .unwrap();
+        let report = report_of(e.execute(Command::SolveMates {
+            doc: asm,
+            max_iterations: None,
+            tolerance_mm: None,
+            tolerance_deg: None,
+        }).unwrap());
+        assert!(report.solved, "90° of cam should lift the follower 5 mm: {report:?}");
+        let bb = bbox_of(&mut e, asm, "b.body");
+        // Baseline lowest point 30, plus the 2.5 offset and 5 profile lift.
+        assert!((bb.min[2] - 37.5).abs() < 1e-3, "{bb:?}");
+    }
+
+    #[test]
+    fn get_mates_reports_a_broken_constraint_without_moving_anything() {
+        let mut e = Engine::new();
+        let (asm, a, b) = two_brick_setup(&mut e, [50.0, 0.0, 0.0]);
+        add_mate(
+            &mut e,
+            asm,
+            MateKind::Coincident,
+            mate_ref(a, "top"),
+            mate_ref(b, "bottom"),
+            None,
+            None,
+            None,
+            None,
+        );
+        e.execute(Command::MoveInstance {
+            doc: asm,
+            instance: b,
+            translation: Some(vec3([100.0, 100.0, 100.0])),
+            rotation_deg: None,
+            scale: None,
+        })
+        .unwrap();
+        let report = report_of(e.execute(Command::GetMates { doc: asm }).unwrap());
+        assert!(!report.solved);
+        assert!(report.moves.is_empty());
+        assert!(report.mates[0].position_error_mm > 1.0);
+        let bb = bbox_of(&mut e, asm, "b.body");
+        assert!((bb.min[0] - 95.0).abs() < 1e-4, "get_mates must not move: {bb:?}");
+
+        let report = report_of(e.execute(Command::SolveMates {
+            doc: asm,
+            max_iterations: None,
+            tolerance_mm: None,
+            tolerance_deg: None,
+        }).unwrap());
+        assert!(report.solved, "{report:?}");
+        let bb = bbox_of(&mut e, asm, "b.body");
+        assert!((bb.min[2] - 10.0).abs() < 1e-4, "{bb:?}");
+    }
+
+    #[test]
+    fn per_instance_color_and_material_feed_the_bom_rollup() {
+        let mut e = Engine::new();
+        let part = create(&mut e, "washer");
+        box_part(&mut e, part, [0.0, 0.0, 1.0], [10.0, 10.0, 2.0]);
+        let asm = create(&mut e, "finished");
+        import_from(&mut e, asm, part, "washer");
+        add_instance(&mut e, asm, "washer", "w1", [0.0, 0.0, 0.0], &[]);
+        add_instance(&mut e, asm, "washer", "w2", [20.0, 0.0, 0.0], &[]);
+        e.execute(Command::SetInstanceAppearance {
+            doc: asm,
+            instance: 1,
+            color: Some([1.0, 0.0, 0.0, 1.0]),
+            material: Some("petg".into()),
+            density_g_cm3: None,
+            cost_per_kg: None,
+            clear: false,
+        })
+        .unwrap();
+        e.execute(Command::SetInstanceAppearance {
+            doc: asm,
+            instance: 2,
+            color: Some([0.0, 0.0, 1.0, 1.0]),
+            material: Some("pla".into()),
+            density_g_cm3: None,
+            cost_per_kg: None,
+            clear: false,
+        })
+        .unwrap();
+        let snapshots = scene(&mut e, asm);
+        let w1 = snapshots.iter().find(|s| s.name == "w1.body").unwrap();
+        let w2 = snapshots.iter().find(|s| s.name == "w2.body").unwrap();
+        assert_eq!(w1.color, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(w2.color, [0.0, 0.0, 1.0, 1.0]);
+
+        let (rows, assembly) = match e.execute(Command::BillOfMaterials { doc: asm }).unwrap() {
+            CommandResult::Bom { rows, assembly, .. } => (rows, assembly),
+            r => panic!("unexpected {r:?}"),
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].materials, vec!["petg", "pla"]);
+        assert_eq!(rows[0].material, None, "mixed materials have no single name");
+        assert!(rows[0].mass_g > 0.0);
+        assert!((rows[0].surface_area - 2.0 * 280.0).abs() < 1e-6);
+        assert!(rows[0].centroid.is_some());
+        assert!(rows[0].center_of_mass.is_some());
+        assert!(rows[0].inertia.is_some());
+        assert!(assembly.mass_g.unwrap() > 0.0);
+        assert_eq!(assembly.materials, vec!["petg", "pla"]);
+
+        // The BOM roll-up agrees with mass_properties on the same scene.
+        let measured = match e
+            .execute(Command::MassProperties {
+                doc: asm,
+                entities: None,
+                material: None,
+                density_g_cm3: None,
+            })
+            .unwrap()
+        {
+            CommandResult::MassPropertiesMeasured(report) => report,
+            r => panic!("unexpected {r:?}"),
+        };
+        let bom_mass = assembly.mass_g.unwrap();
+        let mp_mass = measured.assembly.mass_g.unwrap();
+        assert!((bom_mass - mp_mass).abs() < 1e-6, "{bom_mass} vs {mp_mass}");
+    }
+
+    #[test]
+    fn refresh_part_rebuilds_instances_and_keeps_member_ids() {
+        let mut e = Engine::new();
+        let part = create(&mut e, "plate");
+        e.execute(Command::SetParameter {
+            doc: part,
+            name: "w".into(),
+            value: num(10.0),
+            description: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
+        })
+        .unwrap();
+        match e
+            .execute(Command::AddBox {
+                doc: part,
+                name: "body".into(),
+                center: vec3([0.0, 0.0, 0.0]),
+                size: [Scalar::Expression("w".into()), num(10.0), num(10.0)],
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::EntityCreated { entity, .. } => assert_eq!(entity, 1),
+            r => panic!("unexpected {r:?}"),
+        }
+        let asm = create(&mut e, "adopting");
+        import_from(&mut e, asm, part, "plate");
+        add_instance(&mut e, asm, "plate", "one", [0.0, 0.0, 0.0], &[]);
+        let member = scene(&mut e, asm)[0].id;
+        assert!((bbox_of(&mut e, asm, "one.body").max[0] - 5.0).abs() < 1e-4);
+
+        e.execute(Command::SetParameter {
+            doc: part,
+            name: "w".into(),
+            value: num(30.0),
+            description: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
+        })
+        .unwrap();
+        match e
+            .execute(Command::RefreshPart {
+                doc: asm,
+                name: "plate".into(),
+                path: None,
+                from: Some(part),
+            })
+            .unwrap()
+        {
+            CommandResult::PartRefreshed { instances, members, added, removed, .. } => {
+                assert_eq!(instances, 1);
+                assert_eq!(members, 1);
+                assert!(added.is_empty() && removed.is_empty());
+            }
+            r => panic!("unexpected {r:?}"),
+        }
+        assert_eq!(scene(&mut e, asm)[0].id, member, "member id survives a refresh");
+        assert!((bbox_of(&mut e, asm, "one.body").max[0] - 15.0).abs() < 1e-4);
+
+        let path = temp_file("refreshed");
+        e.execute(Command::SaveDocument { doc: asm, path: path.clone(), source: None }).unwrap();
+        let reopened = match e
+            .execute(Command::OpenDocument { path: path.clone(), name: None })
+            .unwrap()
+        {
+            CommandResult::DocumentOpened { doc, .. } => doc,
+            r => panic!("unexpected {r:?}"),
+        };
+        assert!((bbox_of(&mut e, reopened, "one.body").max[0] - 15.0).abs() < 1e-4);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn explode_spaces_instances_and_undoes_in_one_step() {
+        let mut e = Engine::new();
+        let part = create(&mut e, "cube part");
+        box_part(&mut e, part, [0.0, 0.0, 5.0], [10.0, 10.0, 10.0]);
+        let asm = create(&mut e, "exploded");
+        import_from(&mut e, asm, part, "cube");
+        add_instance(&mut e, asm, "cube", "low", [0.0, 0.0, 0.0], &[]);
+        add_instance(&mut e, asm, "cube", "mid", [0.0, 0.0, 10.0], &[]);
+        add_instance(&mut e, asm, "cube", "high", [0.0, 0.0, 20.0], &[]);
+        match e
+            .execute(Command::Explode {
+                doc: asm,
+                distance: Some(num(30.0)),
+                direction: Some([0.0, 0.0, 1.0]),
+                instances: None,
+            })
+            .unwrap()
+        {
+            CommandResult::Exploded { moves, distance, .. } => {
+                assert_eq!(distance, 30.0);
+                assert_eq!(moves.len(), 3);
+            }
+            r => panic!("unexpected {r:?}"),
+        }
+        // Centers are now 30 mm apart around the original group center.
+        let snapshots = scene(&mut e, asm);
+        let mut centers: Vec<f64> = snapshots
+            .iter()
+            .map(|s| (s.world_bbox.min[2] + s.world_bbox.max[2]) * 0.5)
+            .collect();
+        centers.sort_by(f64::total_cmp);
+        assert!((centers[0] + 15.0).abs() < 1e-6, "{centers:?}");
+        assert!((centers[1] - 15.0).abs() < 1e-6, "{centers:?}");
+        assert!((centers[2] - 45.0).abs() < 1e-6, "{centers:?}");
+
+        e.execute(Command::Undo { doc: asm }).unwrap();
+        let bb = bbox_of(&mut e, asm, "low.body");
+        assert!((bb.min[2]).abs() < 1e-6, "undo restores the assembled view");
+    }
+
+    #[test]
+    fn system_mate_offsets_replay_with_assembly_knobs() {
+        let mut e = Engine::new();
+        let (asm, a, b) = two_brick_setup(&mut e, [50.0, 0.0, 0.0]);
+        e.execute(Command::SetParameter {
+            doc: asm,
+            name: "lift".into(),
+            value: num(4.0),
+            description: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
+        })
+        .unwrap();
+        match e
+            .execute(Command::AddMate {
+                doc: asm,
+                kind: MateKind::Distance,
+                a: mate_ref(a, "top"),
+                b: mate_ref(b, "bottom"),
+                offset: Some(Scalar::Expression("lift".into())),
+                ratio: None,
+                pitch_radius: None,
+                profile: None,
+            })
+            .unwrap()
+        {
+            CommandResult::MatesReported(report) => assert!(report.solved, "{report:?}"),
+            r => panic!("unexpected {r:?}"),
+        }
+        assert!((bbox_of(&mut e, asm, "b.body").min[2] - 14.0).abs() < 1e-4);
+        e.execute(Command::SetParameter {
+            doc: asm,
+            name: "lift".into(),
+            value: num(20.0),
+            description: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
+        })
+        .unwrap();
+        let bb = bbox_of(&mut e, asm, "b.body");
+        assert!((bb.min[2] - 30.0).abs() < 1e-4, "{bb:?}");
+    }
+
+    #[test]
+    fn a_system_mate_can_use_a_datum_as_the_fixed_side() {
+        let mut e = Engine::new();
+        let part = create(&mut e, "screw");
+        box_part(&mut e, part, [0.0, 0.0, 5.0], [6.0, 6.0, 10.0]);
+        let asm = create(&mut e, "datum system");
+        import_from(&mut e, asm, part, "screw");
+        add_instance(&mut e, asm, "screw", "s1", [50.0, 0.0, 0.0], &[]);
+        add_connector(&mut e, asm, 1, "tip", [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
+        e.execute(Command::SetDatum {
+            doc: asm,
+            name: "socket".into(),
+            description: None,
+            datum: wright_protocol::DatumKind::Point {
+                position: vec3([0.0, 0.0, 10.0]),
+            },
+        })
+        .unwrap();
+        let datum = MateRef {
+            instance: 0,
+            connector: String::new(),
+            datum: Some("socket".into()),
+        };
+        let report = add_mate(
+            &mut e,
+            asm,
+            MateKind::Coincident,
+            datum,
+            mate_ref(1, "tip"),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(report.solved, "{report:?}");
+        // A datum-mated body must be free to move (the datum is the anchor).
+        assert!(report.grounded.is_empty(), "{report:?}");
+        let bb = bbox_of(&mut e, asm, "s1.body");
+        assert!((bb.min[2] - 10.0).abs() < 1e-4 && (bb.max[2] - 20.0).abs() < 1e-4, "{bb:?}");
+    }
+
+    #[test]
+    fn ground_instance_overrides_the_fixed_side_rule() {
+        let mut e = Engine::new();
+        let (asm, a, b) = two_brick_setup(&mut e, [50.0, 0.0, 0.0]);
+        add_mate(
+            &mut e,
+            asm,
+            MateKind::Coincident,
+            mate_ref(a, "top"),
+            mate_ref(b, "bottom"),
+            None,
+            None,
+            None,
+            None,
+        );
+        e.execute(Command::GroundInstance { doc: asm, instance: b, grounded: true }).unwrap();
+        let report = report_of(e.execute(Command::GetMates { doc: asm }).unwrap());
+        assert!(report.grounded.contains(&"a".to_string()));
+        assert!(report.grounded.contains(&"b".to_string()));
+        assert_eq!(report.dof, 0);
+        assert!(report.instances.iter().all(|i| i.dof == 0 && i.grounded));
     }
 }

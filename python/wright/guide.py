@@ -63,9 +63,11 @@ COMMAND_GROUPS: "dict[str, tuple[str, ...]]" = {
         "sketch_pattern", "sketch_boolean", "extrude", "revolve",
     ),
     "assemblies and drawings": (
-        "import_part", "add_part", "add_instance", "add_connector",
-        "move_instance", "mate", "bill_of_materials", "check_interference",
-        "export_drawing",
+        "import_part", "add_part", "refresh_part", "replace_part",
+        "add_instance", "set_instance_appearance", "add_connector",
+        "move_instance", "explode", "mate", "add_mate", "solve_mates",
+        "get_mates", "ground_instance", "bill_of_materials",
+        "check_interference", "export_drawing",
     ),
     "interoperability and import": (
         "import_mesh", "add_mesh", "import_dxf", "import_svg",
@@ -131,6 +133,11 @@ ALIASES = {
     "mass": "mass_properties",
     "interference": "check_interference",
     "bom": "bill_of_materials",
+    "explode_view": "explode",
+    "gear_mate": "add_mate",
+    "rack_mate": "add_mate",
+    "cam_mate": "add_mate",
+    "reload_part": "refresh_part",
     "table": "get_configs",
     "variant": "set_config",
 }
@@ -332,24 +339,51 @@ ASSEMBLIES AND DRAWINGS
 Reuse whole parts instead of copying geometry:
   import_part{doc,path?|from?:doc_id}   register a .wcad file or a snapshot of
                                         an open document; nothing is placed yet
-  add_instance{doc,part,name,translation?,rotation_deg?,scale?,parameters?}
+  refresh_part{doc,name,path?|from?:id} adopt a changed part; instances rebuild
+                                        in place and keep ids/placement/connectors
+  add_instance{doc,part,name,translation?,rotation_deg?,scale?,parameters?,
+               color?,material?}
                                         place it; members become
                                         "<instance>.<member>" entities and
                                         are returned with their ids
+  set_instance_appearance{doc,instance,color?,material?,clear?}
+                                        finish one instance (all its members)
   add_connector{doc,instance,name,point,axis?}
                                         named attachment point (instance-local)
   move_instance{doc,instance,translation?,rotation_deg?,scale?}
-  mate{doc,kind:"coincident"|"distance"|"parallel"|"angle",
-       a:{instance,connector},b:{instance,connector},offset?}
-                                        moves instance b; mates solve in
-                                        program order
+  explode{doc,distance?,direction?,instances?}
+                                        exploded view: centers `distance` apart
+                                        along +Z (or direction); a modeling
+                                        step, so it replays and undoes
 Instances are rigid (rotation + uniform scale); parameter overrides apply to
 one instance only and may be expressions over assembly parameters.
 
-Ask: bill_of_materials{doc} (quantity, volume, materials, mass, cost),
-check_interference{doc,instances?,entities?,tolerance?} (pairwise overlap with
-volume/bbox), export_drawing{doc,path,...} (front/top/right/iso, hidden lines,
-dimensions, balloons, BOM, title block). Both are session queries.
+Mates, two modes:
+  mate{doc,kind:"coincident"|"distance"|"parallel"|"angle",
+       a:{instance,connector}|"datum",b:{instance,connector},offset?}
+       one-shot rigid motion of B, solved in program order
+  add_mate{doc,kind,a,b,offset?,ratio?,pitch_radius?,profile?}
+       register a constraint and solve the WHOLE set; kinds add
+       "gear" (ratio = B rotation / A rotation, negative external),
+       "rack" (travel = pitch_radius × A rotation, along B's axis) and
+       "cam" (profile=[[angle_deg,lift_mm],...] indexes B's travel; axes
+       perpendicular). Returns solved, dof, per-instance freedom,
+       per-mate errors, conflicts and moves.
+  solve_mates{doc}    re-solve after a direct move; a program step
+  get_mates{doc}      inspect DOF/errors/conflicts without moving anything
+  ground_instance{doc,instance,grounded?}
+                      pin/release a body; by default the fixed side is grounded
+A and B may both move; ground one body or use a datum for a fixed reference.
+Conflicts are reported, never silently won: both mates stay satisfiable-or-not
+in the report.
+
+Ask: bill_of_materials{doc} (quantity, volume, surface area, centroid,
+materials, mass, cost, inertia, plus document totals and an assembly roll-up),
+check_interference{doc,
+instances?,entities?,tolerance?} (pairwise overlap with volume/bbox),
+export_drawing{doc,path,...} (front/top/right/iso, hidden lines, dimensions,
+balloons, BOM, title block; render/export after explode for an exploded view).
+Session queries leave the scene alone.
 """
 
 MEASURE = """\

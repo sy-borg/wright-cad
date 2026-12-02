@@ -373,9 +373,9 @@ pub fn solve(elements: &mut [SketchElement], constraints: &[SketchConstraint]) -
             break;
         }
 
-        let j = numeric_jacobian(|v| ctx.residuals(v), &x, n);
-        let jtj = mat_mul_t(&j); // JᵀJ
-        let jtr = mat_t_vec(&j, &r); // Jᵀr
+        let j = crate::linalg::numeric_jacobian(|v| ctx.residuals(v), &x, n, H);
+        let jtj = crate::linalg::mat_mul_t(&j); // JᵀJ
+        let jtr = crate::linalg::mat_t_vec(&j, &r); // Jᵀr
         let m0 = merit(&x);
 
         let mut accepted = false;
@@ -387,7 +387,7 @@ pub fn solve(elements: &mut [SketchElement], constraints: &[SketchConstraint]) -
             for i in 0..n {
                 a[i][i] += lambda * jtj[i][i].abs().max(1e-12) + MU;
             }
-            if let Some(delta) = solve_linear(&mut a, &mut b) {
+            if let Some(delta) = crate::linalg::solve_linear(&mut a, &mut b) {
                 let x_try: Vec<f64> = x.iter().zip(&delta).map(|(xi, d)| xi + d).collect();
                 let m1 = merit(&x_try);
                 if m1.is_finite() && m1 < m0 {
@@ -847,7 +847,7 @@ fn diagnostics(ctx: &Ctx<'_>, x: &[f64], solved: bool, nvars: usize, dof: i64) -
 
     let mut over = false;
     if solved {
-        let j = numeric_jacobian(|v| ctx.residuals(v), x, nvars);
+        let j = crate::linalg::numeric_jacobian(|v| ctx.residuals(v), x, nvars, H);
         let mut effective_rows = 0usize;
         let mut cursor = 0usize;
         let mut basis: Vec<Vec<f64>> = Vec::new();
@@ -867,7 +867,7 @@ fn diagnostics(ctx: &Ctx<'_>, x: &[f64], solved: bool, nvars: usize, dof: i64) -
             effective_rows += rows;
             let mut trial = basis.clone();
             trial.extend_from_slice(slice);
-            let r = rank_of(&trial, nvars);
+            let r = crate::linalg::rank_of(&trial, nvars);
             let added = r.saturating_sub(rank);
             if added == rows {
                 basis = trial;
@@ -921,129 +921,6 @@ fn same_ref_set(a: &[SketchRef], b: &[SketchRef]) -> bool {
     ka.sort();
     kb.sort();
     ka == kb
-}
-
-fn rank_of(rows: &[Vec<f64>], n: usize) -> usize {
-    let mut m: Vec<Vec<f64>> = rows.to_vec();
-    if m.is_empty() || n == 0 {
-        return 0;
-    }
-    let scale = m
-        .iter()
-        .flat_map(|r| r.iter())
-        .fold(0.0f64, |s, v| s.max(v.abs()))
-        .max(1.0);
-    let threshold = 1e-8 * scale;
-    let mut rank = 0usize;
-    let mut col = 0usize;
-    while rank < m.len() && col < n {
-        let (piv, val) = (rank..m.len()).fold((rank, 0.0f64), |best, r| {
-            let v = m[r][col].abs();
-            if v > best.1 { (r, v) } else { best }
-        });
-        if val <= threshold {
-            col += 1;
-            continue;
-        }
-        m.swap(rank, piv);
-        let pv = m[rank][col];
-        for r in 0..m.len() {
-            if r == rank {
-                continue;
-            }
-            let f = m[r][col] / pv;
-            if f != 0.0 {
-                for k in col..n {
-                    m[r][k] -= f * m[rank][k];
-                }
-            }
-        }
-        rank += 1;
-        col += 1;
-    }
-    rank
-}
-
-/// Forward-difference Jacobian, fixed step: rows = residuals, cols = vars.
-fn numeric_jacobian(f: impl Fn(&[f64]) -> Vec<f64>, x: &[f64], n: usize) -> Vec<Vec<f64>> {
-    let r0 = f(x);
-    let mut j = vec![vec![0.0; n]; r0.len()];
-    for k in 0..n {
-        let mut xp = x.to_vec();
-        xp[k] += H;
-        let rp = f(&xp);
-        for i in 0..r0.len() {
-            j[i][k] = (rp.get(i).copied().unwrap_or(0.0) - r0.get(i).copied().unwrap_or(0.0)) / H;
-        }
-    }
-    j
-}
-
-/// JᵀJ for a residuals×vars Jacobian.
-fn mat_mul_t(j: &[Vec<f64>]) -> Vec<Vec<f64>> {
-    let n = j.first().map_or(0, |r| r.len());
-    let mut a = vec![vec![0.0; n]; n];
-    for row in j {
-        for i in 0..n {
-            for k in i..n {
-                a[i][k] += row[i] * row[k];
-            }
-        }
-    }
-    for i in 0..n {
-        for k in 0..i {
-            a[i][k] = a[k][i];
-        }
-    }
-    a
-}
-
-fn mat_t_vec(j: &[Vec<f64>], r: &[f64]) -> Vec<f64> {
-    let n = j.first().map_or(0, |row| row.len());
-    let mut g = vec![0.0; n];
-    for (row, &ri) in j.iter().zip(r) {
-        for (gk, &rv) in g.iter_mut().zip(row) {
-            *gk += rv * ri;
-        }
-    }
-    g
-}
-
-/// Dense linear solve, Gaussian elimination with partial pivoting.
-/// `a` is n×n, `b` length n; both are consumed. Returns None if singular.
-fn solve_linear(a: &mut [Vec<f64>], b: &mut [f64]) -> Option<Vec<f64>> {
-    let n = b.len();
-    for col in 0..n {
-        // Pivot: largest |a[row][col]| at or below the diagonal.
-        let (piv, _) = (col..n).fold((col, a[col][col].abs()), |best, row| {
-            let v = a[row][col].abs();
-            if v > best.1 { (row, v) } else { best }
-        });
-        if a[piv][col].abs() < 1e-14 {
-            return None;
-        }
-        a.swap(piv, col);
-        b.swap(piv, col);
-
-        let inv = 1.0 / a[col][col];
-        for row in (col + 1)..n {
-            let f = a[row][col] * inv;
-            if f == 0.0 {
-                continue;
-            }
-            for k in col..n {
-                a[row][k] -= f * a[col][k];
-            }
-            b[row] -= f * b[col];
-        }
-    }
-
-    let mut out = vec![0.0; n];
-    for row in (0..n).rev() {
-        let s: f64 = a[row][row + 1..n].iter().zip(&out[row + 1..n]).map(|(av, xv)| av * xv).sum();
-        out[row] = (b[row] - s) / a[row][row];
-    }
-    Some(out)
 }
 
 // --- curve geometry ----------------------------------------------------------

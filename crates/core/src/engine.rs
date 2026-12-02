@@ -13,7 +13,7 @@ use wright_protocol::{
 
 use crate::document::{Config, Document, Param, Shape};
 use crate::{
-    append_modeling, arrange_plans, assembly, check_bounds,
+    append_modeling, arrange_plans, assembly, assembly_solve, check_bounds,
     collect_drawing, compare, diff_documents, drawing_sheet, dxf, execute_modeling,
     ensure_solid, expr, finish_curve_import, fmt_num, import2d, measure, mesh_import,
     patch_program, pick, primitives, print, read_snapshot, reference_checks, refs, render, resolve_work_plane,
@@ -277,6 +277,34 @@ impl Engine {
                     solids,
                     parameters,
                     bytes,
+                })
+            },
+
+            // --- part refresh: read the new source, record a replace step ----
+            Command::RefreshPart { doc, name, path, from } => {
+                self.doc(*doc)?;
+                let snapshot = match (path, from) {
+                    (Some(path), None) => read_snapshot(path)?,
+                    (None, Some(source)) => self.doc(*source)?.snapshot(None),
+                    (Some(_), Some(_)) => {
+                        return Err(Error::Invalid(
+                            "refresh_part takes either `path` or `from`, not both (hint: use \
+                             `from` for an open document, `path` for a saved .wcad)"
+                                .into(),
+                        ))
+                    },
+                    (None, None) => {
+                        return Err(Error::Invalid(
+                            "refresh_part needs a source: `path` to a .wcad file or `from` an \
+                             open document id"
+                                .into(),
+                        ))
+                    },
+                };
+                self.execute(Command::ReplacePart {
+                    doc: *doc,
+                    name: name.clone(),
+                    part: snapshot,
                 })
             },
 
@@ -746,16 +774,26 @@ impl Engine {
 
             Command::BillOfMaterials { doc } => {
                 let d = self.doc(*doc)?;
-                let rows = assembly::bill_of_materials(d);
+                let (rows, assembly) = assembly::bill_of_materials(d);
+                let total_volume = rows.iter().map(|r| r.volume).sum();
+                let total_surface_area = rows.iter().map(|r| r.surface_area).sum();
                 let total_mass_g = rows.iter().map(|r| r.mass_g).sum();
                 let total_cost = rows.iter().map(|r| r.cost).sum();
                 Ok(CommandResult::Bom {
                     doc: *doc,
                     rows,
+                    total_volume,
+                    total_surface_area,
                     total_mass_g,
                     total_cost,
                     currency: print::CURRENCY.to_string(),
+                    assembly,
                 })
+            },
+
+            Command::GetMates { doc } => {
+                let d = self.doc(*doc)?;
+                assembly_solve::report(d, *doc)
             },
 
             Command::CheckInterference { doc, instances, entities, tolerance } => {

@@ -1,0 +1,439 @@
+{
+  "format": "wright-document",
+  "version": 9,
+  "protocol": 1,
+  "name": "m28 mechanism",
+  "parameters": {
+    "turn": {
+      "value": 40.0,
+      "description": "driver angle [deg]"
+    }
+  },
+  "program": [
+    {
+      "method": "add_part",
+      "doc": 1,
+      "name": "wheel",
+      "part": {
+        "format": "wright-document",
+        "version": 9,
+        "protocol": 1,
+        "name": "wheel",
+        "parameters": {
+          "wheel_r": {
+            "value": 10.0,
+            "description": "wheel radius [mm]",
+            "min": 4.0,
+            "max": 30.0
+          }
+        },
+        "program": [
+          {
+            "method": "add_cylinder",
+            "doc": 1,
+            "name": "wheel",
+            "center": [
+              0.0,
+              0.0,
+              2.5
+            ],
+            "radius": "wheel_r",
+            "height": 5.0,
+            "segments": null,
+            "color": null
+          }
+        ]
+      }
+    },
+    {
+      "method": "add_part",
+      "doc": 1,
+      "name": "rack",
+      "part": {
+        "format": "wright-document",
+        "version": 9,
+        "protocol": 1,
+        "name": "rack",
+        "parameters": {},
+        "program": [
+          {
+            "method": "add_box",
+            "doc": 1,
+            "name": "bar",
+            "center": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "size": [
+              40.0,
+              6.0,
+              6.0
+            ],
+            "color": null
+          }
+        ]
+      }
+    },
+    {
+      "method": "add_part",
+      "doc": 1,
+      "name": "cam",
+      "part": {
+        "format": "wright-document",
+        "version": 9,
+        "protocol": 1,
+        "name": "cam",
+        "parameters": {},
+        "program": [
+          {
+            "method": "add_cylinder",
+            "doc": 1,
+            "name": "disc",
+            "center": [
+              0.0,
+              0.0,
+              2.0
+            ],
+            "radius": 8.0,
+            "height": 4.0,
+            "segments": null,
+            "color": null
+          }
+        ]
+      }
+    },
+    {
+      "method": "add_part",
+      "doc": 1,
+      "name": "follower",
+      "part": {
+        "format": "wright-document",
+        "version": 9,
+        "protocol": 1,
+        "name": "follower",
+        "parameters": {},
+        "program": [
+          {
+            "method": "add_cylinder",
+            "doc": 1,
+            "name": "pin",
+            "center": [
+              0.0,
+              0.0,
+              6.0
+            ],
+            "radius": 2.5,
+            "height": 12.0,
+            "segments": null,
+            "color": null
+          }
+        ]
+      }
+    },
+    {
+      "method": "add_instance",
+      "doc": 1,
+      "part": "wheel",
+      "name": "gear_a",
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation_deg": null,
+      "scale": null,
+      "parameters": null,
+      "color": [
+        0.25,
+        0.45,
+        0.75,
+        1.0
+      ],
+      "material": "petg"
+    },
+    {
+      "method": "add_instance",
+      "doc": 1,
+      "part": "wheel",
+      "name": "gear_b",
+      "translation": [
+        20.0,
+        0.0,
+        0.0
+      ],
+      "rotation_deg": null,
+      "scale": null,
+      "parameters": null,
+      "color": [
+        0.85,
+        0.45,
+        0.15,
+        1.0
+      ],
+      "material": "pla"
+    },
+    {
+      "method": "add_connector",
+      "doc": 1,
+      "instance": 1,
+      "name": "axis",
+      "point": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "method": "add_connector",
+      "doc": 1,
+      "instance": 2,
+      "name": "axis",
+      "point": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "method": "add_mate",
+      "doc": 1,
+      "kind": "gear",
+      "a": {
+        "instance": 1,
+        "connector": "axis"
+      },
+      "b": {
+        "instance": 2,
+        "connector": "axis"
+      },
+      "offset": null,
+      "ratio": -1.0,
+      "pitch_radius": null,
+      "profile": null
+    },
+    {
+      "method": "add_instance",
+      "doc": 1,
+      "part": "rack",
+      "name": "rack1",
+      "translation": [
+        0.0,
+        24.0,
+        0.0
+      ],
+      "rotation_deg": null,
+      "scale": null,
+      "parameters": null,
+      "color": null,
+      "material": "pla"
+    },
+    {
+      "method": "add_connector",
+      "doc": 1,
+      "instance": 3,
+      "name": "travel",
+      "point": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "method": "add_mate",
+      "doc": 1,
+      "kind": "rack",
+      "a": {
+        "instance": 1,
+        "connector": "axis"
+      },
+      "b": {
+        "instance": 3,
+        "connector": "travel"
+      },
+      "offset": null,
+      "ratio": null,
+      "pitch_radius": 10.0,
+      "profile": null
+    },
+    {
+      "method": "add_instance",
+      "doc": 1,
+      "part": "cam",
+      "name": "cam1",
+      "translation": [
+        50.0,
+        0.0,
+        0.0
+      ],
+      "rotation_deg": null,
+      "scale": null,
+      "parameters": null,
+      "color": null,
+      "material": "pla"
+    },
+    {
+      "method": "add_instance",
+      "doc": 1,
+      "part": "follower",
+      "name": "follower1",
+      "translation": [
+        50.0,
+        0.0,
+        24.0
+      ],
+      "rotation_deg": null,
+      "scale": null,
+      "parameters": null,
+      "color": null,
+      "material": "pla"
+    },
+    {
+      "method": "add_connector",
+      "doc": 1,
+      "instance": 4,
+      "name": "axis",
+      "point": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "method": "add_connector",
+      "doc": 1,
+      "instance": 5,
+      "name": "travel",
+      "point": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "method": "add_mate",
+      "doc": 1,
+      "kind": "cam",
+      "a": {
+        "instance": 4,
+        "connector": "axis"
+      },
+      "b": {
+        "instance": 5,
+        "connector": "travel"
+      },
+      "offset": null,
+      "ratio": null,
+      "pitch_radius": null,
+      "profile": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          90.0,
+          8.0
+        ],
+        [
+          180.0,
+          0.0
+        ]
+      ]
+    },
+    {
+      "method": "move_instance",
+      "doc": 1,
+      "instance": 1,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        "turn"
+      ],
+      "scale": null
+    },
+    {
+      "method": "move_instance",
+      "doc": 1,
+      "instance": 4,
+      "translation": null,
+      "rotation_deg": [
+        "turn",
+        0.0,
+        0.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "solve_mates",
+      "doc": 1,
+      "max_iterations": null,
+      "tolerance_mm": null,
+      "tolerance_deg": null
+    },
+    {
+      "method": "replace_part",
+      "doc": 1,
+      "name": "wheel",
+      "part": {
+        "format": "wright-document",
+        "version": 9,
+        "protocol": 1,
+        "name": "wheel",
+        "parameters": {
+          "wheel_r": {
+            "value": 12.0,
+            "description": "wheel radius [mm]",
+            "min": 4.0,
+            "max": 30.0
+          }
+        },
+        "program": [
+          {
+            "method": "add_cylinder",
+            "doc": 1,
+            "name": "wheel",
+            "center": [
+              0.0,
+              0.0,
+              2.5
+            ],
+            "radius": "wheel_r",
+            "height": 5.0,
+            "segments": null,
+            "color": null
+          }
+        ]
+      }
+    }
+  ],
+  "source": {
+    "language": "python",
+    "text": "\"\"\"M28 assembly maturity: a solved mechanism, a refresh and an exploded view.\n\nThis example exercises the whole M28 surface on a small machine:\n\n* a **gear pair** (ratio mate) driven by the ``turn`` parameter,\n* a **rack** whose travel is the pinion's angle times its pitch radius,\n* a **cam** indexing a lift table to move a follower,\n* ``get_mates``/``solve_mates`` reporting DOF and conflicts,\n* a **part refresh** after the wheel's radius changes,\n* per-instance **color and material**, an **exploded view**, and the\n  **BOM mass-properties roll-up**.\n\nEverything is a program step: reopen the saved assembly, change ``turn``, and\nthe mechanism re-poses with the same ids.\n\nUsage: .venv/bin/python examples/m28_assembly.py\n\"\"\"\n\nimport math\nimport os\nimport sys\nfrom pathlib import Path\n\nsys.path.insert(0, \"python\")  # noqa: E402\n\nfrom wright import Wright  # noqa: E402\n\nOUT = \"examples/m28_assembly\"\nTURN = 40.0\nPITCH_RADIUS = 10.0\nCAM_PROFILE = [[0.0, 0.0], [90.0, 8.0], [180.0, 0.0]]\n\n\ndef build_wheel(cad: Wright) -> int:\n    doc = cad.create_document(\"wheel\")[\"doc\"]\n    cad.set_parameter(doc, \"wheel_r\", 10.0, \"wheel radius [mm]\", min=4.0, max=30.0)\n    cad.add_cylinder(doc, \"wheel\", center=(0, 0, 2.5), radius=\"wheel_r\", height=5)\n    return doc\n\n\ndef build_rack(cad: Wright) -> int:\n    doc = cad.create_document(\"rack\")[\"doc\"]\n    cad.add_box(doc, \"bar\", center=(0, 0, 0), size=(40, 6, 6))\n    return doc\n\n\ndef build_cam(cad: Wright) -> int:\n    doc = cad.create_document(\"cam\")[\"doc\"]\n    cad.add_cylinder(doc, \"disc\", center=(0, 0, 2), radius=8, height=4)\n    return doc\n\n\ndef build_follower(cad: Wright) -> int:\n    doc = cad.create_document(\"follower\")[\"doc\"]\n    cad.add_cylinder(doc, \"pin\", center=(0, 0, 6), radius=2.5, height=12)\n    return doc\n\n\ndef main() -> None:\n    os.makedirs(OUT, exist_ok=True)\n    source = Path(__file__).read_text(encoding=\"utf-8\")\n\n    with Wright.spawn() as cad:\n        cad.initialize()\n        wheel_doc = build_wheel(cad)\n        rack_doc = build_rack(cad)\n        cam_doc = build_cam(cad)\n        follower_doc = build_follower(cad)\n\n        asm = cad.create_document(\"m28 mechanism\")[\"doc\"]\n        cad.set_parameter(asm, \"turn\", TURN, \"driver angle [deg]\")\n        for doc, name in (\n            (wheel_doc, \"wheel\"),\n            (rack_doc, \"rack\"),\n            (cam_doc, \"cam\"),\n            (follower_doc, \"follower\"),\n        ):\n            cad.import_part(asm, from_doc=doc, name=name)\n\n        # Gear pair: A is the driver, B the driven wheel. A only ever appears\n        # as the fixed side, so the solver grounds it automatically.\n        gear_a = cad.add_instance(\n            asm, \"wheel\", \"gear_a\", color=(0.25, 0.45, 0.75, 1), material=\"petg\"\n        )[\"instance\"]\n        gear_b = cad.add_instance(\n            asm, \"wheel\", \"gear_b\", translation=(20, 0, 0),\n            color=(0.85, 0.45, 0.15, 1), material=\"pla\",\n        )[\"instance\"]\n        cad.add_connector(asm, gear_a, \"axis\", (0, 0, 0), axis=(0, 0, 1))\n        cad.add_connector(asm, gear_b, \"axis\", (0, 0, 0), axis=(0, 0, 1))\n        gear = cad.add_mate(\n            asm, \"gear\", (gear_a, \"axis\"), (gear_b, \"axis\"), ratio=-1.0\n        )\n        print(\"gear:\", {k: gear.get(k) for k in (\"solved\", \"dof\", \"conflicts\")})\n\n        # Rack and pinion: travel = pitch radius * driver angle.\n        rack = cad.add_instance(\n            asm, \"rack\", \"rack1\", translation=(0, 24, 0), material=\"pla\"\n        )[\"instance\"]\n        cad.add_connector(asm, rack, \"travel\", (0, 0, 0), axis=(1, 0, 0))\n        rack_mate = cad.add_mate(\n            asm, \"rack\", (gear_a, \"axis\"), (rack, \"travel\"),\n            pitch_radius=PITCH_RADIUS,\n        )\n        print(\"rack:\", {k: rack_mate.get(k) for k in (\"solved\", \"dof\", \"conflicts\")})\n\n        # Cam and follower: the lift table indexes the follower's travel.\n        cam = cad.add_instance(asm, \"cam\", \"cam1\", translation=(50, 0, 0), material=\"pla\")\n        bob = cad.add_instance(\n            asm, \"follower\", \"follower1\", translation=(50, 0, 24), material=\"pla\"\n        )[\"instance\"]\n        cad.add_connector(asm, cam[\"instance\"], \"axis\", (0, 0, 0), axis=(1, 0, 0))\n        cad.add_connector(asm, bob, \"travel\", (0, 0, 0), axis=(0, 0, 1))\n        cam_mate = cad.add_mate(\n            asm, \"cam\", (cam[\"instance\"], \"axis\"), (bob, \"travel\"),\n            profile=CAM_PROFILE,\n        )\n        print(\"cam:\", {k: cam_mate.get(k) for k in (\"solved\", \"dof\", \"conflicts\")})\n\n        # Drive the mechanism through the assembly knob, then re-solve.\n        cad.move_instance(asm, gear_a, rotation_deg=(0, 0, \"turn\"))\n        cad.move_instance(asm, cam[\"instance\"], rotation_deg=(\"turn\", 0, 0))\n        solved = cad.solve_mates(asm)\n        print(\n            \"solved:\",\n            {k: solved.get(k) for k in (\"solved\", \"dof\", \"equations\", \"iterations\")},\n        )\n        for mate in solved[\"mates\"]:\n            print(\n                f\"  mate {mate['index']} {mate['kind']}: \"\n                f\"{mate['position_error_mm']:.2e} mm, \"\n                f\"{mate['angle_error_deg']:.2e} deg\"\n            )\n\n        # A bare inspection (no motion) proves the state is consistent.\n        check = cad.get_mates(asm)\n        print(\"inspection:\", {k: check.get(k) for k in (\"solved\", \"grounded\", \"free\")})\n\n        # Adopt a wider wheel: the part is a snapshot, so refresh it in place.\n        cad.set_parameter(wheel_doc, \"wheel_r\", 12.0)\n        refreshed = cad.refresh_part(asm, \"wheel\", from_doc=wheel_doc)\n        print(\"refresh:\", refreshed)\n\n        # BOM mass properties, with the two wheel materials side by side.\n        bom = cad.bill_of_materials(asm, full=True)\n        for row in bom[\"rows\"]:\n            print(\n                f\"BOM {row['item']}: {row['quantity']} x {row['part']} \"\n                f\"{row['volume']:.0f} mm3, {row['mass_g']:.1f} g, \"\n                f\"materials {row['materials']}\"\n            )\n        print(\n            \"assembly mass:\",\n            f\"{bom['assembly']['mass_g']:.1f} g\",\n            \"center of mass:\",\n            [round(v, 1) for v in bom[\"assembly\"][\"center_of_mass\"]],\n        )\n\n        # Save the assembled state, then show an exploded view.\n        saved = os.path.abspath(f\"{OUT}/m28_assembly.wcad\")\n        cad.save_document(asm, saved, source={\"language\": \"python\", \"text\": source})\n        svg = os.path.abspath(f\"{OUT}/m28_assembly.svg\")\n        cad.export_drawing(asm, svg, title=\"M28 mechanism\", balloons=True, bom=True)\n        exploded = cad.explode(asm, distance=35, direction=(0, 0, 1))\n        png = os.path.abspath(f\"{OUT}/m28_exploded.png\")\n        cad.render_offscreen(asm, path=png, width=1000, height=720)\n        print(\"exploded:\", len(exploded[\"moves\"]), \"instances\")\n\n        # Reopen the saved assembly and turn the knob: replay re-poses the\n        # whole mechanism deterministically.\n        reopened = cad.open_document(saved, name=\"m28 reopened\")[\"doc\"]\n        cad.set_parameter(reopened, \"turn\", 70.0)\n        scenes = cad.get_scene(reopened, meshes=False)[\"entities\"]\n        by_name = {e[\"name\"]: e for e in scenes}\n        angle_b = by_name[\"gear_b.wheel\"][\"rotation_deg\"][2]\n        rack_x = by_name[\"rack1.bar\"][\"translation\"][0]\n        follower_z = by_name[\"follower1.pin\"][\"translation\"][2]\n        expected_rack = PITCH_RADIUS * math.radians(70.0)\n        print(\"replayed gear_b angle:\", f\"{angle_b:.2f} deg\")\n        print(\"replayed rack travel:\", f\"{rack_x:.2f} mm (expected {expected_rack:.2f})\")\n        print(\"replayed follower z:\", f\"{follower_z:.2f} mm\")\n        print(f\"wrote {saved}, {svg} and {png}\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  }
+}
