@@ -70,6 +70,49 @@ class AssemblyClientTests(unittest.TestCase):
         )
         self.assertEqual(params["scale"], 2)
 
+    def test_export_drawing_m29_options_pass_through(self) -> None:
+        self.cad.export_drawing(
+            4,
+            "/tmp/out.pdf",
+            format="pdf",
+            views=[
+                {
+                    "view": "section",
+                    "section": {"origin": [0, 0, 0], "normal": [0, 1, 0]},
+                },
+                {
+                    "view": "detail",
+                    "detail": {"view": "top", "center": [10, 0, 2], "radius": 5},
+                },
+            ],
+            annotations=[
+                {
+                    "text": "BORE",
+                    "at": [4, 5],
+                    "leader": [8, 9],
+                    "tolerance": {"upper": 0.05},
+                    "frame": {"symbol": "position", "tolerance": 0.05, "datums": ["A"]},
+                }
+            ],
+            revisions=[{"rev": "A", "description": "Initial", "date": "2026-01-01"}],
+            sheets=[
+                {
+                    "title": "sheet one",
+                    "views": [{"kind": "front"}],
+                    "annotations": [("NOTE", (1, 2))],
+                }
+            ],
+        )
+        params = self.last()["params"]
+        self.assertEqual(params["format"], "pdf")
+        self.assertEqual(params["views"][0]["section"]["normal"], [0, 1, 0])
+        self.assertEqual(params["views"][1]["detail"]["radius"], 5)
+        self.assertEqual(params["annotations"][0]["tolerance"], {"upper": 0.05})
+        self.assertEqual(params["annotations"][0]["frame"]["datums"], ["A"])
+        self.assertEqual(params["revisions"][0]["rev"], "A")
+        self.assertEqual(params["sheets"][0]["views"], [{"view": "front"}])
+        self.assertEqual(params["sheets"][0]["annotations"], [{"text": "NOTE", "at": [1, 2]}])
+
     def test_add_mate_uses_the_shared_ref_sugar(self) -> None:
         self.cad.add_mate(
             3,

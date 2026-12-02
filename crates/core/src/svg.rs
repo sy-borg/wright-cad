@@ -42,6 +42,9 @@ fn style(role: Role) -> &'static str {
         Role::Visible => {
             r##"class="visible" fill="none" stroke="#111111" stroke-width="0.3" stroke-linecap="round" stroke-linejoin="round""##
         }
+        Role::Hatch => {
+            r##"class="hatch" fill="none" stroke="#111111" stroke-width="0.15" stroke-linecap="round" stroke-linejoin="round""##
+        }
         Role::Hidden => {
             r##"class="hidden" fill="none" stroke="#777777" stroke-width="0.18" stroke-dasharray="1.6 1" stroke-linecap="round" stroke-linejoin="round""##
         }

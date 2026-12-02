@@ -19,7 +19,7 @@ instead of starting over. DXF/SVG export closes the drawing loop, STEP export
 hands the solids to another CAD kernel as an explicit faceted B-rep, and
 assemblies add reusable parts, solvable mate systems with DOF/conflict reports,
 interference and mass-properties checks, exploded views and dimensioned
-multi-view drawing sheets.
+multi-sheet drawing sets (SVG, DXF and PDF).
 
 ```
 ┌───────────────┐   JSON-RPC (stdio/TCP)   ┌───────────────┐   ┌──────────────────┐
@@ -716,25 +716,56 @@ the rows, so a two-material assembly reports both and their masses.
 explicit `entities`), pruning by AABB and measuring the boolean intersection;
 `ok` is the short answer and each hit carries its volume and world bounds.
 
-**Drawing sheets** reuse the 2D writers. `export_drawing` projects the scene into
-front/top/right plus an isometric view by default (third-angle layout), or takes
-explicit `views` with sheet positions and a `scale`:
+**Drawing sheets** share one deterministic geometry model across SVG, DXF and
+PDF. `export_drawing` projects the scene into front/top/right plus an isometric
+view by default (third-angle layout), or takes explicit `views` with sheet
+positions and a `scale`:
 
 ```python
 cad.export_drawing(asm, "exports/assembly.svg", scale=1.0,
                    annotations=[("CHECK ALL EDGES", (20, 20))])
 cad.export_drawing(asm, "exports/assembly.dxf", format="dxf")
+cad.export_drawing(asm, "exports/assembly.pdf", format="pdf")
 ```
 
 Edges are rebuilt from welded topology: real feature edges (dihedral angle) plus
 per-view silhouettes, so cylinders read as outlines. Each edge is sampled and
 depth-tested against a deterministic screen-space grid; visible runs are solid
-black and occluded runs dashed grey. Orthographic views get overall width/height
-dimensions with extension lines and arrowheads, and the numbers are true model
-lengths even at a reduced scale. Instances get numbered balloons in the first
-orthographic view; the sheet gets a BOM table and a title block.
-`hidden_lines`, `dimensions`, `balloons` and `bom` are individually switchable.
-Output is deterministic: same scene + options → identical SVG or DXF bytes.
+black and occluded runs dashed grey. Dimensions are per-feature: the
+controlling planar face sets width/height, and every face-on hole gets a
+`Ø… THRU`/`DEPTH` leader instead of only an outer silhouette. The numbers are
+true model lengths even at a reduced scale. Instances get numbered balloons in
+the first orthographic view; the sheet gets a BOM table, a revision table and a
+title block. `hidden_lines`, `dimensions`, `balloons` and `bom` are
+individually switchable. Output is deterministic: same scene + options →
+identical SVG, DXF or PDF bytes.
+
+Derived views take their frame from the view spec:
+
+```python
+cad.export_drawing(doc, "exports/housing.svg", views=[
+    "front",
+    {"view": "section", "section": {"origin": [0, 0, 0], "normal": [0, 1, 0]}},
+    {"view": "detail", "detail": {"view": "top", "center": [30, 0, 4],
+                                  "radius": 8, "scale": 3}},
+    {"view": "auxiliary", "auxiliary": {"direction": [0.55, 1, 0]}},
+])
+```
+
+A **section** cuts on a plane (or a named plane datum), removes everything
+before it and hatches the cut face with even-odd scanlines; hidden lines are off
+by default for sections. A **detail** crops a circular region, clips every edge
+to the circle, draws the boundary and reports its scale in the label. An
+**auxiliary** view looks along an inclined direction with its own up vector.
+Section/detail labels default to `SECTION A-A`, `DETAIL A`, `AUX A` and can be
+overridden.
+
+Annotations carry the manufacturing intent: a `leader` points at a feature, a
+`tolerance` appends `±` or `+u/-l`, and a `frame` draws a GD&T feature-control
+box (`position`, `flatness`, `perpendicularity`, …). `revisions` rows appear in
+the title block and a revision table. `sheets` builds a multi-sheet set: SVG and
+DXF write one numbered file per sheet, PDF writes a single multi-page vector
+document with the base-14 Helvetica face (no external fonts, no timestamps).
 
 The committed example is `examples/assembly_drawing/`: the two-post clamp built
 from a plate and a post, the
@@ -742,7 +773,9 @@ from a plate and a post, the
 [DXF](examples/assembly_drawing/assembly_drawing.dxf)), its
 [3D render](examples/assembly_drawing/assembly.png), and the
 [self-contained `.wcad`](examples/assembly_drawing/assembly.wcad).
-`examples/assembly_drawing.py` regenerates all of it.
+`examples/assembly_drawing.py` regenerates all of it. The M29 example
+`examples/m29_drawings/` is a bearing housing drawn with a section, a detail and
+an auxiliary view, hole callouts, a GD&T note and a two-sheet PDF.
 
 <img src="examples/assembly_drawing/assembly_drawing.svg" width="820" alt="Dimensioned front, top, right and isometric views of the two-post clamp with balloons and a BOM">
 
@@ -1346,19 +1379,17 @@ editing is deliberately not a goal: replay is deterministic and
       color/material finish a part; and `bill_of_materials` rolls up area,
       centroid, center of mass, mass, cost and inertia. The assembly is now a
       design that can be checked, not only a placement record.
-
-### Next
-
-The next milestone carries the assembly's new checks onto the drawing sheet.
-
-The remaining milestones, in dependency order:
-
-- [ ] **M29 — Drawing maturity**: section, detail and auxiliary views with
+- [x] **M29 — Drawing maturity**: section, detail and auxiliary views with
       hatching; per-feature dimensions and hole callouts instead of overall
       width/height; tolerances and GD&T; revision tables; multi-sheet output;
       and PDF export. The existing deterministic sheet writer carries the new
       view types.
-- [ ] **M30 — Interoperability breadth**: PDF, glTF/GLB, OBJ and PLY output;
+
+### Next
+
+The remaining milestones, in dependency order:
+
+- [ ] **M30 — Interoperability breadth**: glTF/GLB, OBJ and PLY output;
       3MF with material assignments and instance structure; STEP with assembly
       structure and colors (still faceted); the import side stays on meshes plus
       the new DXF/SVG sketch path.
@@ -1371,15 +1402,16 @@ The remaining milestones, in dependency order:
 
 ## Status
 
-Milestone 28 is complete: assemblies are now solved and checked as a system.
-`add_mate` records a constraint and `solve_mates` fits the whole set, reporting
-remaining degrees of freedom per body and conflicts instead of letting the last
-mate win; `get_mates` inspects without moving and `ground_instance` pins or
-releases a body. Gear, rack and cam mates couple rotation to motion. Parts can
-be refreshed from their source in place, exploded views are replayable steps,
-instances carry their own color and material, and the BOM rolls up surface
-area, centroid, center of mass, mass, cost and inertia. The suite is **390
-tests** (359 core + 6 protocol + 8 server + 17 viewer), covering the solver and
+Milestone 29 is complete: the drawing sheet is now a production deliverable.
+Section views cut on a plane or datum and hatch the cut face, detail views crop
+and enlarge a circular region with a boundary and scale note, and auxiliary
+views look along an inclined direction. Dimensions are per-feature — the
+controlling planar face and every face-on hole — instead of only the outer
+silhouette, with `Ø… THRU`/`DEPTH` callouts. Annotations carry leaders,
+tolerances and GD&T feature-control frames; revisions feed a revision table and
+the title block; `sheets` writes numbered SVG/DXF files or one multi-page PDF
+from the engine's own deterministic vector writer. The suite is **396 tests**
+(365 core + 6 protocol + 8 server + 17 viewer), covering the solver and
 sketches, solids/booleans/edges, persistence and export, picking and
 script-as-source,
 validation and scene diffs, stable face/edge references, incremental rebuilds,
@@ -1387,7 +1419,9 @@ program patching and suppression, parametric pattern counts, shape leverage,
 interoperability (STL/OBJ/3MF, DXF/SVG import and export, STEP), import →
 parametric (DXF/SVG sketches with inferred constraints, sections,
 projections, primitive discovery and mesh repair), assemblies and drawing
-sheets, printability preflight (overhangs, bridges, bed contact, shells,
+sheets (section/detail/auxiliary views, hatching, feature dimensions and hole
+callouts, tolerances/GD&T, revisions and multi-sheet PDF), printability
+preflight (overhangs, bridges, bed contact, shells,
 cavities/cups, orientation scoring, bed layout, fit compensation and material
 mass/cost), measurement (exact/closest distance, face angles, section area,
 mass properties and clearance fits), visual verification (image/mesh
@@ -1411,7 +1445,7 @@ End-to-end printable examples: `examples/printable_bracket.py`,
 `incremental_rebuild.py`, `import_mesh.py`,
 `import_parametric.py`, `export_2d.py`, `step_export.py`,
 `assembly_drawing.py`, `variants.py`, `m27_sketch.py`, `m27_solids.py`,
-`m28_assembly.py`, and
+`m28_assembly.py`, `m29_drawings.py`, and
 `visual_verify.py`. Each runs profile → solid → validate → render → export; `cross_block.py` is the picture-to-part loop above,
 and `visual_verify.py` turns that loop into a score. `differential.py` is an
 assembly demo: an open car differential with visible bevel side/spider gears,
@@ -1427,6 +1461,12 @@ refresh, and the BOM mass-properties roll-up. It ships with the
 [assembled drawing](examples/m28_assembly/m28_assembly.svg), the
 [exploded render](examples/m28_assembly/m28_exploded.png) and its
 [self-contained `.wcad`](examples/m28_assembly/m28_assembly.wcad).
+`m29_drawings.py` is the drawing deliverable: a bearing housing with a section
+through the bore, a detail of a mounting hole, an auxiliary view, automatic
+hole callouts, a tolerance/GD&T note, revisions, a
+[dimensioned SVG sheet](examples/m29_drawings/m29_drawings.svg), a
+[two-sheet PDF](examples/m29_drawings/m29_drawings.pdf) and its
+[self-contained `.wcad`](examples/m29_drawings/m29_drawings.wcad).
 
 ## What agents say
 

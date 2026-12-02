@@ -46,6 +46,7 @@ pub mod measure;
 pub mod mesh_import;
 pub mod meshutil;
 pub mod pattern;
+pub mod pdf;
 pub mod pick;
 pub mod plane;
 pub mod primitives;

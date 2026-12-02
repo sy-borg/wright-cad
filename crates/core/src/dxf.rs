@@ -17,7 +17,7 @@ const LAYER_0: &str = "0";
 
 fn color(role: Role) -> i32 {
     match role {
-        Role::Drawing | Role::Visible | Role::Bom => 7, // white / black
+        Role::Drawing | Role::Visible | Role::Hatch | Role::Bom => 7, // white / black
         Role::Construction | Role::Hidden | Role::Sheet => 8, // dark grey
         Role::Profile | Role::Annotation => 5,         // blue
         Role::Dimension => 1,                          // red

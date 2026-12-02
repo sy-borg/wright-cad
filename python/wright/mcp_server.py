@@ -23,7 +23,7 @@ from typing import Any
 from .client import Wright, WrightError
 from .guide import help_text
 
-SERVER_INFO = {"name": "wright", "version": "0.5.0"}
+SERVER_INFO = {"name": "wright", "version": "0.7.0"}
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 MAX_BATCH = 500
 
@@ -100,9 +100,9 @@ add_mate registers a constraint solved as a system with DOF/conflict reporting,
 including gear/rack/cam relations (solve_mates re-solves, get_mates inspects,
 ground_instance pins a body). explode lays out an exploded view.
 bill_of_materials rolls up volume, surface area, centroid, mass, cost and
-inertia, check_interference answers overlaps, and export_drawing writes an SVG
-or DXF sheet with front/top/right/iso views, hidden lines, dimensions, balloons
-and a BOM.
+inertia, check_interference answers overlaps, and export_drawing writes an SVG,
+DXF or PDF sheet with orthographic, section, detail and auxiliary views,
+per-feature dimensions and hole callouts, balloons and a BOM.
 Printability preflight: validate also reports overhang area, bridge spans,
 first-layer contact, minimum feature, shells/floating islands, closed cavities
 with a suggested drainage hole, and cups; suggest_orientation scores stable
@@ -399,14 +399,22 @@ check_interference{doc,instances?,entities?,tolerance?=0.001} (pairwise
   volumetric overlap: by default across placed instances; or pass `entities`
   to check specific solids. Returns ok, checked and hits with intersection
   volume/bbox; session query),
-export_drawing{doc,path,format?:"svg"|"dxf",views?,scale?,hidden_lines?,
-  dimensions?,balloons?,bom?,title?,annotations?,config?} (multi-view engineering
-  drawing: default front/top/right/iso in third-angle layout, feature +
-  silhouette edges, hidden-line removal, overall dimensions in true model mm,
-  part balloons, BOM table, title block. A view is "front"/"top"/"right"/
-  "left"/"back"/"bottom"/"iso" or {view,at:[x,y],dimensions?} in sheet mm;
-  annotations are {text,at:[x,y]}; config renders a named variant on a scratch
-  copy without changing the active row; session command),
+export_drawing{doc,path,format?:"svg"|"dxf"|"pdf",views?,scale?,hidden_lines?,
+  dimensions?,balloons?,bom?,title?,annotations?,revisions?,sheets?,config?}
+  (multi-view engineering drawing: default front/top/right/iso in third-angle
+  layout, feature + silhouette edges, hidden-line removal, per-feature
+  dimensions and hole callouts in true model mm, part balloons, BOM table,
+  title block. A view is "front"/"top"/"right"/"left"/"back"/"bottom"/"iso"
+  or {view,at:[x,y],dimensions?,scale?} in sheet mm. Derived views:
+  {view:"section",section:{origin,normal|datum,up?,hatch_angle_deg?,
+  hatch_spacing_mm?,label?}} hatches the cut face;
+  {view:"detail",detail:{view,center,radius,scale?,label?}} crops/enlarges;
+  {view:"auxiliary",auxiliary:{direction,up?,label?}} looks along a normal.
+  annotations are {text,at:[x,y],leader?,tolerance?:{upper,lower?},
+  frame?:{symbol,tolerance,datums?}}; revisions are
+  {rev,description,date?,approved?}; sheets builds a multi-sheet set
+  (SVG/DXF numbered files, PDF pages). config renders a named variant on a
+  scratch copy without changing the active row; session command),
 save_document{doc,path,source?} (writes a .wcad JSON file: the program plus
   the current parameter values; geometry is rebuilt by replay, so the file stays
   small and diffable. source={language,text} embeds the authoring script as the

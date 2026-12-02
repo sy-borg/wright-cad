@@ -21,6 +21,8 @@ pub enum Role {
     Profile,
     /// Visible edges of a drawing view.
     Visible,
+    /// Section-view hatching across the cut face.
+    Hatch,
     /// Occluded edges, drawn dashed.
     Hidden,
     /// Dimension lines, extension lines and their text.

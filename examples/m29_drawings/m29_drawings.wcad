@@ -1,0 +1,168 @@
+{
+  "format": "wright-document",
+  "version": 9,
+  "protocol": 1,
+  "name": "bearing housing",
+  "parameters": {
+    "base": {
+      "value": 8.0,
+      "description": "base thickness [mm]",
+      "min": 4.0,
+      "max": 20.0,
+      "step": 1.0
+    },
+    "bore": {
+      "value": 9.0,
+      "description": "bearing bore radius [mm]",
+      "min": 4.0,
+      "max": 20.0,
+      "step": 0.5
+    },
+    "depth": {
+      "value": 56.0,
+      "description": "base depth [mm]",
+      "min": 30.0,
+      "max": 120.0,
+      "step": 4.0
+    },
+    "width": {
+      "value": 90.0,
+      "description": "base width [mm]",
+      "min": 50.0,
+      "max": 160.0,
+      "step": 5.0
+    }
+  },
+  "program": [
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "base",
+      "center": [
+        0.0,
+        0.0,
+        "base/2"
+      ],
+      "size": [
+        "width",
+        "depth",
+        "base"
+      ],
+      "color": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "boss",
+      "center": [
+        0.0,
+        0.0,
+        "base+15"
+      ],
+      "radius": 14.0,
+      "height": 30.0,
+      "segments": 48,
+      "color": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "bore",
+      "center": [
+        0.0,
+        0.0,
+        "base+12"
+      ],
+      "radius": "bore",
+      "height": 40.0,
+      "segments": 48,
+      "color": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "mount-30",
+      "center": [
+        -30.0,
+        0.0,
+        4.0
+      ],
+      "radius": 4.5,
+      "height": 20.0,
+      "segments": 32,
+      "color": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "mount+30",
+      "center": [
+        30.0,
+        0.0,
+        4.0
+      ],
+      "radius": 4.5,
+      "height": 20.0,
+      "segments": 32,
+      "color": null
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        1,
+        2
+      ],
+      "name": "housing",
+      "color": null
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "difference",
+      "entities": [
+        6,
+        3,
+        4,
+        5
+      ],
+      "name": "housing",
+      "color": null
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 1
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 2
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 3
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 4
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 5
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 6
+    }
+  ],
+  "source": {
+    "language": "python",
+    "text": "\"\"\"M29 drawing maturity: a production-style drawing set.\n\nOne parametric housing exercises every new sheet feature:\n\n* a **section view** through the bore, with hatched cut material,\n* a **detail view** enlarging a mounting hole,\n* an **auxiliary view** along an inclined direction,\n* **per-feature dimensions** instead of only the outer silhouette,\n* automatic **hole callouts** (``Ø9 THRU``),\n* **tolerances and a GD&T frame** on a note,\n* a **revision table** in the title block, and\n* a **two-sheet PDF** with one SVG sheet for the repo.\n\nUsage: .venv/bin/python examples/m29_drawings.py\n\"\"\"\n\nimport sys\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).resolve().parents[1] / \"python\"))\n\nfrom wright import Wright  # noqa: E402\n\nOUT = Path(\"examples/m29_drawings\")\n\n\ndef build_housing(cad: Wright) -> int:\n    doc = cad.create_document(\"bearing housing\")[\"doc\"]\n\n    cad.set_parameter(doc, \"width\", 90.0, \"base width [mm]\", min=50, max=160, step=5)\n    cad.set_parameter(doc, \"depth\", 56.0, \"base depth [mm]\", min=30, max=120, step=4)\n    cad.set_parameter(doc, \"base\", 8.0, \"base thickness [mm]\", min=4, max=20, step=1)\n    cad.set_parameter(doc, \"bore\", 9.0, \"bearing bore radius [mm]\", min=4, max=20, step=0.5)\n\n    cad.add_box(doc, \"base\", center=(0, 0, \"base/2\"), size=(\"width\", \"depth\", \"base\"))\n    cad.add_cylinder(\n        doc, \"boss\", center=(0, 0, \"base+15\"), radius=14, height=30, segments=48\n    )\n    cad.add_cylinder(\n        doc, \"bore\", center=(0, 0, \"base+12\"), radius=\"bore\", height=40, segments=48\n    )\n    for x in (-30.0, 30.0):\n        cad.add_cylinder(\n            doc, f\"mount{x:+.0f}\", center=(x, 0, 4), radius=4.5, height=20, segments=32\n        )\n\n    cad.boolean(doc, \"union\", [1, 2], name=\"housing\")\n    cad.boolean(doc, \"difference\", [6, 3, 4, 5], name=\"housing\")\n    for entity in (1, 2, 3, 4, 5, 6):\n        try:\n            cad.delete(doc, entity)\n        except Exception:\n            pass\n    return doc\n\n\ndef main() -> None:\n    OUT.mkdir(parents=True, exist_ok=True)\n    source = Path(__file__).read_text(encoding=\"utf-8\")\n    saved = OUT / \"m29_drawings.wcad\"\n    sheet = OUT / \"m29_drawings.svg\"\n    pdf = OUT / \"m29_drawings.pdf\"\n\n    with Wright.spawn() as cad:\n        cad.initialize()\n        doc = build_housing(cad)\n\n        front = {\"view\": \"front\"}\n        top = {\"view\": \"top\"}\n        section = {\n            \"view\": \"section\",\n            \"section\": {\n                \"origin\": [0, 0, 0],\n                \"normal\": [0, 1, 0],\n                \"hatch_angle_deg\": 45,\n                \"hatch_spacing_mm\": 2.2,\n            },\n        }\n        detail = {\n            \"view\": \"detail\",\n            \"detail\": {\n                \"view\": \"top\",\n                \"center\": [30, 0, 4],\n                \"radius\": 8,\n                \"scale\": 3,\n            },\n        }\n        auxiliary = {\n            \"view\": \"auxiliary\",\n            \"auxiliary\": {\"direction\": [0.55, 1, 0], \"up\": [0, 0, 1]},\n        }\n        revisions = [\n            {\n                \"rev\": \"A\",\n                \"description\": \"Initial release\",\n                \"date\": \"2026-11-04\",\n                \"approved\": \"SK\",\n            },\n            {\n                \"rev\": \"B\",\n                \"description\": \"Bore tolerance and GD&T\",\n                \"date\": \"2026-11-18\",\n                \"approved\": \"SK\",\n            },\n        ]\n        notes = [\n            {\n                \"text\": \"BORE\",\n                \"at\": [14, -34],\n                \"leader\": [30, -18],\n                \"tolerance\": {\"upper\": 0.05},\n                \"frame\": {\n                    \"symbol\": \"position\",\n                    \"tolerance\": 0.05,\n                    \"datums\": [\"A\", \"B\"],\n                },\n            },\n            {\"text\": \"BREAK SHARP EDGES 0.3\", \"at\": [14, -46]},\n        ]\n\n        # Sheet 1: the main views, one file, all automatic dimensions/hole\n        # callouts and the revision table.\n        report = cad.export_drawing(\n            doc,\n            str(sheet.resolve()),\n            format=\"svg\",\n            views=[front, top, section, detail],\n            title=\"Bearing housing\",\n            annotations=notes,\n            revisions=revisions,\n        )\n        print(\n            f\"sheet 1: {report['views']} views, {report['curves']} curves, \"\n            f\"{report['bytes']} bytes -> {sheet}\"\n        )\n\n        # A two-sheet PDF: the same geometry with a second sheet for the\n        # auxiliary and isometric views, still one deterministic document.\n        sheets = [\n            {\n                \"title\": \"Bearing housing - views\",\n                \"views\": [front, top, section, detail],\n            },\n            {\n                \"title\": \"Bearing housing - auxiliary\",\n                \"views\": [top, auxiliary, {\"view\": \"iso\"}],\n                \"annotations\": notes,\n            },\n        ]\n        report = cad.export_drawing(\n            doc,\n            str(pdf.resolve()),\n            format=\"pdf\",\n            scale=1.0,\n            sheets=sheets,\n            revisions=revisions,\n        )\n        print(\n            f\"PDF: {report['sheets']} sheets, {report['curves']} curves, \"\n            f\"{report['bytes']} bytes -> {pdf}\"\n        )\n\n        cad.save_document(doc, str(saved.resolve()), source={\"language\": \"python\", \"text\": source})\n        print(f\"saved {saved}\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  }
+}

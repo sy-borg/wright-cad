@@ -366,10 +366,17 @@ fn fit_cylinder(
     }
     let inner = radial_dot < 0.0;
     let mid = (amin + amax) / 2.0;
+    // `cx`/`cy` are measured from the cluster centroid, and `mid` is an
+    // absolute axial coordinate. Add the centroid's in-plane part back and
+    // let the axial part come from `mid` exactly once.
+    let centroid_axial = dot(cluster.centroid, axis);
     let center = [
-        u[0] * cx + v[0] * cy + axis[0] * mid,
-        u[1] * cx + v[1] * cy + axis[1] * mid,
-        u[2] * cx + v[2] * cy + axis[2] * mid,
+        cluster.centroid[0] + u[0] * cx + v[0] * cy
+            - axis[0] * centroid_axial + axis[0] * mid,
+        cluster.centroid[1] + u[1] * cx + v[1] * cy
+            - axis[1] * centroid_axial + axis[1] * mid,
+        cluster.centroid[2] + u[2] * cx + v[2] * cy
+            - axis[2] * centroid_axial + axis[2] * mid,
     ];
     let height = (amax - amin).max(0.0);
     Some((axis, center, radius, height, inner, bbox))
@@ -605,13 +612,47 @@ mod tests {
             block.indices.extend_from_slice(&[base + tri[0], base + tri[2], base + tri[1]]);
         }
         let report = primitives(&block, 1).unwrap();
+        let hole = report
+            .cylinders
+            .iter()
+            .find(|c| c.inner && c.radius > 4.9 && c.radius < 5.1)
+            .unwrap_or_else(|| panic!("{report:?}"));
         assert!(
-            report
-                .cylinders
-                .iter()
-                .any(|c| c.inner && c.radius > 4.9 && c.radius < 5.1),
-            "{report:?}"
+            (hole.center[0] - 10.0).abs() < 1e-3 && hole.center[1].abs() < 1e-3,
+            "hole centre must stay at the drilled location: {hole:?}"
         );
+    }
+
+    #[test]
+    fn two_holes_report_their_own_centres() {
+        // Two identical bores at x = ±12 used to collapse to the origin
+        // because the in-plane fit was measured from the cluster centroid and
+        // never added back. Drawings dimension from these centres.
+        let mut block = geo::box_mesh([60.0, 30.0, 6.0]);
+        let hole = geo::cylinder_mesh(4.0, 20.0, 24);
+        let mut base = block.positions.len() as u32;
+        for x in [-12.0f32, 12.0] {
+            for p in &hole.positions {
+                block.positions.push([p[0] + x, p[1], p[2]]);
+            }
+            for tri in hole.indices.chunks_exact(3) {
+                block.indices.extend_from_slice(&[
+                    base + tri[0],
+                    base + tri[2],
+                    base + tri[1],
+                ]);
+            }
+            base += hole.positions.len() as u32;
+        }
+        let report = primitives(&block, 1).unwrap();
+        let mut xs: Vec<f64> = report
+            .holes
+            .iter()
+            .map(|h| (h.center[0] * 1000.0).round() / 1000.0)
+            .collect();
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(xs.len(), 2, "{report:?}");
+        assert!((xs[0] + 12.0).abs() < 1e-3 && (xs[1] - 12.0).abs() < 1e-3, "{xs:?}");
     }
 
     #[test]

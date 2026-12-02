@@ -250,7 +250,7 @@ footer{padding:0 0 48px}
           <li>Deterministic tessellation and a software renderer</li>
           <li>STL, 3MF and <code>.wcad</code> export; STL, OBJ and 3MF import</li>
           <li>Parts, instances, mates, interference and BOM</li>
-          <li>Multi-view SVG/DXF sheets with hidden lines and dimensions</li>
+          <li>Multi-view SVG/DXF/PDF sheets with sections, details and tolerances</li>
         </ul>
       </div>
     </div>
@@ -480,7 +480,7 @@ footer{padding:0 0 48px}
       <div><h3>Interoperability</h3><p><code>import_mesh</code> reads STL/OBJ/3MF, welds and repairs the mesh, and bakes it into an <code>add_mesh</code> step so the <code>.wcad</code> reopens without the source file.</p></div>
       <div><h3>Import → parametric</h3><p><code>import_dxf</code>/<code>import_svg</code> turn drawings into constraint-solved sketches; <code>section</code>/<code>project</code> cut or project a solid into sketch geometry; <code>primitives</code> recovers planar faces, cylinder axes/radii and holes; <code>repair_mesh</code> fills holes, fixes winding and removes non-manifold junk. Mesh in → sketch → parametric part out.</p></div>
       <div><h3>2D and STEP output</h3><p><code>export_dxf</code>/<code>export_svg</code> write sketch-local drawings and cutter profiles; <code>export_step</code> writes an honest AP214 faceted B-rep, with open pieces as surface models. STEP import stays out of scope.</p></div>
-      <div><h3>Assemblies and drawings</h3><p>Embedded parts, instances with parameter overrides, connectors and mates, BOM and interference checks; <code>export_drawing</code> produces deterministic multi-view SVG/DXF sheets with hidden lines, dimensions, balloons and a title block.</p></div>
+      <div><h3>Assemblies and drawings</h3><p>Embedded parts, instances with parameter overrides, connectors and mates, BOM and interference checks; <code>export_drawing</code> produces deterministic SVG/DXF/PDF sheets with section, detail and auxiliary views, hatching, feature dimensions and hole callouts, tolerances/GD&amp;T, revisions and multi-sheet output.</p></div>
     </div>
   </div>
 </section>
@@ -584,13 +584,13 @@ python3 -m venv .venv
           <li><b>M26 Variants and expressions</b> <span>design tables, bounded/derived parameters, safe functions and units, named datums</span></li>
           <li><b>M27 Sketch and solid vocabulary</b> <span>ellipses, points, text, sketch fillet/chamfer/patterns/booleans, split, offset, thicken, draft, rib, emboss, variable fillets, asymmetric chamfers, holed lofts, twisted/tapered sweeps</span></li>
           <li><b>M28 Assembly maturity</b> <span>system mate solve with DOF and conflicts, gear/rack/cam mates, part refresh, exploded views, per-instance finish, BOM mass roll-up</span></li>
+          <li><b>M29 Drawing maturity</b> <span>section, detail and auxiliary views with hatching, feature dimensions and hole callouts, tolerances and GD&amp;T, revisions, multi-sheet SVG/DXF/PDF</span></li>
         </ul>
       </div>
       <div>
         <h3>Next</h3>
         <ul>
-          <li><b>M29 Drawing maturity</b> <span>sections, feature dimensions, tolerances, PDF</span></li>
-          <li><b>M30 Interoperability breadth</b> <span>PDF, glTF, 3MF materials, STEP assemblies</span></li>
+          <li><b>M30 Interoperability breadth</b> <span>glTF, OBJ/PLY, 3MF materials, STEP assemblies</span></li>
           <li><b>M31 Runtime and scene scaling</b> <span>delta scenes, jobs, visibility</span></li>
           <li><b>Later / UI polish</b> <span>Rust MCP server, PyO3 bindings</span></li>
         </ul>
@@ -606,7 +606,7 @@ python3 -m venv .venv
       <div><small>Project</small><span class="big">Wright CAD</span></div>
       <div><small>Licence</small><a href="https://github.com/sy-borg/wright-cad/blob/master/LICENSE">MIT</a></div>
       <div><small>Source</small><a href="https://github.com/sy-borg/wright-cad">sy-borg/wright-cad</a></div>
-      <div><small>Status</small>Milestone 28 · Assembly maturity</div>
+      <div><small>Status</small>Milestone 29 · Drawing maturity</div>
     </div>
   </div>
 </footer>

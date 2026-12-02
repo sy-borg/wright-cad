@@ -819,6 +819,8 @@ impl Engine {
                 bom,
                 title,
                 annotations,
+                revisions,
+                sheets,
                 config,
             } => {
                 let d = self.doc_for_export(*doc, config)?;
@@ -836,7 +838,9 @@ impl Engine {
                         balloons: *balloons,
                         bom: *bom,
                         annotations: annotations.as_deref().unwrap_or(&[]),
+                        revisions: revisions.as_deref().unwrap_or(&[]),
                     },
+                    sheets.as_deref(),
                 )
             },
 

@@ -35,7 +35,7 @@ __all__ = ["Wright", "WrightError", "WrightStdioTransport", "WrightTcpTransport"
 # engine round trip) so the common first mistake produces documentation
 # instead of an unknown-method error.
 _HELP_METHODS = frozenset({"help", "wright.help", "wright_help", "?"})
-__version__ = "0.5.0"
+__version__ = "0.7.0"
 
 
 class WrightError(RuntimeError):
@@ -2900,20 +2900,30 @@ class Wright:
         bom: bool | None = None,
         title: str | None = None,
         annotations: list[Any] | None = None,
+        revisions: list[Any] | None = None,
+        sheets: list[Any] | None = None,
         config: str | None = None,
     ) -> dict[str, Any]:
-        """Write a multi-view engineering drawing — a session command.
+        """Write an engineering drawing — a session command.
 
         ``views`` defaults to front, top, right and an isometric view, laid
         out third-angle. A view is ``"front"`` / ``"top"`` / ``"right"`` /
-        ``"left"`` / ``"back"`` / ``"bottom"`` / ``"iso"`` or a dict
+        ``"left"`` / ``"back"`` / ``"bottom"`` / ``"iso"`` / ``"section"`` /
+        ``"detail"`` / ``"auxiliary"`` or a dict
         ``{"view": "front", "at": [x, y], "dimensions": False}`` (sheet
-        millimeters). Orthographic views get overall width/height dimensions
-        (true model lengths even when ``scale`` is not 1) and hidden lines by
-        default. Instances get BOM balloons and the sheet gets a BOM table
-        and title block; ``annotations`` are ``{"text", "at"}`` or
-        ``(text, at)`` pairs in sheet millimeters. ``format`` is ``"svg"`` or
-        ``"dxf"``.
+        millimeters). Derived views add ``section={origin, normal, datum?,
+        up?, hatch_angle_deg?, hatch_spacing_mm?, label?}``,
+        ``detail={view, center, radius, scale?, label?}`` or
+        ``auxiliary={direction, up?, label?}``. Face-on holes get ``Ø``
+        callouts and the controlling face carries the width/height dimensions
+        (true model lengths even when ``scale`` is not 1). ``annotations`` are
+        ``{"text", "at", "leader"?, "tolerance"?, "frame"?}`` or ``(text,
+        at)`` pairs; ``tolerance`` is ``{upper, lower?}`` and ``frame`` is a
+        GD&T box ``{symbol, tolerance, datums?}``. ``revisions`` rows are
+        ``{rev, description, date?, approved?}``. ``sheets`` builds a
+        multi-sheet set (``{title?, views?, annotations?, scale?}``): SVG/DXF
+        write one numbered file per sheet, PDF a multi-page document.
+        ``format`` is ``"svg"``, ``"dxf"`` or ``"pdf"``.
         """
         payload = None
         if views is not None:
@@ -2923,14 +2933,33 @@ class Wright:
             notes = []
             for a in annotations:
                 if isinstance(a, dict):
-                    notes.append({"text": a["text"], "at": list(a["at"])})
+                    note = dict(a)
+                    note["at"] = list(note["at"])
+                    if "leader" in note and note["leader"] is not None:
+                        note["leader"] = list(note["leader"])
+                    notes.append(note)
                 else:
                     text_, at = a
                     notes.append({"text": text_, "at": list(at)})
+        page_specs = None
+        if sheets is not None:
+            page_specs = []
+            for s in sheets:
+                page = dict(s)
+                if page.get("views") is not None:
+                    page["views"] = [self._drawing_view(v) for v in page["views"]]
+                if page.get("annotations") is not None:
+                    page["annotations"] = [
+                        dict(a, at=list(a["at"])) if isinstance(a, dict) else
+                        {"text": a[0], "at": list(a[1])}
+                        for a in page["annotations"]
+                    ]
+                page_specs.append(page)
         return self._request(
             "export_drawing", doc=doc, path=path, format=format, views=payload,
             scale=scale, hidden_lines=hidden_lines, dimensions=dimensions,
-            balloons=balloons, bom=bom, title=title, annotations=notes, config=config,
+            balloons=balloons, bom=bom, title=title, annotations=notes,
+            revisions=revisions, sheets=page_specs, config=config,
         )
 
     def pick(

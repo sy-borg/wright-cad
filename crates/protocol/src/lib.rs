@@ -895,8 +895,9 @@ pub enum Command {
     },
 
     /// Write a multi-view engineering drawing of the document (or assembly)
-    /// as SVG or DXF. Views are orthographic projections with feature and
-    /// silhouette edges, hidden-line removal, overall dimensions, part
+    /// as SVG, DXF or PDF. Views are orthographic, isometric, section,
+    /// detail or auxiliary projections with feature and silhouette edges,
+    /// hidden-line removal, per-feature dimensions and hole callouts, part
     /// balloons and an optional BOM table + title block. Coordinates on the
     /// sheet are millimeters; `scale` scales the geometry but the dimension
     /// numbers stay true model lengths. A session command — no program entry,
@@ -918,8 +919,8 @@ pub enum Command {
         /// Draw occluded edges as dashed hidden lines (default true).
         #[serde(default)]
         hidden_lines: Option<bool>,
-        /// Add overall width/height dimensions to orthographic views
-        /// (default true). A view can override this.
+        /// Add per-feature dimensions and hole callouts to orthographic
+        /// views (default true). A view can override this.
         #[serde(default)]
         dimensions: Option<bool>,
         /// Number part instances with BOM balloons in the first orthographic
@@ -936,6 +937,16 @@ pub enum Command {
         /// Free annotation text placed in sheet millimeters.
         #[serde(default)]
         annotations: Option<Vec<DrawingAnnotation>>,
+        /// Revision-table rows, oldest first. The last row is the current
+        /// revision shown in the title block.
+        #[serde(default)]
+        revisions: Option<Vec<DrawingRevision>>,
+        /// Build a multi-sheet set. Each entry starts a new page with its own
+        /// views, title and annotations; SVG/DXF write one numbered file per
+        /// sheet and PDF writes a single multi-page document. Mutually
+        /// exclusive with the top-level `views`.
+        #[serde(default)]
+        sheets: Option<Vec<DrawingSheetSpec>>,
         /// Export a named configuration without changing the document's
         /// active configuration (default: the current state).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3716,13 +3727,15 @@ pub struct MateSystemReport {
     pub moves: Vec<InstanceMove>,
 }
 
-/// A drawing sheet format. Both reuse the existing deterministic 2D writers.
+/// A drawing sheet format. SVG/DXF reuse the existing deterministic 2D
+/// writers; PDF is written by the engine's own multi-page vector writer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DrawingFormat {
     #[default]
     Svg,
     Dxf,
+    Pdf,
 }
 
 impl DrawingFormat {
@@ -3730,16 +3743,21 @@ impl DrawingFormat {
         match self {
             Self::Svg => "svg",
             Self::Dxf => "dxf",
+            Self::Pdf => "pdf",
         }
     }
 }
 
-/// Which orthographic (or isometric) projection a drawing view uses.
+/// Which projection a drawing view uses.
 ///
 /// Third-angle placement: the front view looks along +Y (screen right +X,
 /// up +Z), the top view looks down -Z (right +X, up +Y) and belongs above the
 /// front view, and the right view looks along -X (right +Y, up +Z) and
 /// belongs to the right of the front view.
+///
+/// [`Self::Section`], [`Self::Detail`] and [`Self::Auxiliary`] take their
+/// frame from [`DrawingViewSpec::section`], [`DrawingViewSpec::detail`] and
+/// [`DrawingViewSpec::auxiliary`] respectively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewKind {
@@ -3750,6 +3768,9 @@ pub enum ViewKind {
     Left,
     Right,
     Iso,
+    Section,
+    Detail,
+    Auxiliary,
 }
 
 impl ViewKind {
@@ -3762,13 +3783,25 @@ impl ViewKind {
             Self::Left => "left",
             Self::Right => "right",
             Self::Iso => "iso",
+            Self::Section => "section",
+            Self::Detail => "detail",
+            Self::Auxiliary => "auxiliary",
         }
     }
 
-    /// True for the six axis-aligned views; the isometric view is excluded
-    /// from automatic dimensions.
+    /// True for the six axis-aligned views. Automatic dimensions are only
+    /// meaningful there; sections and auxiliary views may still opt in.
     pub fn is_orthographic(&self) -> bool {
-        !matches!(self, Self::Iso)
+        matches!(
+            self,
+            Self::Front | Self::Back | Self::Top | Self::Bottom | Self::Left | Self::Right
+        )
+    }
+
+    /// True for views built from an arbitrary viewing frame (section,
+    /// detail and auxiliary) rather than a named orthographic direction.
+    pub fn is_derived(&self) -> bool {
+        matches!(self, Self::Section | Self::Detail | Self::Auxiliary)
     }
 }
 
@@ -3781,7 +3814,7 @@ impl std::fmt::Display for ViewKind {
 /// One view on a drawing sheet. `at` is the sheet position (millimeters) of
 /// the projected geometry's bounding-box center; omit it for the automatic
 /// third-angle layout. `dimensions` overrides the sheet-wide default for
-/// this view.
+/// this view and `scale` the sheet-wide scale (drawn/model).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DrawingViewSpec {
     pub view: ViewKind,
@@ -3789,13 +3822,161 @@ pub struct DrawingViewSpec {
     pub at: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dimensions: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// Cutting-plane definition for [`ViewKind::Section`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<SectionSpec>,
+    /// Crop and enlargement for [`ViewKind::Detail`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<DetailSpec>,
+    /// Viewing frame for [`ViewKind::Auxiliary`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auxiliary: Option<AuxiliarySpec>,
+}
+
+/// A section view cuts the model with a plane and draws what is left behind
+/// it, with the cut face hatched.
+///
+/// `normal` is the viewing direction. Geometry on the near side of the plane
+/// (`dot(p - origin, normal) < 0`) is removed, so a front section through the
+/// origin is `origin: [0,0,0], normal: [0,1,0]`. When `datum` names a plane
+/// datum, its origin and normal override `origin`/`normal`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SectionSpec {
+    #[serde(default)]
+    pub origin: Vec3,
+    #[serde(default = "section_default_normal")]
+    pub normal: Vec3,
+    /// A named plane datum to cut with instead of the explicit plane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub datum: Option<String>,
+    /// In-plane up direction; defaults to +Z (or +Y when the cut is vertical).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<Vec3>,
+    /// Hatch line angle in degrees (default 45).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hatch_angle_deg: Option<f64>,
+    /// Hatch line spacing on the sheet in millimeters (default 2.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hatch_spacing_mm: Option<f64>,
+    /// Label override, e.g. `"A-A"`. Defaults to `A-A`, `B-B`, ... in view
+    /// order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+fn section_default_normal() -> Vec3 {
+    [0.0, 1.0, 0.0]
+}
+
+/// A detail view is a circular crop around a world-space point, enlarged so
+/// small features can be dimensioned.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetailSpec {
+    /// Base projection direction the crop is taken from (default `front`).
+    #[serde(default = "detail_default_view")]
+    pub view: ViewKind,
+    /// World-space center of the crop.
+    pub center: Vec3,
+    /// World-space crop radius.
+    pub radius: f64,
+    /// Enlargement on the sheet relative to the global scale (default 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// Label override; defaults to `DETAIL A`, `DETAIL B`, ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+fn detail_default_view() -> ViewKind {
+    ViewKind::Front
+}
+
+/// An auxiliary view looks along an inclined direction, typically the normal
+/// of a face that is foreshortened in the main views.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuxiliarySpec {
+    /// Viewing direction (from the camera into the scene).
+    pub direction: Vec3,
+    /// In-plane up direction; defaults to +Z (or +Y when the view is vertical).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<Vec3>,
+    /// Label override; defaults to `AUX A`, `AUX B`, ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// A linear tolerance printed after a drawing annotation, in millimeters.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DimensionTolerance {
+    /// Allowed deviation in +mm (the printed `+` value).
+    #[serde(default)]
+    pub upper: f64,
+    /// Allowed deviation in -mm; equal to `upper` prints `±`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lower: Option<f64>,
+}
+
+/// A feature-control frame (GD&T) attached to a drawing annotation.
+///
+/// `symbol` is a case-insensitive token: `position`, `flatness`,
+/// `straightness`, `circularity`, `cylindricity`, `perpendicularity`,
+/// `parallelism`, `angularity`, `concentricity`, `symmetry`, `profile`,
+/// `runout`, `diameter` or `radius`. It is printed with its short engineering
+/// abbreviation so the sheet stays readable in every format.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GdtFrame {
+    pub symbol: String,
+    /// Tolerance zone width/diameter in millimeters.
+    pub tolerance: f64,
+    /// Datum letters, in order (e.g. `["A", "B"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub datums: Vec<String>,
 }
 
 /// Free text on a drawing sheet, at sheet coordinates (millimeters).
+///
+/// `leader` draws a leader line from `at` to that sheet point (for callouts);
+/// `tolerance` appends a `±`/`+/-` value and `frame` draws a GD&T box below
+/// the text.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DrawingAnnotation {
     pub text: String,
     pub at: [f64; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leader: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance: Option<DimensionTolerance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<GdtFrame>,
+}
+
+/// One revision-table row.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DrawingRevision {
+    /// Revision letter/number printed in the title block and the table.
+    pub rev: String,
+    pub description: String,
+    /// Free text date. The engine never reads the clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved: Option<String>,
+}
+
+/// One page of a multi-sheet drawing set. Omitted fields fall back to the
+/// export command's top-level values.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DrawingSheetSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<Vec<DrawingViewSpec>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<Vec<DrawingAnnotation>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
 }
 
 /// One BOM line (see [`Command::BillOfMaterials`]).
@@ -4100,7 +4281,9 @@ pub enum CommandResult {
         hits: Vec<InterferenceHit>,
     },
     /// A multi-view engineering drawing was written (see
-    /// [`Command::ExportDrawing`]).
+    /// [`Command::ExportDrawing`]). `path` is the first file; `paths` lists
+    /// every sheet written for SVG/DXF (PDF is one multi-page file) and is
+    /// empty when the writer used the single `path`.
     DrawingExported {
         doc: DocId,
         path: String,
@@ -4108,6 +4291,11 @@ pub enum CommandResult {
         views: usize,
         curves: usize,
         bytes: usize,
+        /// Number of sheets/pages written (default 1).
+        #[serde(default)]
+        sheets: usize,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<String>,
     },
     /// A mesh file was imported as a solid (see [`Command::ImportMesh`]).
     /// `vertices` and `triangles` are the cleaned counts, and `dropped`
@@ -5491,6 +5679,8 @@ mod tests {
                 bom: None,
                 title: None,
                 annotations: None,
+                revisions: None,
+                sheets: None,
                 config: None,
             },
             Command::Export3mf { doc: 1, path: "/tmp/a.3mf".into(), entities: None, config: None },

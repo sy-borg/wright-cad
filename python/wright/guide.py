@@ -330,7 +330,8 @@ Deliver: export_stl{doc,path,entities?,config?} (binary, world space),
 export_3mf{doc,path,entities?,config?} (one named, colored object per solid;
 prefer it for multi-part/colored builds), export_step{doc,path} (faceted B-rep
 for other CAD), export_drawing{doc,path,format?,views?,dimensions?,balloons?,
-bom?,title?} (engineering sheet). Paths are absolute and on the server.
+bom?,title?,revisions?,sheets?} (engineering sheet: SVG/DXF/PDF, orthographic,
+section, detail and auxiliary views). Paths are absolute and on the server.
 """
 
 ASSEMBLY = """\
@@ -381,8 +382,22 @@ Ask: bill_of_materials{doc} (quantity, volume, surface area, centroid,
 materials, mass, cost, inertia, plus document totals and an assembly roll-up),
 check_interference{doc,
 instances?,entities?,tolerance?} (pairwise overlap with volume/bbox),
-export_drawing{doc,path,...} (front/top/right/iso, hidden lines, dimensions,
-balloons, BOM, title block; render/export after explode for an exploded view).
+export_drawing{doc,path,format?:"svg"|"dxf"|"pdf",views?,scale?,
+hidden_lines?,dimensions?,balloons?,bom?,title?,annotations?,revisions?,
+sheets?,config?} (engineering sheet). Views are front/top/right/left/back/
+bottom/iso plus:
+  section{view:"section",section:{origin,normal|datum,up?,hatch_angle_deg?,
+    hatch_spacing_mm?,label?}} cuts at the plane and hatches the cut face;
+  detail{view:"detail",detail:{view,center,radius,scale?,label?}} crops and
+    enlarges a circular region with a boundary and scale note;
+  auxiliary{view:"auxiliary",auxiliary:{direction,up?,label?}} looks along an
+  inclined direction.
+Dimensions are per-feature: the controlling planar face sets width/height and
+every face-on hole gets a "Ø8 THRU" (or DEPTH) leader. annotations are
+{text,at,leader?,tolerance?:{upper,lower?},frame?:{symbol,tolerance,datums?}}
+for tolerances and GD&T boxes; revisions are {rev,description,date?,approved?};
+sheets makes a multi-sheet set (SVG/DXF numbered files, PDF pages). Render or
+export after explode for an exploded view.
 Session queries leave the scene alone.
 """
 
