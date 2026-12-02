@@ -35,6 +35,8 @@ fn set_num(e: &mut Engine, name: &str, value: f64) -> CommandResult {
     .unwrap()
 }
 
+// Kept for tests that set an expression directly (set_derived is the usual path).
+#[allow(dead_code)]
 fn set_expr(e: &mut Engine, name: &str, value: &str) -> CommandResult {
     e.execute(Command::SetParameter {
         doc: 1,
