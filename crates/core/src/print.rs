@@ -25,7 +25,7 @@
 //!
 //! No randomness, clocks, hash iteration or locale-dependent formatting.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::{
     Bbox, BridgeSpan, CavityReport, CupReport, FirstLayerReport, FitClass, FitClassInfo, FitReport,
@@ -258,6 +258,22 @@ pub fn analyze(mesh: &Mesh, min_wall: Option<f64>, settings: &Settings) -> Print
 pub fn with_feature_at(mut report: PrintReport, at: Option<Vec3>) -> PrintReport {
     report.min_feature_at = at;
     report
+}
+
+/// Number of connected shells in a mesh, using the same exact-position weld
+/// and triangle union-find as [`analyze`]. `fuse_mesh` reports this before and
+/// after the rebuild so the caller can see whether the overlap collapsed into
+/// one body.
+pub(crate) fn shell_count(mesh: &Mesh) -> usize {
+    let Ok((positions, welded)) = edges::weld(mesh) else {
+        return 0;
+    };
+    if welded.len() < 3 {
+        return 0;
+    }
+    let tris = build_triangles(&positions, &welded);
+    let roots: BTreeSet<usize> = components(&tris).into_iter().collect();
+    roots.len()
 }
 
 // --- triangles -----------------------------------------------------------------

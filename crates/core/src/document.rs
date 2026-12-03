@@ -1208,6 +1208,7 @@ fn remap_command(
         | Command::Project { entity, .. }
         | Command::RepairMesh { entity, .. } => e(entity)?,
         Command::Boolean { entities: ids, .. }
+        | Command::FuseMesh { entities: ids, .. }
         | Command::LinearPattern { entities: ids, .. }
         | Command::CircularPattern { entities: ids, .. }
         | Command::Mirror { entities: ids, .. } => {

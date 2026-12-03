@@ -1223,6 +1223,31 @@ class Wright:
             "boolean", doc=doc, op=op, entities=entities, name=name, color=color
         )
 
+    def fuse_mesh(
+        self,
+        doc: int,
+        entities: list[int],
+        name: str | None = None,
+        color: tuple[float, float, float, float] | None = None,
+    ) -> dict[str, Any]:
+        """Rebuild one or more solids into a single printable solid.
+
+        This is the explicit opt-in for imported meshes that contain several
+        shells which overlap or penetrate. Unlike :meth:`boolean`, it accepts
+        a single entity with multiple closed shells, self-intersections and
+        coincident walls; the robust kernel reconstructs the material by
+        winding number, so overlaps merge, interior walls disappear,
+        inside-out shells become solid and correctly wound cavities stay
+        empty. It retriangulates, so import never does it automatically.
+
+        Creates a new entity (sources are kept) and reports ``shells_before``,
+        ``shells`` and ``single_shell``. Open input is rejected; run
+        :meth:`repair_mesh` first to fill holes.
+        """
+        return self._request(
+            "fuse_mesh", doc=doc, entities=entities, name=name, color=color
+        )
+
     def fillet(
         self,
         doc: int,

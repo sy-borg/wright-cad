@@ -78,7 +78,10 @@ pub const DOCUMENT_FORMAT: &str = "wright-document";
 /// `ground_instance`, `set_instance_appearance`, `explode`, `replace_part`)
 /// and new mate kinds (gear, rack, cam). An older reader would silently drop
 /// a system mate, a grounding, an exploded-view offset or a part refresh.
-pub const DOCUMENT_VERSION: u32 = 9;
+///
+/// 10: explicit mesh fusing. `fuse_mesh` is a new program step; an older
+/// reader would silently keep the original overlapping shells unrepaired.
+pub const DOCUMENT_VERSION: u32 = 10;
 
 pub type DocId = u64;
 pub type EntityId = u64;
@@ -477,6 +480,29 @@ pub enum Command {
         op: BooleanOp,
         /// Operand entity ids, in order. For `difference` the first id is
         /// the solid everything else is subtracted from.
+        entities: Vec<EntityId>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<Rgba>,
+    },
+
+    /// Rebuild one or more solids into a single printable solid, explicitly
+    /// resolving overlaps, penetrations, coincident faces, self-intersections
+    /// and interior walls. Unlike [`Command::Boolean`] this accepts an
+    /// imported entity that contains several shells (and shells that intersect
+    /// themselves); the robust kernel classifies the material by winding
+    /// number, so overlapping shells fuse, inside-out shells become solid and
+    /// correctly wound cavities stay empty.
+    ///
+    /// This is deliberately opt-in: importing a mesh never fuses it, because
+    /// the operation retriangulates and can change a design that merely looks
+    /// like overlapping parts. The result becomes a new entity, placed at the
+    /// center of its bounding box with identity rotation/scale; sources are
+    /// kept, exactly like [`Command::Boolean`].
+    FuseMesh {
+        doc: DocId,
+        /// Source entities to rebuild together, in order.
         entities: Vec<EntityId>,
         #[serde(default)]
         name: Option<String>,
@@ -2131,6 +2157,7 @@ impl Command {
             Command::Fillet { doc, .. } => CommandMeta::modeling("fillet", *doc),
             Command::Chamfer { doc, .. } => CommandMeta::modeling("chamfer", *doc),
             Command::Boolean { doc, .. } => CommandMeta::modeling("boolean", *doc),
+            Command::FuseMesh { doc, .. } => CommandMeta::modeling("fuse_mesh", *doc),
             Command::Transform { doc, .. } => CommandMeta::modeling("transform", *doc),
             Command::SetColor { doc, .. } => CommandMeta::modeling("set_color", *doc),
             Command::SetMaterial { doc, .. } => CommandMeta::modeling("set_material", *doc),
@@ -2321,6 +2348,7 @@ impl Command {
             | Command::Fillet { doc: d, .. }
             | Command::Chamfer { doc: d, .. }
             | Command::Boolean { doc: d, .. }
+            | Command::FuseMesh { doc: d, .. }
             | Command::Transform { doc: d, .. }
             | Command::SetColor { doc: d, .. }
             | Command::SetMaterial { doc: d, .. }
@@ -4356,6 +4384,26 @@ pub enum CommandResult {
         planar_faces: Vec<FaceGroupInfo>,
         cylinders: Vec<CylinderInfo>,
         holes: Vec<HoleCandidate>,
+    },
+    /// One or more solids were rebuilt into a single printable solid (see
+    /// [`Command::FuseMesh`]). `shells` is the number of connected shells in
+    /// the result, so `single_shell` answers whether the overlap really
+    /// collapsed into one body.
+    MeshFused {
+        doc: DocId,
+        entity: EntityId,
+        name: String,
+        /// Connected shells in the source geometry (summed per entity).
+        shells_before: usize,
+        /// Connected shells in the rebuilt result.
+        shells: usize,
+        /// `shells == 1`.
+        single_shell: bool,
+        /// New signed world volume (mm³).
+        volume: f64,
+        tris: usize,
+        /// The fused local mesh.
+        mesh: Mesh,
     },
     /// A mesh was repaired in place (see [`Command::RepairMesh`]).
     MeshRepaired {

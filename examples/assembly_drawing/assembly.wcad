@@ -1,6 +1,6 @@
 {
   "format": "wright-document",
-  "version": 9,
+  "version": 10,
   "protocol": 1,
   "name": "two-post clamp",
   "parameters": {},
@@ -11,7 +11,7 @@
       "name": "plate",
       "part": {
         "format": "wright-document",
-        "version": 9,
+        "version": 10,
         "protocol": 1,
         "name": "plate",
         "parameters": {
@@ -117,7 +117,7 @@
       "name": "post",
       "part": {
         "format": "wright-document",
-        "version": 9,
+        "version": 10,
         "protocol": 1,
         "name": "post",
         "parameters": {

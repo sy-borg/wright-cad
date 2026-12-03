@@ -72,6 +72,7 @@ COMMAND_GROUPS: "dict[str, tuple[str, ...]]" = {
     "interoperability and import": (
         "import_mesh", "add_mesh", "import_dxf", "import_svg",
         "add_sketch_curves", "section", "project", "primitives", "repair_mesh",
+        "fuse_mesh",
     ),
     "queries, measurement and export": (
         "pick", "faces", "edges", "validate", "suggest_orientation", "arrange",
@@ -129,6 +130,9 @@ ALIASES = {
     "dxf": "export_dxf",
     "clean": "repair_mesh",
     "repair": "repair_mesh",
+    "fuse": "fuse_mesh",
+    "merge_shells": "fuse_mesh",
+    "weld_shells": "fuse_mesh",
     "measure_distance": "measure",
     "mass": "mass_properties",
     "interference": "check_interference",
@@ -431,6 +435,17 @@ A non-watertight import is allowed: validate reports it and booleans reject
 it. repair_mesh{doc,entity,fill_holes?,fix_winding?,remove_non_manifold?} welds,
 orients shells outward, drops bad triangles and fills closed loops IN PLACE.
 
+Overlapping shells: an STL/3MF may contain several closed shells that overlap
+or penetrate, and a single imported entity can hold them all. boolean is the
+wrong tool for that (it needs separate, closed operands) and import never
+changes the geometry. fuse_mesh{doc,entities:[ids],name?,color?} is the
+explicit opt-in: it robustly rebuilds the material by winding number, so
+overlaps merge into one shell, interior walls vanish, inside-out shells become
+solid and correctly wound cavities stay empty. It creates a NEW entity and
+keeps the sources; delete them once the fused result is right. Open input is
+rejected — run repair_mesh first. The result reports shells_before, shells and
+single_shell, so check that the overlap actually collapsed.
+
 2D drawings: import_dxf / import_svg{doc,path,name?,plane?,scale?,
 auto_constraints?} bring LINE/CIRCLE/ARC/POLYLINE (or SVG paths) in as a
 constraint-solved sketch; $INSUNITS / viewBox convert to mm. auto_constraints
@@ -528,7 +543,9 @@ ERRORS AND RECOVERY
                          and replay your script. Old entity ids are gone.
 non-watertight / boolean rejected
                          validate{doc} names the defect; repair_mesh can weld,
-                         orient, drop fins and fill closed loops.
+                         orient, drop fins and fill closed loops. For several
+                         overlapping shells in one import, repair_mesh first,
+                         then fuse_mesh (explicit; import never fuses).
 sketch profile is not closed
                          Extrude needs a closed loop (or nested loops for
                          holes). Check validate{doc} on the sketch, then

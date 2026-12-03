@@ -104,8 +104,9 @@ Commands, grouped by intent:
 - **Documents**: `initialize`, `list_documents`, `create_document`,
   `close_document`, `clear_document` (reset in place, keeping id and name)
 - **Primitives**: `add_box`, `add_sphere`, `add_cylinder`
-- **Modelling**: `boolean`, `transform`, `set_color`, `set_material`, `delete`,
-  `fillet`, `chamfer`, `split`, `offset_solid`, `draft`, `emboss`
+- **Modelling**: `boolean`, `fuse_mesh`, `transform`, `set_color`,
+  `set_material`, `delete`, `fillet`, `chamfer`, `split`, `offset_solid`,
+  `draft`, `emboss`
 - **Shape leverage**: `linear_pattern`, `circular_pattern`, `mirror`,
   `shell`, `hole`, `sweep`, `loft`, `thread`, `thicken`, `rib`
 - **Assemblies**: `import_part`, `add_part`, `refresh_part`, `replace_part`,
@@ -200,6 +201,20 @@ explicit repair: it welds, orients each connected shell outward, drops
 triangles that make an edge non-manifold, and fills closed boundary loops. The
 command is part of the program, so the repair replays and the entity keeps its
 id.
+
+An STL or 3MF can also contain several closed shells that overlap or
+penetrate each other — a common export of a multi-body CAD scene — and one
+`import_mesh` entity holds all of them. `boolean` is the wrong tool there: it
+takes separate, closed operands and the exact kernel rejects self-intersecting
+geometry. `fuse_mesh{doc,entities:[ids],name?,color?}` is the explicit opt-in
+that rebuilds the material by winding number: overlapping shells merge into one
+surface, interior walls disappear, an inside-out body still counts as solid,
+and a correctly wound cavity stays empty. It creates a new entity and keeps
+the sources, exactly like `boolean`; `shells_before`, `shells` and
+`single_shell` report whether the overlap actually collapsed. Open input is
+rejected with a hint to run `repair_mesh` first, and import never fuses
+automatically — retriangulating a design that merely looks overlapping must
+stay a deliberate step.
 
 ### Import → parametric (M22)
 
@@ -1289,8 +1304,9 @@ editing is deliberately not a goal: replay is deterministic and
       tangent/equal/concentric/symmetric/angle/point-on-line constraints,
       construction geometry, trim/extend/offset, conflict diagnostics.
 - [x] **M18 — Interoperability**: `import_mesh` (STL/OBJ/3MF → self-contained
-      `add_mesh` step); DXF/SVG drawing export; AP214 faceted-B-rep STEP export
-      (no STEP import).
+      `add_mesh` step) and explicit `fuse_mesh` for imports that hold several
+      overlapping or penetrating shells; DXF/SVG drawing export; AP214
+      faceted-B-rep STEP export (no STEP import).
 - [x] **M19 — Assemblies and drawings**: embedded part snapshots and instances
       with parameter overrides; connectors and sequential mates; BOM;
       AABB-pruned interference; deterministic SVG/DXF drawing sheets with

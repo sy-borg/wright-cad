@@ -3023,7 +3023,7 @@ fn save_is_byte_stable_across_reopen() {
 
     let text = String::from_utf8(first).unwrap();
     assert!(text.contains("\"format\": \"wright-document\""));
-    assert!(text.contains("\"version\": 9"));
+    assert!(text.contains("\"version\": 10"));
     assert!(text.contains("print('hi')"), "the embedded source is preserved");
     // The file is the program, not the geometry.
     assert!(!text.contains("\"mesh\""));
@@ -6017,6 +6017,191 @@ fn imported_mesh_participates_in_booleans_and_transforms() {
     })
     .unwrap();
     let _ = std::fs::remove_file(stl_path);
+}
+
+#[test]
+fn fuse_mesh_merges_overlapping_solids_and_replays() {
+    let mut e = engine();
+    let base = add_box(&mut e, [0.0, 0.0, 5.0], [10.0; 3]);
+    let other = add_box(&mut e, [5.0, 0.0, 5.0], [10.0; 3]);
+
+    let fused = match e
+        .execute(Command::FuseMesh {
+            doc: 1,
+            entities: vec![base, other],
+            name: Some("body".into()),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::MeshFused {
+            entity,
+            shells_before,
+            shells,
+            single_shell,
+            volume,
+            ..
+        } => {
+            assert_eq!(entity, 3);
+            assert_eq!(shells_before, 2);
+            assert_eq!(shells, 1);
+            assert!(single_shell);
+            assert!((volume - 1500.0).abs() < 1e-6, "{volume}");
+            entity
+        },
+        r => panic!("unexpected result {r:?}"),
+    };
+
+    match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: Some(vec![fused]),
+            min_wall_mm: None,
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { ok, solids, .. } => {
+            assert!(ok, "{solids:?}");
+            assert!(solids[0].watertight, "{solids:?}");
+            assert_eq!(solids[0].self_intersections, 0, "{solids:?}");
+            assert!((solids[0].volume - 1500.0).abs() < 1e-6, "{solids:?}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // The fuse is a program step: save/open must replay the same scene.
+    let before = scene_meshes(&e);
+    let (_, wcad_s) = temp_file("wright_fuse.wcad");
+    e.execute(Command::SaveDocument { doc: 1, path: wcad_s.clone(), source: None }).unwrap();
+    let mut b = Engine::new();
+    b.execute(Command::OpenDocument { path: wcad_s, name: None }).unwrap();
+    assert_same_meshes(&before, &scene_meshes(&b));
+}
+
+#[test]
+fn fuse_mesh_rebuilds_multiple_shells_inside_one_entity() {
+    let mut e = engine();
+    let a = geo::box_mesh([10.0; 3]);
+    let mut b = geo::box_mesh([10.0; 3]);
+    for p in &mut b.positions {
+        p[0] += 5.0;
+    }
+    let mut positions = a.positions.clone();
+    positions.extend_from_slice(&b.positions);
+    let base = a.positions.len() as u32;
+    let mut indices = a.indices.clone();
+    indices.extend(b.indices.iter().map(|&i| i + base));
+    let imported = match e
+        .execute(Command::AddMesh {
+            doc: 1,
+            name: "overlapping shells".into(),
+            positions,
+            indices,
+            smooth_angle_deg: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+
+    match e
+        .execute(Command::FuseMesh {
+            doc: 1,
+            entities: vec![imported],
+            name: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::MeshFused { shells_before, shells, single_shell, volume, .. } => {
+            assert_eq!(shells_before, 2);
+            assert_eq!(shells, 1);
+            assert!(single_shell);
+            assert!((volume - 1500.0).abs() < 1e-6, "{volume}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
+fn fuse_mesh_keeps_a_correctly_wound_cavity() {
+    let mut e = engine();
+    let outer = geo::box_mesh([10.0; 3]);
+    let mut inner = geo::box_mesh([4.0; 3]);
+    for t in inner.indices.chunks_exact_mut(3) {
+        t.swap(1, 2);
+    }
+    let mut positions = outer.positions.clone();
+    positions.extend_from_slice(&inner.positions);
+    let base = outer.positions.len() as u32;
+    let mut indices = outer.indices.clone();
+    indices.extend(inner.indices.iter().map(|&i| i + base));
+    let hollow = match e
+        .execute(Command::AddMesh {
+            doc: 1,
+            name: "hollow".into(),
+            positions,
+            indices,
+            smooth_angle_deg: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    match e
+        .execute(Command::FuseMesh {
+            doc: 1,
+            entities: vec![hollow],
+            name: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::MeshFused { volume, .. } => {
+            assert!((volume - 936.0).abs() < 1e-6, "cavity was filled: {volume}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
+fn fuse_mesh_rejects_an_open_mesh_with_a_repair_hint() {
+    let mut e = engine();
+    let full = geo::box_mesh([10.0; 3]);
+    let mut indices = full.indices.clone();
+    indices.drain(0..3);
+    let broken = match e
+        .execute(Command::AddMesh {
+            doc: 1,
+            name: "open".into(),
+            positions: full.positions,
+            indices,
+            smooth_angle_deg: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let err = e
+        .execute(Command::FuseMesh {
+            doc: 1,
+            entities: vec![broken],
+            name: None,
+            color: None,
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("repair_mesh"), "{err}");
 }
 
 #[test]

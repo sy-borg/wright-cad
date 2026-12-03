@@ -29,6 +29,7 @@ pub(crate) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
         | Command::SetMaterial { .. }
         | Command::Delete { .. } => entity::exec(d, command),
         Command::Boolean { .. }
+        | Command::FuseMesh { .. }
         | Command::Fillet { .. }
         | Command::Chamfer { .. }
         | Command::Split { .. }

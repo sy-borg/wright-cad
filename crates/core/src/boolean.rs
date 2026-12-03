@@ -10,7 +10,7 @@
 //! kernel itself works in f64 internally.
 
 use manifold_rust::manifold::Manifold;
-use manifold_rust::types::MeshGL64;
+use manifold_rust::types::{MeshGL64, WindingRule};
 
 use wright_protocol::{BooleanOp, Mesh};
 
@@ -56,6 +56,41 @@ fn is_empty(m: &Manifold) -> bool {
 /// (our primitives emit face-local vertices; the generators are
 /// deterministic, so equal positions have equal bits).
 pub(crate) fn to_manifold(mesh: &Mesh) -> Result<Manifold, Error> {
+    let m = mesh_gl64(mesh);
+    let solid = Manifold::from_mesh_gl64(&m);
+    let status = solid.status();
+    if status != manifold_rust::types::Error::NoError {
+        return Err(Error::Invalid(format!(
+            "mesh is not a valid solid ({status:?}; {} verts, {} tris; hint: operands must be closed solids — check the source entities)",
+            m.num_vert(),
+            m.num_tri(),
+        )));
+    }
+    Ok(solid)
+}
+
+/// wright `Mesh` (f32, indexed) → robust-import Manifold.
+///
+/// The robust importer accepts a closed, orientable triangle soup, including
+/// non-manifold contacts and shells that intersect each other. Open meshes
+/// still fail with [`manifold_rust::types::Error::NotClosed`], so the caller
+/// can point at `repair_mesh`.
+fn to_manifold_robust(mesh: &Mesh) -> Result<Manifold, Error> {
+    let m = mesh_gl64(mesh);
+    let solid = Manifold::from_mesh_gl64_robust(&m);
+    let status = solid.status();
+    if status != manifold_rust::types::Error::NoError {
+        return Err(Error::Invalid(format!(
+            "mesh is not a closed orientable surface ({status:?}; {} verts, {} tris; hint: run repair_mesh first to fill holes and drop non-manifold junk, then fuse again)",
+            m.num_vert(),
+            m.num_tri(),
+        )));
+    }
+    Ok(solid)
+}
+
+/// Build the kernel mesh used by both import paths.
+fn mesh_gl64(mesh: &Mesh) -> MeshGL64 {
     use std::collections::BTreeMap;
 
     let mut map: BTreeMap<[u32; 3], u64> = BTreeMap::new();
@@ -82,23 +117,75 @@ pub(crate) fn to_manifold(mesh: &Mesh) -> Result<Manifold, Error> {
     // treat them as one vertex.
     let diag = meshutil::diagonal(&meshutil::bbox_from_positions(&verts));
     let tolerance = (5e-7 * diag).max(3e-4);
-    let m = MeshGL64 {
+    MeshGL64 {
         num_prop: 3,
         vert_properties: verts.iter().flat_map(|p| p.to_vec()).collect(),
         tri_verts: tris,
         tolerance,
         ..Default::default()
-    };
-    let solid = Manifold::from_mesh_gl64(&m);
-    let status = solid.status();
+    }
+}
+
+/// Rebuild a set of world-space meshes into one printable solid.
+///
+/// This is the explicit "make this import printable" step. Unlike [`boolean`],
+/// it accepts geometry the exact engine cannot: one mesh may contain several
+/// closed shells that overlap or penetrate, and a shell may intersect itself.
+/// The robust pipeline rebuilds the surface from winding numbers, so overlaps
+/// merge, interior walls disappear, inside-out bodies become solid and
+/// correctly wound cavities remain empty. The result is a fresh, paired
+/// manifold mesh suitable for slicing.
+///
+/// This changes triangle counts and retriangulates, which is why import never
+/// calls it automatically. Open or non-orientable input is rejected with a
+/// hint to run `repair_mesh` first.
+pub fn fuse(meshes: &[Mesh]) -> Result<Mesh, Error> {
+    if meshes.is_empty() {
+        return Err(Error::Invalid(
+            "fuse_mesh needs at least one source entity (hint: import or create the mesh first)"
+                .into(),
+        ));
+    }
+    let combined = concat(meshes);
+    let soup = to_manifold_robust(&combined)?;
+    // Normalize accidentally inverted shells first, then rebuild. The rebuild
+    // alone uses the Nonzero rule (so inverted bodies still count as material),
+    // but two overlapping shells with opposite windings would otherwise cancel
+    // in their overlap and leave an internal void.
+    let normalized = soup.repair_orientation();
+    let status = normalized.status();
     if status != manifold_rust::types::Error::NoError {
         return Err(Error::Invalid(format!(
-            "mesh is not a valid solid ({status:?}; {} verts, {} tris; hint: operands must be closed solids — check the source entities)",
-            m.num_vert(),
-            m.num_tri(),
+            "fuse_mesh could not repair shell winding ({status:?}; hint: run repair_mesh first)"
         )));
     }
-    Ok(solid)
+    let rebuilt = normalized.rebuild_solid(WindingRule::Nonzero);
+    let status = rebuilt.status();
+    if status != manifold_rust::types::Error::NoError && !is_empty(&rebuilt) {
+        return Err(Error::Invalid(format!(
+            "fuse_mesh failed in the robust kernel: {status:?} (hint: check that every shell is closed; repair_mesh can fill holes)"
+        )));
+    }
+    if is_empty(&rebuilt) {
+        return Err(Error::Invalid(
+            "fuse_mesh produced no material (hint: every shell may be open or inverted; run repair_mesh, then fuse again)"
+                .into(),
+        ));
+    }
+    Ok(from_manifold(&rebuilt))
+}
+
+/// Concatenate world-space meshes into one indexed mesh. Vertex offsets keep
+/// the triangle indices valid; the robust importer welds by position.
+fn concat(meshes: &[Mesh]) -> Mesh {
+    let mut out = Mesh::default();
+    for mesh in meshes {
+        let base = out.positions.len() as u32;
+        out.positions.extend_from_slice(&mesh.positions);
+        out.normals.extend_from_slice(&mesh.normals);
+        out.indices.extend(mesh.indices.iter().map(|&i| i + base));
+    }
+    out
 }
 
 /// Manifold solid → wright `Mesh` (f32, indexed).

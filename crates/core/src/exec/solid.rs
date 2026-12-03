@@ -2,7 +2,7 @@
 
 use crate::{
     Document, Entity, Error, Result, Shape, adopt_world_mesh, boolean, fillet, hole, hole_solid,
-    loft, mat4, mesh_import, poly_signed_area, rebuild, recenter, repair, reshape,
+    loft, mat4, mesh_import, poly_signed_area, print, rebuild, recenter, repair, reshape,
     resolve_work_plane, ring_area, shell_solid, sketch, sketch_profile, solid, sweep, thread,
     transform_mesh, vecmath,
 };
@@ -411,6 +411,101 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 segments: *segments,
             };
             hole_solid(d, *doc, *entity, spec)
+        },
+
+        Command::FuseMesh { doc, entities, name, color } => {
+            if entities.is_empty() {
+                return Err(Error::Invalid(
+                    "fuse_mesh needs at least one source entity (hint: import a mesh or create a \
+                     solid first)"
+                        .into(),
+                ));
+            }
+            // Operand content keys plus placement, exactly like `boolean`, but
+            // with a distinct key because the robust rebuild retriangulates.
+            let inputs: Vec<(rebuild::GeomKey, Vec3, Vec3, Vec3)> = entities
+                .iter()
+                .map(|&eid| {
+                    let e = d
+                        .state
+                        .entities
+                        .get(&eid)
+                        .ok_or(Error::UnknownEntity { doc: *doc, entity: eid })?;
+                    if matches!(e.shape, Shape::Sketch { .. }) {
+                        return Err(Error::Invalid(format!(
+                            "entity {eid} is a sketch; fuse_mesh applies to printable solids (hint:                              extrude the sketch first)"
+                        )));
+                    }
+                    if e.mesh.indices.is_empty() {
+                        return Err(Error::Invalid(format!(
+                            "entity {eid} has no geometry to fuse"
+                        )));
+                    }
+                    Ok((e.geom_key, e.translation, e.rotation_deg, e.scale))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let key = rebuild::fuse_key(&inputs);
+            let source_color = entities
+                .iter()
+                .find_map(|eid| d.state.entities.get(eid).map(|e| e.color));
+            // Shell counts are placement-invariant, so the local meshes are
+            // enough and no extra world transform is needed.
+            let shells_before = entities
+                .iter()
+                .filter_map(|eid| d.state.entities.get(eid))
+                .map(|e| print::shell_count(&e.mesh))
+                .sum();
+
+            let cached = d.cached_geometry(key, |d| {
+                let mut world: Vec<Mesh> = Vec::with_capacity(entities.len());
+                for &eid in entities {
+                    let e = d
+                        .state
+                        .entities
+                        .get(&eid)
+                        .ok_or(Error::UnknownEntity { doc: *doc, entity: eid })?;
+                    world.push(transform_mesh(&e.mesh, &e.transform()));
+                }
+                let result = boolean::fuse(&world)?;
+                let (mesh, center) = recenter(&result);
+                Ok(rebuild::CachedGeometry {
+                    mesh,
+                    volume: None,
+                    edges: None,
+                    center: Some(center),
+                })
+            })?;
+
+            let center = cached.center.unwrap_or([0.0; 3]);
+            let shells = print::shell_count(&cached.mesh);
+            let volume = fillet::signed_volume(&cached.mesh);
+            let tris = cached.mesh.indices.len() / 3;
+            let id = d.next_entity();
+            let fused_name = name.clone().unwrap_or_else(|| "fused".to_string());
+            let entity = Entity {
+                id,
+                name: fused_name.clone(),
+                shape: Shape::Boolean { op: BooleanOp::Union, entities: entities.clone() },
+                mesh: cached.mesh.clone(),
+                translation: center,
+                rotation_deg: [0.0; 3],
+                scale: [1.0; 3],
+                color: color.unwrap_or(source_color.unwrap_or([0.7, 0.72, 0.75, 1.0])),
+                geom_key: key,
+            };
+            let mesh = entity.mesh.clone();
+            d.state.entities.insert(id, entity);
+            Ok(CommandResult::MeshFused {
+                doc: *doc,
+                entity: id,
+                name: fused_name,
+                shells_before,
+                shells,
+                single_shell: shells == 1,
+                volume,
+                tris,
+                mesh,
+            })
         },
 
         Command::RepairMesh {

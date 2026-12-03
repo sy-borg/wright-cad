@@ -1,6 +1,6 @@
 {
   "format": "wright-document",
-  "version": 9,
+  "version": 10,
   "protocol": 1,
   "name": "m28 mechanism",
   "parameters": {
@@ -16,7 +16,7 @@
       "name": "wheel",
       "part": {
         "format": "wright-document",
-        "version": 9,
+        "version": 10,
         "protocol": 1,
         "name": "wheel",
         "parameters": {
@@ -51,7 +51,7 @@
       "name": "rack",
       "part": {
         "format": "wright-document",
-        "version": 9,
+        "version": 10,
         "protocol": 1,
         "name": "rack",
         "parameters": {},
@@ -81,7 +81,7 @@
       "name": "cam",
       "part": {
         "format": "wright-document",
-        "version": 9,
+        "version": 10,
         "protocol": 1,
         "name": "cam",
         "parameters": {},
@@ -109,7 +109,7 @@
       "name": "follower",
       "part": {
         "format": "wright-document",
-        "version": 9,
+        "version": 10,
         "protocol": 1,
         "name": "follower",
         "parameters": {},
@@ -402,7 +402,7 @@
       "name": "wheel",
       "part": {
         "format": "wright-document",
-        "version": 9,
+        "version": 10,
         "protocol": 1,
         "name": "wheel",
         "parameters": {

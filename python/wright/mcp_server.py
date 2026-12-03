@@ -129,7 +129,10 @@ Import → parametric: import_dxf/import_svg bring a drawing in as a
 constraint-solved sketch, section/project cut or project a solid into sketch
 geometry, primitives lists planar faces, cylinder axes/radii and hole
 candidates so an imported part can be re-authored, and repair_mesh fills holes,
-fixes winding and removes non-manifold junk. Documents live in the engine
+fixes winding and removes non-manifold junk. When one import contains several
+closed shells that overlap or penetrate, fuse_mesh is the explicit opt-in that
+rebuilds them into one printable solid; import never fuses automatically.
+Documents live in the engine
 process, not in this server, so a restarted backend
 starts empty. When a tool result carries `reconnected`, the client rebuilt the
 connection: read its `open_documents` list, replay your script if your document
@@ -185,6 +188,14 @@ add_mesh{doc,name,positions:[[x,y,z],...],indices:[i0,i1,i2,...],
   smooth_angle_deg?,color?} (raw triangle solid, three indices per triangle;
   normally produced by import_mesh, but useful when a client already has mesh
   data),
+fuse_mesh{doc,entities:[ids],name?,color?} (EXPLICIT opt-in: rebuild one or
+  more solids, including a single imported entity that holds several closed
+  shells that overlap or penetrate, into one printable solid. The robust
+  kernel classifies material by winding number: overlaps merge, interior walls
+  disappear, inside-out shells become solid and correctly wound cavities stay
+  empty. It retriangulates, which is why import never does it automatically.
+  Creates a NEW entity and keeps the sources; reports shells_before, shells and
+  single_shell. Open input is rejected — run repair_mesh first),
 import_dxf{doc,path,name?,plane?,scale?,auto_constraints?} (read an ASCII DXF
   (LINE/CIRCLE/ARC/POLYLINE/LWPOLYLINE) into a SKETCH; $INSUNITS converts to
   mm, plane is a sketch plane (default XY); records an add_sketch_curves step

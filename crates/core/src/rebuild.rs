@@ -313,6 +313,19 @@ fn loops(h: &mut Hasher, loops: &[Vec<[f64; 2]>]) {
     }
 }
 
+/// Pairs with `Command::FuseMesh`: every operand's key and world placement.
+/// The robust rebuild is not the exact-union fast path, so it gets a distinct
+/// tag instead of sharing [`boolean_key`]'s cache entries.
+pub fn fuse_key(operands: &[(GeomKey, Vec3, Vec3, Vec3)]) -> GeomKey {
+    let mut h = start("fuse");
+    h.u64(operands.len() as u64);
+    for (key, translation, rotation_deg, scale) in operands {
+        h.key(*key);
+        h.placement(*translation, *rotation_deg, *scale);
+    }
+    h.finish()
+}
+
 /// Pairs with `Command::Extrude`: the resolved profile loops and distance.
 /// The sketch placement travels on the entity, so the local loops are enough.
 pub fn extrude_key(profile: &[Vec<[f64; 2]>], distance: f64) -> GeomKey {
