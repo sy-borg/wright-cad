@@ -71,6 +71,7 @@ pub mod text;
 pub mod thread;
 pub mod validate;
 pub mod vecmath;
+pub mod workspace;
 
 // Internal modules: documents, the session engine, and the modeling command
 // families. They are re-exported below so the crate root stays the stable API.
@@ -126,6 +127,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 pub use document::{Document, Entity, Param, ParamMap, Shape};
 pub use engine::Engine;
+pub use workspace::Workspace;
 
 pub(crate) use document::{
     check_bounds, patch_program, read_snapshot, validate_param_meta, world_bbox,

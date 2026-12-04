@@ -33,11 +33,30 @@ pub struct Engine {
     /// not part of a document program, not saved in `.wcad`, and dropped
     /// when the document closes.
     pub(crate) calibrations: BTreeMap<DocId, compare::Calibration>,
+    /// Filesystem policy for command paths. Unrestricted locally; a hosted
+    /// engine is confined to its project directory (see [`crate::Workspace`]).
+    pub(crate) workspace: crate::Workspace,
 }
 
 impl Engine {
     pub fn new() -> Self {
-        Self { docs: BTreeMap::new(), next_doc: 1, calibrations: BTreeMap::new() }
+        Self {
+            docs: BTreeMap::new(),
+            next_doc: 1,
+            calibrations: BTreeMap::new(),
+            workspace: crate::Workspace::unrestricted(),
+        }
+    }
+
+    /// Confine this engine's file reads and writes to `workspace`.
+    pub fn with_workspace(mut self, workspace: crate::Workspace) -> Self {
+        self.workspace = workspace;
+        self
+    }
+
+    /// The current filesystem policy.
+    pub fn workspace(&self) -> &crate::Workspace {
+        &self.workspace
     }
 
     fn doc(&self, id: DocId) -> Result<&Document> {
@@ -153,7 +172,8 @@ impl Engine {
                 // Fail on a bad document before touching the filesystem.
                 self.doc(*doc)?;
                 let scale = scale.unwrap_or(1.0);
-                let imported = mesh_import::import_file(path, *format, scale)?;
+                let source = self.workspace.read(path)?;
+                let imported = mesh_import::import_file(&source, *format, scale)?;
                 let entity_name = name
                     .clone()
                     .filter(|n| !n.trim().is_empty())
@@ -168,9 +188,9 @@ impl Engine {
                 };
                 match self.execute(add)? {
                     CommandResult::EntityCreated { entity, .. } => {
-                        let resolved = std::fs::canonicalize(path)
+                        let resolved = std::fs::canonicalize(&source)
                             .map(|p| p.to_string_lossy().into_owned())
-                            .unwrap_or_else(|_| path.clone());
+                            .unwrap_or_else(|_| source.clone());
                         Ok(CommandResult::MeshImported {
                             doc: *doc,
                             entity,
@@ -192,13 +212,14 @@ impl Engine {
             // --- 2D import: parse now, record the baked sketch -------------
             Command::ImportDxf { doc, path, name, plane, scale, auto_constraints } => {
                 self.doc(*doc)?;
-                let imported = import2d::import_dxf(path, scale.unwrap_or(1.0))?;
+                let source = self.workspace.read(path)?;
+                let imported = import2d::import_dxf(&source, scale.unwrap_or(1.0))?;
                 finish_curve_import(
                     self,
                     *doc,
                     imported,
                     DrawingFormat::Dxf,
-                    path,
+                    &source,
                     name.clone(),
                     plane.clone(),
                     auto_constraints.unwrap_or(true),
@@ -207,13 +228,14 @@ impl Engine {
 
             Command::ImportSvg { doc, path, name, plane, scale, auto_constraints } => {
                 self.doc(*doc)?;
-                let imported = import2d::import_svg(path, scale.unwrap_or(1.0))?;
+                let source = self.workspace.read(path)?;
+                let imported = import2d::import_svg(&source, scale.unwrap_or(1.0))?;
                 finish_curve_import(
                     self,
                     *doc,
                     imported,
                     DrawingFormat::Svg,
-                    path,
+                    &source,
                     name.clone(),
                     plane.clone(),
                     auto_constraints.unwrap_or(true),
@@ -224,7 +246,7 @@ impl Engine {
             Command::ImportPart { doc, name, path, from } => {
                 self.doc(*doc)?;
                 let snapshot = match (path, from) {
-                    (Some(path), None) => read_snapshot(path)?,
+                    (Some(path), None) => read_snapshot(&self.workspace.read(path)?)?,
                     (None, Some(source)) => {
                         let source_doc = self.doc(*source)?;
                         source_doc.snapshot(None)
@@ -284,7 +306,7 @@ impl Engine {
             Command::RefreshPart { doc, name, path, from } => {
                 self.doc(*doc)?;
                 let snapshot = match (path, from) {
-                    (Some(path), None) => read_snapshot(path)?,
+                    (Some(path), None) => read_snapshot(&self.workspace.read(path)?)?,
                     (None, Some(source)) => self.doc(*source)?.snapshot(None),
                     (Some(_), Some(_)) => {
                         return Err(Error::Invalid(
@@ -824,10 +846,11 @@ impl Engine {
                 config,
             } => {
                 let d = self.doc_for_export(*doc, config)?;
+                let path = self.workspace.write(path)?;
                 drawing_sheet::export(
                     &d,
                     *doc,
-                    path,
+                    &path,
                     *format,
                     drawing_sheet::SheetOptions {
                         title: title.as_deref(),
@@ -1393,7 +1416,8 @@ impl Engine {
                             (base, Some(*id), base.name.clone())
                         },
                         (None, Some(p)) => {
-                            let snap = read_snapshot(p)?;
+                            let source = self.workspace.read(p)?;
+                            let snap = read_snapshot(&source)?;
                             let stored_name = if snap.name.trim().is_empty() {
                                 p.clone()
                             } else {
@@ -1436,7 +1460,8 @@ impl Engine {
                         "nothing to export: no solid entities (hint: sketches are not meshes — extrude them into solids first)".into(),
                     ));
                 }
-                let (resolved, tris) = stl::write_stl(path, &entries)?;
+                let path = self.workspace.write(path)?;
+                let (resolved, tris) = stl::write_stl(&path, &entries)?;
                 Ok(CommandResult::StlExported {
                     doc: *doc,
                     path: resolved,
@@ -1474,7 +1499,8 @@ impl Engine {
                         "nothing to export: no solid entities (hint: sketches are not meshes — extrude them into solids first)".into(),
                     ));
                 }
-                let (resolved, objects, tris, bytes) = threemf::write_3mf(path, &parts, &d.name)?;
+                let path = self.workspace.write(path)?;
+                let (resolved, objects, tris, bytes) = threemf::write_3mf(&path, &parts, &d.name)?;
                 Ok(CommandResult::ThreeMfExported {
                     doc: *doc,
                     path: resolved,
@@ -1487,7 +1513,8 @@ impl Engine {
             Command::ExportDxf { doc, path, entities, curves } => {
                 let d = self.doc(*doc)?;
                 let (drawing, sources) = collect_drawing(*doc, d, entities.as_deref(), *curves)?;
-                let (resolved, bytes) = dxf::write_dxf(path, &drawing)?;
+                let path = self.workspace.write(path)?;
+                let (resolved, bytes) = dxf::write_dxf(&path, &drawing)?;
                 Ok(CommandResult::DxfExported {
                     doc: *doc,
                     path: resolved,
@@ -1500,7 +1527,8 @@ impl Engine {
             Command::ExportSvg { doc, path, entities, curves } => {
                 let d = self.doc(*doc)?;
                 let (drawing, sources) = collect_drawing(*doc, d, entities.as_deref(), *curves)?;
-                let (resolved, bytes) = svg::write_svg(path, &drawing)?;
+                let path = self.workspace.write(path)?;
+                let (resolved, bytes) = svg::write_svg(&path, &drawing)?;
                 Ok(CommandResult::SvgExported {
                     doc: *doc,
                     path: resolved,
@@ -1539,7 +1567,8 @@ impl Engine {
                     ));
                 }
                 let sources = parts.len();
-                let (resolved, export) = step::write_step(path, &parts, &d.name)?;
+                let path = self.workspace.write(path)?;
+                let (resolved, export) = step::write_step(&path, &parts, &d.name)?;
                 Ok(CommandResult::StepExported {
                     doc: *doc,
                     path: resolved,
@@ -1552,6 +1581,7 @@ impl Engine {
             },
 
             Command::SaveDocument { doc, path, source } => {
+                let path = self.workspace.write(path)?;
                 let d = self.doc_mut(*doc)?;
                 // Remember the recipe so `get_program` reflects what a
                 // reopen would recover. This is metadata, not model state.
@@ -1565,13 +1595,13 @@ impl Engine {
                     Error::Document(format!("cannot serialize document {doc}: {e}"))
                 })?;
                 let json = format!("{json}\n");
-                std::fs::write(path, json.as_bytes()).map_err(|e| {
+                std::fs::write(&path, json.as_bytes()).map_err(|e| {
                     Error::Document(format!(
                         "cannot write document to '{path}': {e} \
-                         (hint: use an absolute path the server can write)"
+                         (hint: use a path the server can write)"
                     ))
                 })?;
-                let resolved = std::fs::canonicalize(path)
+                let resolved = std::fs::canonicalize(&path)
                     .map(|p| p.to_string_lossy().into_owned())
                     .unwrap_or_else(|_| path.clone());
                 Ok(CommandResult::DocumentSaved {
@@ -1584,10 +1614,11 @@ impl Engine {
             },
 
             Command::OpenDocument { path, name } => {
-                let snap = read_snapshot(path)?;
+                let path = self.workspace.read(path)?;
+                let snap = read_snapshot(&path)?;
                 let doc = self.next_doc;
                 let stored_name = if snap.name.trim().is_empty() {
-                    std::path::Path::new(path)
+                    std::path::Path::new(&path)
                         .file_stem()
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_else(|| "document".into())
@@ -1824,13 +1855,14 @@ impl Engine {
                 let (png, width, height) = render::render_png(&items, camera, w, h, bg)?;
                 let resolved = match path {
                     Some(p) => {
+                        let p = self.workspace.write(p)?;
                         std::fs::write(&p, &png).map_err(|e| {
-                            Error::Invalid(format!("cannot write PNG to '{p}': {e} (hint: use an absolute path the server can write)"))
+                            Error::Invalid(format!("cannot write PNG to '{p}': {e} (hint: use a path the server can write)"))
                         })?;
                         Some(
                             std::fs::canonicalize(&p)
                                 .map(|q| q.to_string_lossy().into_owned())
-                                .unwrap_or(p.clone()),
+                                .unwrap_or_else(|_| p.clone()),
                         )
                     },
                     None => None,
@@ -1869,7 +1901,10 @@ impl Engine {
                 }
                 let (scale, source) =
                     compare::compute_calibration(*a, *b, *length_mm, *pixels, *mm_per_px)?;
-                let reference = reference.as_deref().map(compare::canonical_path);
+                let reference = match reference.as_deref() {
+                    Some(p) => Some(compare::canonical_path(&self.workspace.read(p)?)),
+                    None => None,
+                };
                 let image = match reference.as_deref() {
                     Some(path) => {
                         let (w, h) = compare::image_dimensions(path)?;
@@ -1923,9 +1958,25 @@ impl Engine {
                     })
                     .collect();
                 let options = compare::CompareOptions {
-                    reference: reference.clone(),
+                    reference: match reference.as_deref() {
+                        Some(p) => Some(self.workspace.read(p)?),
+                        None => None,
+                    },
                     view: view.clone(),
-                    views: views.clone(),
+                    views: match views {
+                        Some(list) => Some(
+                            list.iter()
+                                .map(|entry| {
+                                    let mut entry = entry.clone();
+                                    if let Some(p) = entry.reference.as_deref() {
+                                        entry.reference = Some(self.workspace.read(p)?);
+                                    }
+                                    Ok(entry)
+                                })
+                                .collect::<Result<Vec<_>>>()?,
+                        ),
+                        None => None,
+                    },
                     size: *size,
                     regions: *regions,
                     tolerance: *tolerance,

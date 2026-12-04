@@ -12,65 +12,153 @@
 //!   After every mutating command the server broadcasts a `scene_changed`
 //!   JSON-RPC notification (no `id`) to all connections; viewers listen
 //!   and refresh themselves.
+//!
+//! Hosted engines pass `--workspace DIR`: commands may then only read and
+//! write paths inside that project directory, and the process runs with DIR
+//! as its working directory. `--bind ADDR` exists so a container can listen
+//! on its private network; the engine has no authentication of its own.
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode};
 use std::sync::{Arc, Mutex, mpsc};
 
-use wright_core::Engine;
-use wright_protocol::{Command, CommandResult, RpcError, RpcRequest, RpcResponse};
+use wright_core::{Engine, Workspace};
+use wright_protocol::{
+    Command, CommandResult, PROTOCOL_VERSION, RpcError, RpcRequest, RpcResponse,
+};
 use serde_json::{Map, Value, json};
 
 mod session;
 
+const USAGE: &str = "\
+usage:
+  wright [--tcp PORT [--bind ADDR]] [--workspace DIR]
+  wright up [--port PORT] [--bind ADDR] [--workspace DIR] [--no-view] [--view PATH]
+  wright --version
+
+  --tcp PORT       serve the command bus on TCP instead of stdio
+  --bind ADDR      listen address for --tcp (default 127.0.0.1)
+  --workspace DIR  confine file commands to DIR and run inside it (hosted mode)
+  -V, --version    print the engine version and wire protocol version
+  -h, --help       print this usage";
+
+fn print_version() {
+    println!("Wright CAD {} (protocol {PROTOCOL_VERSION})", env!("CARGO_PKG_VERSION"));
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("up") {
-        return up(&args[1..]);
+    match args.first().map(String::as_str) {
+        Some("up") => return up(&args[1..]),
+        Some("--version" | "-V") => {
+            print_version();
+            return ExitCode::SUCCESS;
+        },
+        Some("--help" | "-h") => {
+            eprintln!("{USAGE}");
+            return ExitCode::SUCCESS;
+        },
+        _ => {},
     }
 
-    let mut tcp_port: Option<u16> = None;
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--tcp" => match args.next().and_then(|v| v.parse::<u16>().ok()) {
-                Some(port) => tcp_port = Some(port),
-                None => {
-                    eprintln!("usage: wright [--tcp PORT] | wright up [--port PORT] [--no-view]");
-                    return ExitCode::from(2);
-                },
+    let opts = match parse_options(&args) {
+        Ok(opts) => opts,
+        Err(err) => {
+            eprintln!("wright: {err}");
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        },
+    };
+    if opts.tcp.is_none() && opts.bind.is_some() {
+        eprintln!("wright: --bind only applies to --tcp");
+        return ExitCode::from(2);
+    }
+
+    let workspace = match prepare_workspace(opts.workspace.as_deref()) {
+        Ok(workspace) => workspace,
+        Err(err) => {
+            eprintln!("wright: {err}");
+            return ExitCode::FAILURE;
+        },
+    };
+
+    match opts.tcp {
+        Some(port) => serve_tcp(opts.bind.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)), port, workspace),
+        None => serve_stdio(workspace),
+    }
+}
+
+/// Parsed command-line options for the plain engine modes.
+struct Options {
+    tcp: Option<u16>,
+    bind: Option<IpAddr>,
+    workspace: Option<PathBuf>,
+}
+
+fn parse_options(args: &[String]) -> Result<Options, String> {
+    let mut opts = Options { tcp: None, bind: None, workspace: None };
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--tcp" => {
+                let value = args.get(i + 1).ok_or("--tcp needs a port")?;
+                opts.tcp = Some(value.parse::<u16>().map_err(|_| format!("invalid port: {value}"))?);
+                i += 2;
+            },
+            "--bind" => {
+                let value = args.get(i + 1).ok_or("--bind needs an address")?;
+                opts.bind = Some(
+                    value.parse::<IpAddr>().map_err(|_| format!("invalid bind address: {value}"))?,
+                );
+                i += 2;
+            },
+            "--workspace" => {
+                let value = args.get(i + 1).ok_or("--workspace needs a directory")?;
+                opts.workspace = Some(PathBuf::from(value));
+                i += 2;
             },
             "--help" | "-h" => {
-                eprintln!(
-                    "usage: wright [--tcp PORT] | wright up [--port PORT] [--no-view] [--view PATH]"
-                );
-                return ExitCode::SUCCESS;
+                eprintln!("{USAGE}");
+                std::process::exit(0);
             },
-            other => {
-                eprintln!("unknown argument: {other}");
-                return ExitCode::from(2);
+            "--version" | "-V" => {
+                print_version();
+                std::process::exit(0);
             },
+            other => return Err(format!("unknown argument: {other}")),
         }
     }
+    Ok(opts)
+}
 
-    match tcp_port {
-        Some(port) => serve_tcp(port),
-        None => serve_stdio(),
-    }
+/// Create/enter the project directory and build its path policy. Chdir is
+/// deliberate: relative paths in diagnostics, the session descriptor and
+/// child processes all follow the project the engine is serving.
+fn prepare_workspace(dir: Option<&Path>) -> Result<Option<Workspace>, String> {
+    let Some(dir) = dir else {
+        return Ok(None);
+    };
+    let workspace = Workspace::rooted(dir).map_err(|e| e.to_string())?;
+    let root = workspace.root().expect("rooted workspace has a root").to_path_buf();
+    std::env::set_current_dir(&root)
+        .map_err(|e| format!("cannot enter workspace '{}': {e}", root.display()))?;
+    Ok(Some(workspace))
 }
 
 // --- `wright up`: one command for the human/agent loop -------------------------
 
 struct UpOptions {
     port: u16,
+    bind: Option<IpAddr>,
+    workspace: Option<PathBuf>,
     view: bool,
     view_bin: Option<PathBuf>,
 }
 
 fn parse_up(args: &[String]) -> Result<UpOptions, String> {
-    let mut opts = UpOptions { port: 7860, view: true, view_bin: None };
+    let mut opts = UpOptions { port: 7860, bind: None, workspace: None, view: true, view_bin: None };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -78,6 +166,18 @@ fn parse_up(args: &[String]) -> Result<UpOptions, String> {
                 let value = args.get(i + 1).ok_or("--port needs a value")?;
                 opts.port =
                     value.parse::<u16>().map_err(|_| format!("invalid port: {value}"))?;
+                i += 2;
+            },
+            "--bind" => {
+                let value = args.get(i + 1).ok_or("--bind needs an address")?;
+                opts.bind = Some(
+                    value.parse::<IpAddr>().map_err(|_| format!("invalid bind address: {value}"))?,
+                );
+                i += 2;
+            },
+            "--workspace" => {
+                let value = args.get(i + 1).ok_or("--workspace needs a directory")?;
+                opts.workspace = Some(PathBuf::from(value));
                 i += 2;
             },
             "--no-view" => {
@@ -97,15 +197,17 @@ fn parse_up(args: &[String]) -> Result<UpOptions, String> {
 
 fn print_up_usage() {
     eprintln!(
-        "usage: wright up [--port PORT] [--no-view] [--view PATH]\n\
+        "usage: wright up [--port PORT] [--bind ADDR] [--workspace DIR] [--no-view] [--view PATH]\n\
          \n\
          Start the shared engine and (by default) the native viewer in one command.\n\
          The engine publishes this project's session descriptor, so Wright.open()\n\
          and wright-mcp attach to it automatically.\n\
          \n\
-         --port PORT   command-bus port (default 7860; 0 picks a free port)\n\
-         --no-view     start only the engine (headless or remote)\n\
-         --view PATH   viewer binary (default: wright-view next to this binary)"
+         --port PORT     command-bus port (default 7860; 0 picks a free port)\n\
+         --bind ADDR     listen address (default 127.0.0.1; containers use 0.0.0.0)\n\
+         --workspace DIR confine file commands to DIR and run inside it (hosted mode)\n\
+         --no-view       start only the engine (headless or remote)\n\
+         --view PATH     viewer binary (default: wright-view next to this binary)"
     );
 }
 
@@ -123,25 +225,34 @@ fn up(args: &[String]) -> ExitCode {
         },
     };
 
-    let (listener, port) = match bind_tcp(opts.port) {
+    let workspace = match prepare_workspace(opts.workspace.as_deref()) {
+        Ok(workspace) => workspace,
+        Err(err) => {
+            eprintln!("wright up: {err}");
+            return ExitCode::FAILURE;
+        },
+    };
+    let bind = opts.bind.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let (listener, port) = match bind_tcp(bind, opts.port) {
         Ok(bound) => bound,
         Err(err) => {
             eprintln!("{err}");
             return ExitCode::FAILURE;
         },
     };
-    announce_tcp(port);
+    announce_tcp(bind, port, workspace.as_ref());
     eprintln!("agent: start OpenCode; wright-mcp now attaches to this engine automatically");
     if port != 7860 {
+        let host = if bind.is_loopback() { "127.0.0.1".to_string() } else { bind.to_string() };
         eprintln!(
-            "       non-default port: WRIGHT_CONNECT=127.0.0.1:{port} for clients outside this project"
+            "       non-default port: WRIGHT_CONNECT={host}:{port} for clients outside this project"
         );
     }
 
     // The engine runs on a thread; returning from `up` exits the process and
     // tears it down, which is the supervisor's shutdown path. Ctrl-C reaches
     // the viewer too because both stay in the terminal's process group.
-    let engine = std::thread::spawn(move || serve_listener(listener));
+    let engine = std::thread::spawn(move || serve_listener(listener, workspace));
 
     if !opts.view {
         eprintln!("viewer: skipped (--no-view)");
@@ -244,15 +355,18 @@ fn scene_changed(command: &Command, result: &CommandResult) -> String {
 
 // --- modes ---------------------------------------------------------------------
 
-fn serve_stdio() -> ExitCode {
+fn serve_stdio(workspace: Option<Workspace>) -> ExitCode {
     eprintln!(
         "Wright CAD v{} | protocol: stdio | engine: private to this session",
         env!("CARGO_PKG_VERSION")
     );
+    if let Some(ws) = &workspace {
+        print_workspace(ws);
+    }
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
 
-    let engine = Mutex::new(Engine::new());
+    let engine = Mutex::new(build_engine(workspace));
     for line in BufReader::new(stdin).lines() {
         match line {
             Ok(line) => {
@@ -276,39 +390,63 @@ fn serve_stdio() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn bind_tcp(port: u16) -> Result<(TcpListener, u16), String> {
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|err| format!("cannot bind 127.0.0.1:{port}: {err}"))?;
+fn bind_tcp(bind: IpAddr, port: u16) -> Result<(TcpListener, u16), String> {
+    let listener = TcpListener::bind((bind, port))
+        .map_err(|err| format!("cannot bind {bind}:{port}: {err}"))?;
     // `--tcp 0` asks the OS for a free port; report the real one.
     let port = listener.local_addr().map(|addr| addr.port()).unwrap_or(port);
     Ok((listener, port))
 }
 
-fn announce_tcp(port: u16) {
+fn print_workspace(ws: &Workspace) {
+    if let Some(root) = ws.root() {
+        eprintln!(
+            "workspace: {} (command paths are relative to this directory; absolute paths and `..` are rejected)",
+            root.display()
+        );
+    }
+}
+
+fn announce_tcp(bind: IpAddr, port: u16, workspace: Option<&Workspace>) {
     eprintln!(
-        "Wright CAD v{} | protocol: tcp | listening on 127.0.0.1:{port}",
+        "Wright CAD v{} | protocol: tcp | listening on {bind}:{port}",
         env!("CARGO_PKG_VERSION")
     );
     eprintln!("docs: one shared document space for every connection; mutations broadcast scene_changed");
+    if let Some(ws) = workspace {
+        print_workspace(ws);
+    }
+    if !bind.is_loopback() {
+        eprintln!(
+            "warning: listening beyond loopback; the engine has no authentication — expose it only on a private network"
+        );
+    }
     if let Some(path) = session::publish(port) {
         eprintln!("session: {} (Wright.open() discovers this server)", path.display());
     }
 }
 
-fn serve_tcp(port: u16) -> ExitCode {
-    let (listener, port) = match bind_tcp(port) {
+fn build_engine(workspace: Option<Workspace>) -> Engine {
+    match workspace {
+        Some(ws) => Engine::new().with_workspace(ws),
+        None => Engine::new(),
+    }
+}
+
+fn serve_tcp(bind: IpAddr, port: u16, workspace: Option<Workspace>) -> ExitCode {
+    let (listener, port) = match bind_tcp(bind, port) {
         Ok(bound) => bound,
         Err(err) => {
             eprintln!("{err}");
             return ExitCode::FAILURE;
         },
     };
-    announce_tcp(port);
-    serve_listener(listener)
+    announce_tcp(bind, port, workspace.as_ref());
+    serve_listener(listener, workspace)
 }
 
-fn serve_listener(listener: TcpListener) -> ExitCode {
-    let engine = Arc::new(Mutex::new(Engine::new()));
+fn serve_listener(listener: TcpListener, workspace: Option<Workspace>) -> ExitCode {
+    let engine = Arc::new(Mutex::new(build_engine(workspace)));
     let bus = Arc::new(Broadcaster::new());
 
     for stream in listener.incoming() {
@@ -505,6 +643,50 @@ mod tests {
         assert_eq!(opts.port, 7860);
         assert!(opts.view);
         assert!(opts.view_bin.is_none());
+        assert!(opts.bind.is_none());
+        assert!(opts.workspace.is_none());
+    }
+
+    #[test]
+    fn options_parse_tcp_bind_and_workspace() {
+        let opts = parse_options(&strings(&[
+            "--tcp",
+            "9000",
+            "--bind",
+            "0.0.0.0",
+            "--workspace",
+            "/tmp/project",
+        ]))
+        .unwrap();
+        assert_eq!(opts.tcp, Some(9000));
+        assert_eq!(opts.bind, Some("0.0.0.0".parse().unwrap()));
+        assert_eq!(opts.workspace.as_deref(), Some(Path::new("/tmp/project")));
+
+        assert!(parse_options(&strings(&["--tcp", "nope"])).is_err());
+        assert!(parse_options(&strings(&["--bind", "not-an-addr"])).is_err());
+        assert!(parse_options(&strings(&["--workspace"])).is_err());
+        assert!(parse_options(&strings(&["--bogus"])).is_err());
+    }
+
+    #[test]
+    fn up_parses_workspace_bind_and_viewer_flags() {
+        let opts = parse_up(&strings(&[
+            "--port",
+            "0",
+            "--bind",
+            "0.0.0.0",
+            "--workspace",
+            "/tmp/project",
+            "--no-view",
+            "--view",
+            "/tmp/wright-view",
+        ]))
+        .unwrap();
+        assert_eq!(opts.port, 0);
+        assert_eq!(opts.bind, Some("0.0.0.0".parse().unwrap()));
+        assert_eq!(opts.workspace.as_deref(), Some(Path::new("/tmp/project")));
+        assert!(!opts.view);
+        assert_eq!(opts.view_bin.as_deref(), Some(Path::new("/tmp/wright-view")));
     }
 
     #[test]

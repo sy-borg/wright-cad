@@ -8679,3 +8679,65 @@ fn the_m27_vocabulary_survives_save_and_replay() {
     let _ = std::fs::remove_file(&path);
 }
 
+
+#[test]
+fn workspace_engine_confines_file_commands() {
+    let root = std::env::temp_dir().join(format!("wright-engine-workspace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let ws = crate::Workspace::rooted(&root).unwrap();
+
+    let mut e = Engine::new().with_workspace(ws);
+    e.execute(Command::CreateDocument { name: "confined".into(), doc: None }).unwrap();
+    e.execute(Command::AddBox {
+        doc: 1,
+        name: "box".into(),
+        center: vec3(0.0),
+        size: vec3(10.0),
+        color: None,
+    })
+    .unwrap();
+
+    // Relative save lands in the workspace (and creates the directory).
+    e.execute(Command::SaveDocument {
+        doc: 1,
+        path: "models/part.wcad".into(),
+        source: None,
+    })
+    .unwrap();
+    assert!(root.join("models/part.wcad").is_file());
+
+    // Relative open round-trips through the same policy.
+    e.execute(Command::OpenDocument { path: "models/part.wcad".into(), name: None })
+        .unwrap();
+
+    // Exports use the same policy and create their directory.
+    e.execute(Command::ExportStl {
+        doc: 1,
+        path: "exports/part.stl".into(),
+        entities: None,
+        config: None,
+    })
+    .unwrap();
+    assert!(root.join("exports/part.stl").is_file());
+
+    // Anything that leaves the project is rejected before I/O.
+    for path in ["../escape.wcad", "/tmp/escape.wcad", "models/../../escape.wcad"] {
+        assert!(
+            e.execute(Command::SaveDocument { doc: 1, path: path.into(), source: None }).is_err(),
+            "save accepted '{path}'"
+        );
+        assert!(
+            e.execute(Command::ExportStl {
+                doc: 1,
+                path: path.into(),
+                entities: None,
+                config: None,
+            })
+            .is_err(),
+            "export accepted '{path}'"
+        );
+    }
+    assert!(!std::path::Path::new("/tmp/escape.wcad").exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

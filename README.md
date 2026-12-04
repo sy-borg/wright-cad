@@ -1060,6 +1060,28 @@ then `127.0.0.1:7860`. `WRIGHT_CONNECT=host:port` pins a specific backend and
 fails loudly instead of falling back; `WRIGHT_PRIVATE=1` forces an isolated
 private engine even when a shared one is running.
 
+### Hosted engines: `--workspace` and `--bind`
+
+An engine can be confined to one project directory, which is what a hosted
+deployment does per project:
+
+```sh
+./target/debug/wright --tcp 7860 --workspace ./project
+```
+
+Inside a workspace every path a command reads or writes is **relative to the
+project root** (`save_document("models/part.wcad")`,
+`export_stl("exports/part.stl")`). Absolute paths and `..` are rejected, and
+missing subdirectories are created on write. `--bind 0.0.0.0` lets a container
+listen on its private network; the engine has no authentication, so that port
+must stay behind a gateway. `wright --version` prints the engine and wire
+protocol versions.
+
+The wire contract for remote clients — framing, notifications, error codes,
+lifecycle, path policy, versioning — is [`docs/protocol.md`](docs/protocol.md).
+`crates/server/tests/remote_workspace.rs` is its end-to-end smoke test, and
+`Dockerfile` builds the unprivileged engine image.
+
 ### Scripts stay live too
 
 An agent often moves from MCP calls to a Python script once the shape settles.

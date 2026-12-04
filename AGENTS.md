@@ -49,6 +49,21 @@ Keep the `README.md` and `index.html` in synch with the code.
   viewer and MCP own no document state. Viewer-side labels are display only;
   hit-testing and selector construction live in the engine's `pick` command,
   never in the viewer.
+- `docs/protocol.md` is the frozen remote contract (framing, notifications,
+  error codes, `PROTOCOL_VERSION` policy, hosted path policy). Keep it in sync
+  when the wire changes. `crates/server/tests/remote_workspace.rs` spawns the
+  real binary against that contract; it is the smoke test a cloud gateway
+  pins.
+- Hosted file policy lives in `crates/core/src/workspace.rs`.
+  `Engine::new()` is unrestricted (local behavior unchanged);
+  `--workspace DIR` builds an `Engine::with_workspace(Workspace::rooted(DIR))`.
+  Every command that reads or writes a path must go through
+  `self.workspace.read` / `self.workspace.write` — never call `std::fs`
+  directly on a client-supplied path. Rooted mode rejects absolute paths and
+  `..`, checks symlink containment, and creates missing parents on write.
+  `wright --bind ADDR` exists for containers; the engine has no auth, so a
+  non-loopback bind is behind a gateway.
+
 - `assembly.rs` embeds a part's complete `DocumentSnapshot` in an `AddPart`
   program step, so assemblies are self-contained; instances are rigid
   (rotation + uniform scale) and members stay ordinary entities. Part

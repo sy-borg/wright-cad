@@ -1,0 +1,12 @@
+target
+.git
+.github
+.venv
+__pycache__
+*.egg-info
+examples
+exports
+*.md
+*.pptx
+*.pdf
+*.zip
