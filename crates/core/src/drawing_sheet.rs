@@ -58,6 +58,14 @@ const DIM_OFFSET: f64 = 12.0;
 const MARGIN: f64 = 14.0;
 const TITLE_W: f64 = 120.0;
 const TITLE_H: f64 = 26.0;
+/// Revision table columns: rev, description, date, approved. The approved
+/// column must fit its header: the PDF writer uses Helvetica, whose uppercase
+/// advance (~0.7 em) is wider than the 0.6 em estimate used for SVG and
+/// bounds, so the old 16 mm column let "APPROVED" run past the border.
+const REVISION_COLS: [f64; 4] = [12.0, 60.0, 20.0, 20.0];
+const REVISION_HEADERS: [&str; 4] = ["REV", "DESCRIPTION", "DATE", "APPROVED"];
+const TABLE_TEXT_H: f64 = 2.8;
+const TABLE_TEXT_INSET: f64 = 1.5;
 
 // --- projection frames --------------------------------------------------------
 
@@ -1832,39 +1840,57 @@ pub fn build(d: &Document, opts: &SheetOptions<'_>) -> Result<(Drawing, usize)> 
 
     // Revision table above the BOM (or directly above the title block).
     if !opts.revisions.is_empty() {
-        let cols = [12.0, 60.0, 20.0, 16.0];
+        let cols = REVISION_COLS;
         let table_w: f64 = cols.iter().sum();
         let bx = right - MARGIN - table_w;
         let by = ty + TITLE_H + 4.0 + bom_rows_h;
         let mut y = by + 6.0 * (opts.revisions.len() as f64 + 1.0);
         line(&mut out, l_bom, [bx, y], [bx + table_w, y]);
         let mut x = bx;
-        for (col, name) in cols.iter().zip(["REV", "DESCRIPTION", "DATE", "APPROVED"]) {
-            text(&mut out, l_bom, [x + 1.5, y - 4.0], name, 2.8);
+        for (col, name) in cols.iter().zip(REVISION_HEADERS) {
+            text(
+                &mut out,
+                l_bom,
+                [x + TABLE_TEXT_INSET, y - 4.0],
+                name,
+                TABLE_TEXT_H,
+            );
             x += col;
             line(&mut out, l_bom, [x, y], [x, y - 6.0]);
         }
         y -= 6.0;
         for row in opts.revisions {
-            text(&mut out, l_bom, [bx + 1.5, y - 4.0], &row.rev, 2.8);
+            text(
+                &mut out,
+                l_bom,
+                [bx + TABLE_TEXT_INSET, y - 4.0],
+                &row.rev,
+                TABLE_TEXT_H,
+            );
             let mut desc = row.description.clone();
             if desc.chars().count() > 32 {
                 desc = desc.chars().take(29).collect::<String>() + "...";
             }
-            text(&mut out, l_bom, [bx + cols[0] + 1.5, y - 4.0], desc, 2.8);
             text(
                 &mut out,
                 l_bom,
-                [bx + cols[0] + cols[1] + 1.5, y - 4.0],
-                row.date.clone().unwrap_or_default(),
-                2.8,
+                [bx + cols[0] + TABLE_TEXT_INSET, y - 4.0],
+                desc,
+                TABLE_TEXT_H,
             );
             text(
                 &mut out,
                 l_bom,
-                [bx + cols[0] + cols[1] + cols[2] + 1.5, y - 4.0],
+                [bx + cols[0] + cols[1] + TABLE_TEXT_INSET, y - 4.0],
+                row.date.clone().unwrap_or_default(),
+                TABLE_TEXT_H,
+            );
+            text(
+                &mut out,
+                l_bom,
+                [bx + cols[0] + cols[1] + cols[2] + TABLE_TEXT_INSET, y - 4.0],
                 row.approved.clone().unwrap_or_default(),
-                2.8,
+                TABLE_TEXT_H,
             );
             y -= 6.0;
             line(&mut out, l_bom, [bx, y + 6.0], [bx + table_w, y + 6.0]);
@@ -2522,6 +2548,21 @@ mod tests {
             "detail circle and leader missing"
         );
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn revision_table_columns_fit_their_headers() {
+        // PDF text is Helvetica; uppercase advances at roughly 0.7 em, wider
+        // than the 0.6 em estimate the SVG writer and bounds use. Every header
+        // plus its left inset has to stay inside its column.
+        const HELVETICA_UPPER_EM: f64 = 0.7;
+        for (col, header) in REVISION_COLS.iter().zip(REVISION_HEADERS) {
+            let width = header.chars().count() as f64 * TABLE_TEXT_H * HELVETICA_UPPER_EM;
+            assert!(
+                width + TABLE_TEXT_INSET <= *col,
+                "{header} needs {width} mm in a {col} mm column"
+            );
+        }
     }
 
     #[test]

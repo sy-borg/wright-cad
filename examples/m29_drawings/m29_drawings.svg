@@ -1030,27 +1030,27 @@
     <text x="245" y="129.5" font-family="monospace" font-size="3" fill="#555555" stroke="none">UNITS mm</text>
   </g>
   <g id="layer-7" data-layer="bom" class="bom" fill="none" stroke="#111111" stroke-width="0.18" stroke-linecap="round" stroke-linejoin="round">
-    <line x1="175" y1="84" x2="283" y2="84"/>
-    <text x="176.5" y="88" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">REV</text>
-    <line x1="187" y1="84" x2="187" y2="90"/>
-    <text x="188.5" y="88" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">DESCRIPTION</text>
-    <line x1="247" y1="84" x2="247" y2="90"/>
-    <text x="248.5" y="88" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">DATE</text>
-    <line x1="267" y1="84" x2="267" y2="90"/>
-    <text x="268.5" y="88" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">APPROVED</text>
+    <line x1="171" y1="84" x2="283" y2="84"/>
+    <text x="172.5" y="88" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">REV</text>
+    <line x1="183" y1="84" x2="183" y2="90"/>
+    <text x="184.5" y="88" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">DESCRIPTION</text>
+    <line x1="243" y1="84" x2="243" y2="90"/>
+    <text x="244.5" y="88" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">DATE</text>
+    <line x1="263" y1="84" x2="263" y2="90"/>
+    <text x="264.5" y="88" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">APPROVED</text>
     <line x1="283" y1="84" x2="283" y2="90"/>
-    <text x="176.5" y="94" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">A</text>
-    <text x="188.5" y="94" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">Initial release</text>
-    <text x="248.5" y="94" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">2026-11-04</text>
-    <text x="268.5" y="94" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">SK</text>
-    <line x1="175" y1="90" x2="283" y2="90"/>
-    <text x="176.5" y="100" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">B</text>
-    <text x="188.5" y="100" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">Bore tolerance and GD&amp;T</text>
-    <text x="248.5" y="100" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">2026-11-18</text>
-    <text x="268.5" y="100" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">SK</text>
-    <line x1="175" y1="96" x2="283" y2="96"/>
-    <line x1="175" y1="102" x2="283" y2="102"/>
-    <line x1="175" y1="102" x2="175" y2="84"/>
+    <text x="172.5" y="94" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">A</text>
+    <text x="184.5" y="94" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">Initial release</text>
+    <text x="244.5" y="94" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">2026-11-04</text>
+    <text x="264.5" y="94" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">SK</text>
+    <line x1="171" y1="90" x2="283" y2="90"/>
+    <text x="172.5" y="100" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">B</text>
+    <text x="184.5" y="100" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">Bore tolerance and GD&amp;T</text>
+    <text x="244.5" y="100" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">2026-11-18</text>
+    <text x="264.5" y="100" font-family="monospace" font-size="2.8" fill="#111111" stroke="none">SK</text>
+    <line x1="171" y1="96" x2="283" y2="96"/>
+    <line x1="171" y1="102" x2="283" y2="102"/>
+    <line x1="171" y1="102" x2="171" y2="84"/>
     <line x1="283" y1="102" x2="283" y2="84"/>
   </g>
 </svg>
