@@ -23,7 +23,7 @@ from typing import Any
 from .client import Wright, WrightError
 from .guide import help_text
 
-SERVER_INFO = {"name": "wright", "version": "0.7.0"}
+SERVER_INFO = {"name": "wright", "version": "1.0.0"}
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 MAX_BATCH = 500
 
