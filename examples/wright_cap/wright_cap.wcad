@@ -1,0 +1,376 @@
+{
+  "format": "wright-document",
+  "version": 10,
+  "protocol": 1,
+  "name": "wright_cap",
+  "parameters": {
+    "brim_t": {
+      "value": 4.0,
+      "min": 2.0,
+      "max": 8.0,
+      "step": 0.5,
+      "unit": "mm"
+    },
+    "crown_h": {
+      "value": 64.0,
+      "min": 40.0,
+      "max": 100.0,
+      "step": 1.0,
+      "unit": "mm"
+    },
+    "crown_r": {
+      "value": 54.0,
+      "min": 30.0,
+      "max": 80.0,
+      "step": 1.0,
+      "unit": "mm"
+    },
+    "wall": {
+      "value": 3.0,
+      "min": 2.0,
+      "max": 6.0,
+      "step": 0.5,
+      "unit": "mm"
+    }
+  },
+  "program": [
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "dome",
+      "center": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": "crown_r",
+      "segments": 64,
+      "color": null
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 1,
+      "translation": null,
+      "rotation_deg": null,
+      "scale": [
+        1.0,
+        1.0,
+        "crown_h/crown_r"
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "under_cut",
+      "center": [
+        0.0,
+        0.0,
+        -60.0
+      ],
+      "size": [
+        320.0,
+        320.0,
+        120.0
+      ],
+      "color": null
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "difference",
+      "entities": [
+        1,
+        2
+      ],
+      "name": "crown",
+      "color": null
+    },
+    {
+      "method": "shell",
+      "doc": 1,
+      "entity": 3,
+      "thickness": "wall",
+      "open": [
+        [
+          0.0,
+          0.0,
+          -1.0
+        ]
+      ],
+      "angle_tol_deg": null
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 1
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 2
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "brim_profile",
+      "plane": {
+        "datum": {
+          "plane": "xy"
+        }
+      }
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 4,
+      "p1": [
+        "-(crown_r-2)",
+        -12.0
+      ],
+      "p2": [
+        "crown_r-2",
+        -12.0
+      ]
+    },
+    {
+      "method": "add_sketch_spline",
+      "doc": 1,
+      "sketch": 4,
+      "points": [
+        [
+          "crown_r-2",
+          -12.0
+        ],
+        [
+          "crown_r-4",
+          20.0
+        ],
+        [
+          "crown_r-12",
+          50.0
+        ],
+        [
+          "crown_r-24",
+          75.0
+        ],
+        [
+          0.0,
+          "crown_r+41"
+        ],
+        [
+          "-(crown_r-24)",
+          75.0
+        ],
+        [
+          "-(crown_r-12)",
+          50.0
+        ],
+        [
+          "-(crown_r-4)",
+          20.0
+        ],
+        [
+          "-(crown_r-2)",
+          -12.0
+        ]
+      ]
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 4,
+      "distance": "brim_t",
+      "name": "brim",
+      "color": null
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "visor_text_sketch",
+      "plane": {
+        "datum": {
+          "plane": "xy",
+          "offset": 3.0
+        }
+      }
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 6,
+      "text": "WRIGHT",
+      "origin": [
+        "crown_r*0.374",
+        "crown_r+18.5"
+      ],
+      "height": "crown_r*0.157407",
+      "stroke": "crown_r*0.025926",
+      "rotation_deg": 180.0
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 6,
+      "distance": 2.0,
+      "name": "visor_text",
+      "color": null
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "logo_sketch",
+      "plane": {
+        "custom": {
+          "origin": [
+            0.0,
+            "crown_r*sqrt(1-pow(20.0/crown_h,2)) - 2.5*0.963569",
+            "20.0 - 2.5*0.267461"
+          ],
+          "normal": [
+            0.0,
+            0.963569,
+            0.267461
+          ],
+          "x_axis": [
+            -1.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 8,
+      "text": "W",
+      "origin": [
+        "crown_r*-0.10233",
+        "crown_r*-0.148148"
+      ],
+      "height": "crown_r*0.296296",
+      "stroke": "crown_r*0.040741"
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 8,
+      "distance": 5.0,
+      "name": "logo_w",
+      "color": null
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "button",
+      "center": [
+        0.0,
+        0.0,
+        "crown_h-1.5"
+      ],
+      "radius": 6.0,
+      "segments": 48,
+      "color": null
+    },
+    {
+      "method": "set_color",
+      "doc": 1,
+      "entity": 3,
+      "color": [
+        0.13,
+        0.32,
+        0.62,
+        1.0
+      ]
+    },
+    {
+      "method": "set_color",
+      "doc": 1,
+      "entity": 5,
+      "color": [
+        0.07,
+        0.17,
+        0.36,
+        1.0
+      ]
+    },
+    {
+      "method": "set_color",
+      "doc": 1,
+      "entity": 7,
+      "color": [
+        0.96,
+        0.96,
+        0.93,
+        1.0
+      ]
+    },
+    {
+      "method": "set_color",
+      "doc": 1,
+      "entity": 9,
+      "color": [
+        0.96,
+        0.96,
+        0.93,
+        1.0
+      ]
+    },
+    {
+      "method": "set_color",
+      "doc": 1,
+      "entity": 10,
+      "color": [
+        0.96,
+        0.96,
+        0.93,
+        1.0
+      ]
+    },
+    {
+      "method": "set_material",
+      "doc": 1,
+      "entity": 3,
+      "material": "pla",
+      "density_g_cm3": null,
+      "cost_per_kg": null
+    },
+    {
+      "method": "set_material",
+      "doc": 1,
+      "entity": 5,
+      "material": "pla",
+      "density_g_cm3": null,
+      "cost_per_kg": null
+    },
+    {
+      "method": "set_material",
+      "doc": 1,
+      "entity": 7,
+      "material": "pla",
+      "density_g_cm3": null,
+      "cost_per_kg": null
+    },
+    {
+      "method": "set_material",
+      "doc": 1,
+      "entity": 9,
+      "material": "pla",
+      "density_g_cm3": null,
+      "cost_per_kg": null
+    },
+    {
+      "method": "set_material",
+      "doc": 1,
+      "entity": 10,
+      "material": "pla",
+      "density_g_cm3": null,
+      "cost_per_kg": null
+    }
+  ],
+  "source": {
+    "language": "python",
+    "text": "\"\"\"Build a small Wright CAD merchandise baseball cap.\n\nThe cap is a shelled dome crown with a flat brim, a raised ``W`` logo on the\nfront and ``WRIGHT`` on the visor, plus a little dome button on top. The main\nproportions are knobs, so the model can be retuned without touching the\nconstruction:\n\n* ``crown_r``  crown radius (mm)            — the head width\n* ``crown_h``  crown height (mm)            — dome squash\n* ``brim_t``   brim thickness (mm)\n* ``wall``     shell wall thickness (mm)\n\nThe brim outline and the lettering scale with ``crown_r``; the button and logo\nplacement use expressions over the knobs, so the logo origin is recomputed from\nthe dome ellipsoid at ``LOGO_Z`` and the letter stays on the surface when the\ncrown is resized. The sketch plane normal stays at the default tangent (it is\nnot an expression field): the raised relief is deliberately oversized so the\nletter still meets the wall across the knob range. The brim text is rotated\n180 deg in its plane so it reads correctly from the front, the way visor\nembroidery does.\n\nWrites ``examples/wright_cap/``: ``wright_cap.wcad`` (with this script embedded\nas the recipe), ``wright_cap.3mf`` (colored, multi-object), ``wright_cap.stl``\nand the ``hero.png`` / ``front.png`` / ``side.png`` renders.\n\nUsage: .venv/bin/python examples/wright_cap.py\n\"\"\"\n\nimport math\nimport os\nimport sys\n\nsys.path.insert(0, \"python\")  # noqa: E402\n\nfrom wright import Wright  # noqa: E402\n\nOUT_DIR = os.path.join(\"examples\", \"wright_cap\")\n\nCROWN = (0.13, 0.32, 0.62, 1.0)   # royal blue\nVISOR = (0.07, 0.17, 0.36, 1.0)   # navy\nCREAM = (0.96, 0.96, 0.93, 1.0)   # logo / button\n\nCROWN_R = 54.0\nCROWN_H = 64.0\nBRIM_T = 4.0\nWALL = 3.0\nLOGO_Z = 20.0\nLOGO_SINK = 2.5   # how far the logo base sits inside the crown wall\nLOGO_RAISE = 2.5  # how far the logo face stands proud of the crown\n\n\ndef main() -> None:\n    os.makedirs(OUT_DIR, exist_ok=True)\n    cad = Wright.open()\n    doc = cad.document(\"wright_cap\", reset=True)\n\n    cad.set_parameter(doc, \"crown_r\", CROWN_R, min=30, max=80, step=1, unit=\"mm\")\n    cad.set_parameter(doc, \"crown_h\", CROWN_H, min=40, max=100, step=1, unit=\"mm\")\n    cad.set_parameter(doc, \"brim_t\", BRIM_T, min=2, max=8, step=0.5, unit=\"mm\")\n    cad.set_parameter(doc, \"wall\", WALL, min=2, max=6, step=0.5, unit=\"mm\")\n\n    # --- crown: squashed sphere, cut flat at the brim line, then shelled ----\n    dome = cad.add_sphere(\n        doc, name=\"dome\", center=(0, 0, 0), radius=\"crown_r\", segments=64\n    )[\"entity\"]\n    cad.transform(doc, dome, scale=(1, 1, \"crown_h/crown_r\"))\n    under = cad.add_box(\n        doc, name=\"under_cut\", center=(0, 0, -60), size=(320, 320, 120)\n    )[\"entity\"]\n    crown = cad.boolean(doc, \"difference\", [dome, under], name=\"crown\")[\"entity\"]\n    cad.shell(doc, crown, thickness=\"wall\", open=[(0, 0, -1)])\n    cad.delete(doc, dome)\n    cad.delete(doc, under)\n\n    # --- visor: a wide half-ellipse in plan, extruded to brim thickness -----\n    # The key stations follow crown_r so a wider crown gets a wider brim.\n    brim_profile = cad.add_sketch(doc, \"brim_profile\", plane=\"xy\")[\"entity\"]\n    back = -12.0\n    cad.add_sketch_line(\n        doc, brim_profile, p1=(\"-(crown_r-2)\", back), p2=(\"crown_r-2\", back)\n    )\n    cad.add_sketch_spline(\n        doc,\n        brim_profile,\n        points=[\n            (\"crown_r-2\", back), (\"crown_r-4\", 20.0), (\"crown_r-12\", 50.0),\n            (\"crown_r-24\", 75.0), (0.0, \"crown_r+41\"),\n            (\"-(crown_r-24)\", 75.0), (\"-(crown_r-12)\", 50.0),\n            (\"-(crown_r-4)\", 20.0), (\"-(crown_r-2)\", back),\n        ],\n    )\n    brim = cad.extrude(doc, brim_profile, distance=\"brim_t\", name=\"brim\")[\"entity\"]\n\n    # --- WRIGHT on the visor (rotated 180 so it reads from the front) -------\n    visor_text_sketch = cad.add_sketch(doc, \"visor_text_sketch\", plane=\"xy\", offset=3)\n    cad.add_sketch_text(\n        doc,\n        visor_text_sketch[\"entity\"],\n        \"WRIGHT\",\n        origin=(\"crown_r*0.374\", \"crown_r+18.5\"),\n        height=\"crown_r*0.157407\",\n        stroke=\"crown_r*0.025926\",\n        rotation_deg=180,\n    )\n    visor_text = cad.extrude(\n        doc, visor_text_sketch[\"entity\"], distance=2, name=\"visor_text\"\n    )[\"entity\"]\n\n    # --- raised W on the front panel ---------------------------------------\n    # Tangent plane on the dome at (0, y0, LOGO_Z): the ellipsoid normal is\n    # (0, y0/r^2, z/h^2); start it LOGO_SINK inside the wall and extrude\n    # LOGO_SINK + LOGO_RAISE, so the letter reads at a uniform relief.\n    y0 = CROWN_R * math.sqrt(1.0 - (LOGO_Z / CROWN_H) ** 2)\n    nx, ny, nz = 0.0, y0 / CROWN_R**2, LOGO_Z / CROWN_H**2\n    n_len = math.sqrt(nx * nx + ny * ny + nz * nz)\n    ny, nz = ny / n_len, nz / n_len\n\n    logo_sketch = cad.add_sketch(\n        doc,\n        \"logo_sketch\",\n        plane={\n            # The origin follows the knobs; the frame is the default tangent.\n            \"origin\": (\n                0.0,\n                f\"crown_r*sqrt(1-pow({LOGO_Z}/crown_h,2)) - {LOGO_SINK}*{ny:.6f}\",\n                f\"{LOGO_Z} - {LOGO_SINK}*{nz:.6f}\",\n            ),\n            \"normal\": [0.0, round(ny, 6), round(nz, 6)],\n            \"x_axis\": [-1.0, 0.0, 0.0],  # local +X = world -X: text reads front-on\n        },\n    )[\"entity\"]\n    cad.add_sketch_text(\n        doc,\n        logo_sketch,\n        \"W\",\n        origin=(\"crown_r*-0.10233\", \"crown_r*-0.148148\"),\n        height=\"crown_r*0.296296\",\n        stroke=\"crown_r*0.040741\",\n    )\n    logo = cad.extrude(\n        doc, logo_sketch, distance=LOGO_SINK + LOGO_RAISE, name=\"logo_w\"\n    )[\"entity\"]\n\n    # --- button -------------------------------------------------------------\n    button = cad.add_sphere(\n        doc, name=\"button\", center=(0, 0, \"crown_h-1.5\"), radius=6, segments=48\n    )[\"entity\"]\n\n    # --- paints -------------------------------------------------------------\n    cad.set_color(doc, crown, CROWN)\n    cad.set_color(doc, brim, VISOR)\n    for part in (visor_text, logo, button):\n        cad.set_color(doc, part, CREAM)\n    for part in (crown, brim, visor_text, logo, button):\n        cad.set_material(doc, part, \"pla\")\n\n    report = cad.validate(doc)\n    total = report[\"totals\"]\n    print(\n        f\"cap: {total['solids']} solids, {total['volume'] / 1000.0:.1f} cm^3, \"\n        f\"bbox {total['bbox']}, ok={report['ok']}, printable={report['printable']}\"\n    )\n\n    script = open(__file__, encoding=\"utf-8\").read()\n    cad.save_document(\n        doc,\n        os.path.join(OUT_DIR, \"wright_cap.wcad\"),\n        source={\"language\": \"python\", \"text\": script},\n    )\n    cad.export_3mf(doc, os.path.join(OUT_DIR, \"wright_cap.3mf\"))\n    cad.export_stl(doc, os.path.join(OUT_DIR, \"wright_cap.stl\"))\n    cad.render_offscreen(\n        doc,\n        width=900,\n        height=650,\n        eye=(150, 190, 105),\n        target=(0, 20, 28),\n        path=os.path.join(OUT_DIR, \"hero.png\"),\n    )\n    cad.render_offscreen(\n        doc,\n        width=900,\n        height=650,\n        eye=(70, 200, 70),\n        target=(0, 30, 30),\n        fov_deg=30,\n        path=os.path.join(OUT_DIR, \"front.png\"),\n    )\n    cad.render_offscreen(\n        doc,\n        width=900,\n        height=600,\n        eye=(260, 0, 40),\n        target=(0, 5, 28),\n        ortho=True,\n        path=os.path.join(OUT_DIR, \"side.png\"),\n    )\n    print(f\"wrote {OUT_DIR}/wright_cap.{{wcad,3mf,stl}} and hero/front/side PNGs\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  }
+}
