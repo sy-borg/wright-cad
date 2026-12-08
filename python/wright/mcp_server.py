@@ -20,10 +20,10 @@ import json
 import sys
 from typing import Any
 
-from .client import Wright, WrightError
+from .client import Wright, WrightError, __version__ as CLIENT_VERSION
 from .guide import help_text
 
-SERVER_INFO = {"name": "wright", "version": "1.0.0"}
+SERVER_INFO = {"name": "wright", "version": CLIENT_VERSION}
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 MAX_BATCH = 500
 
@@ -146,7 +146,8 @@ EXECUTE_DESCRIPTION = """Batch-execute wright commands. Each command is an objec
 {"method": "<name>", ...params} or {"method": "<name>", "params": {...}}.
 New to Wright? Call wright_help{topic:"start"} first; the command reference
 below is also available as short topic guides via wright_help{topic:"..."}.
-Commands: initialize{}, list_documents{}, create_document{name,doc?}
+Commands: initialize{}, mcp_manifest{} (the adapter manifest: instructions,
+tool definitions and help guides), list_documents{}, create_document{name,doc?}
   (doc is an unused id >= 1; omit it to allocate the next one — pass it to
   create+populate in a single batch), close_document{doc},
 clear_document{doc} (reset program/parameters/geometry in place, keeping the

@@ -99,6 +99,10 @@ impl Engine {
                 server: SERVER_NAME.to_string(),
             }),
 
+            Command::McpManifest => Ok(CommandResult::McpManifest {
+                manifest: wright_protocol::mcp_manifest(),
+            }),
+
             Command::ListDocuments => Ok(CommandResult::Documents {
                 docs: self
                     .docs

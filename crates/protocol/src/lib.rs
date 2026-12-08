@@ -38,6 +38,25 @@ use serde::{Deserialize, Serialize};
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const SERVER_NAME: &str = "wright";
 
+/// The engine-owned MCP manifest: initialize instructions, the tool list (with
+/// a `handler` kind per tool) and the help guides. Remote adapters fetch it
+/// with [`Command::McpManifest`] instead of carrying a second copy.
+///
+/// The file is generated from the Python adapter's text:
+/// `python -m wright.mcp_manifest --write`.
+pub const MCP_MANIFEST_JSON: &str = include_str!("../assets/mcp_manifest.json");
+
+/// Parsed [`MCP_MANIFEST_JSON`], initialized once per process.
+pub fn mcp_manifest() -> serde_json::Value {
+    static MANIFEST: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    MANIFEST
+        .get_or_init(|| {
+            serde_json::from_str(MCP_MANIFEST_JSON)
+                .expect("embedded mcp_manifest.json must be valid JSON")
+        })
+        .clone()
+}
+
 /// Magic value in a saved document's `format` field.
 pub const DOCUMENT_FORMAT: &str = "wright-document";
 /// File format version written by this build. Bump when the on-disk shape
@@ -196,6 +215,10 @@ pub enum ProgramOp {
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum Command {
     Initialize,
+    /// Engine-owned MCP adapter metadata: initialize instructions, tool
+    /// definitions with handler kinds, and the help guides. Read-only and
+    /// needed by remote adapters before a document exists.
+    McpManifest,
     ListDocuments,
     CreateDocument {
         name: String,
@@ -2132,6 +2155,7 @@ impl Command {
     pub fn meta(&self) -> CommandMeta {
         match self {
             Command::Initialize => CommandMeta::query("initialize", None),
+            Command::McpManifest => CommandMeta::query("mcp_manifest", None),
             Command::ListDocuments => CommandMeta::query("list_documents", None),
             Command::CreateDocument { .. } => CommandMeta::session("create_document", None),
             Command::CloseDocument { doc } => {
@@ -2448,6 +2472,7 @@ impl Command {
                 }
             },
             Command::Initialize
+            | Command::McpManifest
             | Command::ListDocuments
             | Command::ListMaterials
             | Command::CreateDocument { .. }
@@ -4195,6 +4220,9 @@ pub enum SweepPath {
 #[serde(rename_all = "snake_case")]
 pub enum CommandResult {
     Initialized { protocol_version: u32, server: String },
+    /// The engine-owned MCP manifest (see [`MCP_MANIFEST_JSON`]). The raw JSON
+    /// value keeps the tool schemas and help guides free to grow additively.
+    McpManifest { manifest: serde_json::Value },
     Documents { docs: Vec<DocInfo> },
     DocumentCreated { doc: DocId },
     Closed { doc: DocId },
@@ -5755,5 +5783,64 @@ mod tests {
                 "{command:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_mcp_manifest_is_embedded_and_complete() {
+        let manifest = mcp_manifest();
+        assert_eq!(manifest["manifest_version"], 1);
+        assert!(
+            manifest["instructions"]
+                .as_str()
+                .is_some_and(|text| !text.is_empty())
+        );
+
+        let tools = manifest["tools"].as_array().expect("tools array");
+        let names: Vec<&str> = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().expect("tool name"))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "wright_help",
+                "wright_execute",
+                "wright_scene",
+                "wright_render"
+            ]
+        );
+        for tool in tools {
+            assert!(
+                tool["description"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty())
+            );
+            assert!(tool["inputSchema"].is_object(), "{tool:?}");
+            assert!(
+                matches!(
+                    tool["handler"].as_str(),
+                    Some("help" | "execute" | "scene" | "render")
+                ),
+                "{tool:?}"
+            );
+        }
+
+        let help = &manifest["help"];
+        assert!(help["index"].as_str().is_some_and(|text| !text.is_empty()));
+        assert!(!help["topics"].as_array().expect("topics").is_empty());
+        assert!(
+            help["guides"]["start"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("WRIGHT: START HERE"))
+        );
+    }
+
+    #[test]
+    fn mcp_manifest_is_a_document_free_query() {
+        let command: Command =
+            serde_json::from_str(r#"{"method":"mcp_manifest"}"#).expect("command parses");
+        assert_eq!(command.tag(), "mcp_manifest");
+        assert_eq!(command.doc(), None);
+        assert!(!command.is_mutating());
     }
 }

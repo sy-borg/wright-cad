@@ -101,7 +101,8 @@ Line-delimited JSON-RPC 2.0, one request/response per line:
 
 Commands, grouped by intent:
 
-- **Documents**: `initialize`, `list_documents`, `create_document`,
+- **Documents**: `initialize`, `mcp_manifest` (the engine-declared MCP
+  tool/help manifest for remote adapters), `list_documents`, `create_document`,
   `close_document`, `clear_document` (reset in place, keeping id and name)
 - **Primitives**: `add_box`, `add_sphere`, `add_cylinder`
 - **Modelling**: `boolean`, `fuse_mesh`, `transform`, `set_color`,
@@ -1181,6 +1182,11 @@ The initialize handshake returns **server instructions** that MCP hosts inject
 into the agent's system prompt — the agent learns the command language from the
 server itself, no README required. They open with a start-here pointer so a
 new agent knows the one cheap call to make.
+
+The same text is engine-owned: `mcp_manifest{}` returns the instructions, tool
+definitions and help guides over the bus, and remote adapters (such as the
+hosted gateway) serve it instead of carrying a second copy. See
+[`docs/protocol.md`](docs/protocol.md#adapter-metadata).
 
 Discovery is part of the interface, not an afterthought:
 

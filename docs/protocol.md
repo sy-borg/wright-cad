@@ -85,6 +85,30 @@ except the caller:
 - `close_document` removes a document; `clear_document` empties it and keeps
   the id. Ids start at 1 and are never reused within a process.
 
+## Adapter metadata
+
+`mcp_manifest` is a read-only query with no document and no side effects. It
+returns the engine-owned Model Context Protocol manifest:
+
+```json
+{"jsonrpc":"2.0","id":9,"method":"mcp_manifest","params":{}}
+{"jsonrpc":"2.0","id":9,"result":{"mcp_manifest":{"manifest":{...}}}}
+```
+
+The manifest carries the `initialize` instructions, the tool definitions
+(`wright_help`, `wright_execute`, `wright_scene`, `wright_render`) and the help
+guides (index, topics, aliases, inline help method names). Each tool also names
+a `handler` kind — `help`, `execute`, `scene` or `render` — telling a remote
+adapter which generic behaviour to provide. The `handler` key is not part of
+the MCP tool schema; adapters strip it before answering `tools/list`.
+
+The text is generated from the Python adapter
+(`python -m wright.mcp_manifest --write`) and embedded in the binary, so the
+engine and its local MCP server cannot drift. The hosted gateway fetches this
+command instead of carrying a copy. New fields may be added; adapters should
+ignore unknown ones. The command is additive and does not change
+`PROTOCOL_VERSION`.
+
 ## Hosted mode: paths and network
 
 A local engine accepts whatever path the caller sends. A hosted engine is

@@ -37,6 +37,12 @@ Keep the `README.md` and `index.html` in synch with the code.
   fails on drift. The MCP `wright_help` tool, `Wright.help()` and module-level
   `wright.help()` all serve the same text, and unknown-method errors point at
   the closest real command — keep those paths consistent when adding commands.
+- The engine-served adapter manifest is generated from that same text:
+  `python -m wright.mcp_manifest --write` writes
+  `crates/protocol/assets/mcp_manifest.json`, which the binary embeds and
+  `mcp_manifest` serves to remote adapters (the hosted gateway does not carry a
+  copy). `python/tests/test_mcp_manifest.py` fails when the file is stale, so
+  regenerate it whenever descriptions, tools or guidance change.
 - Keep `python/wright` stdlib-only (`pyproject.toml` has no dependencies).
 - Python client regressions: `.venv/bin/python -m unittest discover -s python/tests`.
 

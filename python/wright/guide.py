@@ -35,8 +35,11 @@ __all__ = [
 # disagree, so a new bus command cannot silently go missing from discovery.
 
 COMMAND_GROUPS: "dict[str, tuple[str, ...]]" = {
+    "discovery": (
+        "initialize", "mcp_manifest",
+    ),
     "documents and history": (
-        "initialize", "list_documents", "create_document", "close_document",
+        "list_documents", "create_document", "close_document",
         "clear_document", "get_scene", "get_parameters", "get_program",
         "list_materials", "undo", "redo",
     ),
