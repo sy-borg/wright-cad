@@ -1442,6 +1442,14 @@ The remaining milestones, in dependency order:
       assemblies and export filters, and job ids with progress and cancellation
       for long fillets, booleans, renders and drawings. Keeps the bus responsive
       and the MCP payload small as documents grow.
+- [ ] **M32 — Hosted transport**: a standard-library remote transport for the
+      Python client so one script targets a hosted Wright CAD Cloud project
+      instead of a local engine. It authenticates to the cloud gateway's
+      WebSocket bridge with a project token, keeps the same synchronous bus API,
+      reconnect and `generation` behaviour, and adds no mandatory dependency.
+      The cloud side (plan entitlement, one engine connection per client) is
+      tracked in the `wright-cloud` roadmap; the wire contract stays
+      [`docs/protocol.md`](docs/protocol.md).
 - [ ] **Later / UI polish**: a Rust MCP server and PyO3 bindings.
 
 ## Status
