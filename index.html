@@ -177,7 +177,7 @@ footer{padding:0 0 48px}
       <a href="#architecture">Architecture</a>
       <a href="#showcase">Showcase</a>
       <a href="#protocol">Protocol</a>
-      <a href="#mcp">MCP</a>
+      <a href="#quickstart">Quickstart</a>
       <a href="#roadmap">Roadmap</a>
       <a href="https://github.com/sy-borg/wright-cad">GitHub</a>
     </div>
@@ -485,7 +485,34 @@ footer{padding:0 0 48px}
   </div>
 </section>
 
-<section id="mcp" class="alt">
+<section id="quickstart" class="alt">
+  <div class="wrap">
+    <h2>Quickstart</h2>
+    <div class="cols">
+      <div>
+        <h3>Build and run the agent seat</h3>
+<pre>cargo build
+
+python3 -m venv .venv
+.venv/bin/pip install -e ./python
+.venv/bin/python examples/hello_wright.py</pre>
+      </div>
+      <div>
+        <h3>Add the human seat</h3>
+<pre>./target/debug/wright up
+
+<span class="c"># shared engine + viewer, one command
+# MMB drag = orbit, Shift+MMB drag = pan,
+# wheel = zoom, L = labels,
+# Tab = switch document, click = pick,
+# R = refresh</span></pre>
+      </div>
+    </div>
+    <p style="margin-top:24px">More examples live in <a href="https://github.com/sy-borg/wright-cad/tree/master/examples"><code>examples/</code></a>: a printable bracket, a revolved bushing, face sketches, a sketch-completeness tour (arcs, splines, construction geometry, trim/offset and conflict diagnostics), a face/edge pick that drives a sketch and a fillet, a stable-references loop that lists faces and edges, binds a selector and reports movement and ambiguity, a validate-and-diff trust loop, a printability preflight (overhangs, bridges, orientation, bed layout, fits and BOM mass), a save and load round trip, an STL/3MF import round trip that reopens after the source files are gone, an import → parametric loop (DXF/SVG sketches, section/project, primitive discovery and mesh repair), an assembly of reusable parts with mates, a BOM and a dimensioned drawing sheet, a 3D-printable racing bottle cage with a fit render, an open car differential with visible bevel gears and a crown ring gear, a skeleton mechanical watch with a visible going train, pallet-fork anchor and balance wheel, and two M27 vocabulary samples (a nameplate built from ellipses, text, sketch fillets, patterns and 2D booleans; a shelf of split, draft, rib, emboss, variable-fillet, holed-loft and twisted-sweep demos).</p>
+  </div>
+</section>
+
+<section id="mcp">
   <div class="wrap">
     <h2>Plug it into your agent</h2>
     <p class="intro">The MCP server is another adapter over the bus. It has no dependencies, and it exposes four tools, one per intent, to keep round trips cheap. The handshake returns instructions that teach the agent the command language, so no README is needed.</p>
@@ -513,33 +540,6 @@ footer{padding:0 0 48px}
         <p>Restarts self-heal: the client reconnects (retrying briefly) and the viewer's watcher reconnects and re-fetches by itself. The MCP result then carries <code>reconnected</code> with the documents that survived; a restarted engine is empty, so the agent replays its script.</p>
       </div>
     </div>
-  </div>
-</section>
-
-<section id="quickstart">
-  <div class="wrap">
-    <h2>Quickstart</h2>
-    <div class="cols">
-      <div>
-        <h3>Build and run the agent seat</h3>
-<pre>cargo build
-
-python3 -m venv .venv
-.venv/bin/pip install -e ./python
-.venv/bin/python examples/hello_wright.py</pre>
-      </div>
-      <div>
-        <h3>Add the human seat</h3>
-<pre>./target/debug/wright up
-
-<span class="c"># shared engine + viewer, one command
-# MMB drag = orbit, Shift+MMB drag = pan,
-# wheel = zoom, L = labels,
-# Tab = switch document, click = pick,
-# R = refresh</span></pre>
-      </div>
-    </div>
-    <p style="margin-top:24px">More examples live in <a href="https://github.com/sy-borg/wright-cad/tree/master/examples"><code>examples/</code></a>: a printable bracket, a revolved bushing, face sketches, a sketch-completeness tour (arcs, splines, construction geometry, trim/offset and conflict diagnostics), a face/edge pick that drives a sketch and a fillet, a stable-references loop that lists faces and edges, binds a selector and reports movement and ambiguity, a validate-and-diff trust loop, a printability preflight (overhangs, bridges, orientation, bed layout, fits and BOM mass), a save and load round trip, an STL/3MF import round trip that reopens after the source files are gone, an import → parametric loop (DXF/SVG sketches, section/project, primitive discovery and mesh repair), an assembly of reusable parts with mates, a BOM and a dimensioned drawing sheet, a 3D-printable racing bottle cage with a fit render, an open car differential with visible bevel gears and a crown ring gear, a skeleton mechanical watch with a visible going train, pallet-fork anchor and balance wheel, and two M27 vocabulary samples (a nameplate built from ellipses, text, sketch fillets, patterns and 2D booleans; a shelf of split, draft, rib, emboss, variable-fillet, holed-loft and twisted-sweep demos).</p>
   </div>
 </section>
 
