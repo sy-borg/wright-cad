@@ -32,7 +32,7 @@ use wright_protocol::{
 use crate::edges;
 use crate::meshutil::{bbox_of, bbox_overlaps, plane_cut};
 use crate::plane::{self, Frame};
-use crate::vecmath::{add, length, length2};
+use crate::vecmath::{add, cross, dot, length, length2, normalize, scale, sub};
 use crate::{Document, Error, Result, Shape};
 
 /// Triangles per BVH leaf. Small enough for cheap exact triangle pairs, large
@@ -80,11 +80,11 @@ pub fn measure(
     };
 
     if let Some(b) = &b {
-        report.delta = Some(edges::sub(b.info.point, a.info.point));
+        report.delta = Some(sub(b.info.point, a.info.point));
         let (distance, closest) = distance_between(&a, b)?;
         report.distance = Some(distance);
         if let Some((pa, pb)) = closest {
-            let direction = unit(edges::sub(pb, pa));
+            let direction = unit(sub(pb, pa));
             report.closest = Some(ClosestApproach {
                 a: pa,
                 b: pb,
@@ -92,12 +92,12 @@ pub fn measure(
                 direction: if direction[0].is_nan() { None } else { Some(direction) },
             });
             if distance > ZERO_MM {
-                report.direction = Some(edges::normalize(edges::sub(pb, pa)));
+                report.direction = Some(normalize(sub(pb, pa)));
             }
         }
 
         if a.kind == TargetKind::Point && b.kind == TargetKind::Point && distance > ZERO_MM {
-            let dir = edges::normalize(edges::sub(b.point, a.point));
+            let dir = normalize(sub(b.point, a.point));
             report.direction = Some(dir);
             report.angles_to_axes = Some([
                 angle_deg(dir, [1.0, 0.0, 0.0]),
@@ -110,9 +110,9 @@ pub fn measure(
             let normal_angle = angle_deg(na, nb);
             report.normal_angle_deg = Some(normal_angle);
             report.angle_deg = Some(normal_angle.min(180.0 - normal_angle));
-            if edges::dot(na, nb).abs() >= 1.0 - 1e-9 {
-                let offset = edges::sub(b.info.point, a.info.point);
-                report.plane_distance = Some(edges::dot(na, offset).abs());
+            if dot(na, nb).abs() >= 1.0 - 1e-9 {
+                let offset = sub(b.info.point, a.info.point);
+                report.plane_distance = Some(dot(na, offset).abs());
             }
         }
     }
@@ -319,7 +319,7 @@ pub fn clearance(
         Error::Invalid("the solids have no triangles to measure (hint: check their geometry)".into())
     })?;
     let distance = hit.0;
-    let direction = unit(edges::sub(hit.2, hit.1));
+    let direction = unit(sub(hit.2, hit.1));
 
     let mut warnings = Vec::new();
     let mut overlap_volume = 0.0;
@@ -503,7 +503,7 @@ fn resolve_face(
     let want = normal
         .map(|n| {
             validate_normal(n, "face normal")?;
-            Ok(edges::normalize(n))
+            Ok(normalize(n))
         })
         .transpose()?;
     let tol = angle_tol_deg.unwrap_or(1.0);
@@ -524,7 +524,7 @@ fn resolve_face(
     }
     let candidates: Vec<&plane::PlanarFace> = faces
         .iter()
-        .filter(|f| want.is_none_or(|w| edges::dot(f.normal, w) >= min_cos))
+        .filter(|f| want.is_none_or(|w| dot(f.normal, w) >= min_cos))
         .collect();
     if candidates.is_empty() {
         let mut normals: Vec<String> = faces
@@ -553,13 +553,13 @@ fn resolve_face(
             .iter()
             .copied()
             .min_by(|a, b| {
-                let da = (edges::dot(a.normal, p) - a.offset).abs();
-                let db = (edges::dot(b.normal, p) - b.offset).abs();
+                let da = (dot(a.normal, p) - a.offset).abs();
+                let db = (dot(b.normal, p) - b.offset).abs();
                 da.total_cmp(&db)
                     .then_with(|| {
-                        let ca = edges::sub(a.centroid, p);
-                        let cb = edges::sub(b.centroid, p);
-                        edges::dot(ca, ca).total_cmp(&edges::dot(cb, cb))
+                        let ca = sub(a.centroid, p);
+                        let cb = sub(b.centroid, p);
+                        dot(ca, ca).total_cmp(&dot(cb, cb))
                     })
                     .then_with(|| b.area.total_cmp(&a.area))
             })
@@ -621,7 +621,7 @@ fn ensure_printable(e: &crate::Entity, entity: EntityId, what: &str) -> Result<(
 fn distance_between(a: &Resolved, b: &Resolved) -> Result<(f64, Option<(Vec3, Vec3)>)> {
     match (&a.surface, &b.surface) {
         (None, None) => Ok((
-            length(edges::sub(b.point, a.point)),
+            length(sub(b.point, a.point)),
             Some((a.point, b.point)),
         )),
         (None, Some(surface)) => {
@@ -703,11 +703,11 @@ pub(crate) fn mesh_mass_properties(mesh: &Mesh) -> MeshProperties {
                 [c[0] as f64, c[1] as f64, c[2] as f64]),
             _ => continue,
         };
-        let ab = edges::sub(b, a);
-        let ac = edges::sub(c, a);
-        surface_area += 0.5 * length(edges::cross(ab, ac));
+        let ab = sub(b, a);
+        let ac = sub(c, a);
+        surface_area += 0.5 * length(cross(ab, ac));
 
-        let v = edges::dot(a, edges::cross(b, c)) / 6.0;
+        let v = dot(a, cross(b, c)) / 6.0;
         volume += v;
         let sum = [a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]];
         for k in 0..3 {
@@ -747,7 +747,7 @@ pub(crate) fn mesh_mass_properties(mesh: &Mesh) -> MeshProperties {
     }
     // Shift to the centroid and make the sign follow the (positive) volume.
     let c = centroid;
-    let c2 = edges::dot(c, c);
+    let c2 = dot(c, c);
     for i in 0..3 {
         for j in 0..3 {
             let shift = (if i == j { c2 } else { 0.0 }) - c[i] * c[j];
@@ -827,8 +827,8 @@ pub(crate) fn assemble(solids: &[SolidMassProperties]) -> AssemblyMassProperties
         // Parallel axis: I_total = Σ I_i + m_i * (|d|² I - d dᵀ).
         for s in solids {
             if let (Some(mass), Some(_)) = (s.mass_g, s.density_g_cm3) {
-                let d = edges::sub(s.centroid, com);
-                let d2 = edges::dot(d, d);
+                let d = sub(s.centroid, com);
+                let d2 = dot(d, d);
                 for i in 0..3 {
                     for j in 0..3 {
                         let shift = (if i == j { d2 } else { 0.0 }) - d[i] * d[j];
@@ -880,13 +880,13 @@ struct Segment {
 fn section_report(mesh: &Mesh, frame: &Frame) -> Result<SectionReport> {
     let (positions, tris) = edges::weld(mesh)?;
     let bbox = bbox_of(mesh);
-    let diag = length(edges::sub(bbox.max, bbox.min));
+    let diag = length(sub(bbox.max, bbox.min));
     let weld = (diag * 1e-6).max(1e-6);
     let eps = weld.max(1e-9);
 
     let to2d = |p: Vec3| -> [f64; 2] {
-        let d = edges::sub(p, frame.origin);
-        [edges::dot(d, frame.x_axis), edges::dot(d, frame.y_axis())]
+        let d = sub(p, frame.origin);
+        [dot(d, frame.x_axis), dot(d, frame.y_axis())]
     };
 
     let (cut, coplanar_tris) = plane_cut(&positions, &tris, frame.origin, frame.normal, eps, eps);
@@ -1107,7 +1107,7 @@ impl Surface {
                     [b[0] as f64, b[1] as f64, b[2] as f64],
                     [c[0] as f64, c[1] as f64, c[2] as f64],
                 );
-                if length(edges::cross(edges::sub(t.p[1], t.p[0]), edges::sub(t.p[2], t.p[0])))
+                if length(cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0])))
                     > 1e-14
                 {
                     tris.push(t);
@@ -1375,55 +1375,55 @@ fn aabb_dist2(alo: Vec3, ahi: Vec3, blo: Vec3, bhi: Vec3) -> f64 {
 
 fn closest_on_triangle(p: Vec3, t: &Tri) -> (Vec3, f64) {
     let [a, b, c] = t.p;
-    let ab = edges::sub(b, a);
-    let ac = edges::sub(c, a);
-    let ap = edges::sub(p, a);
-    let d1 = edges::dot(ab, ap);
-    let d2 = edges::dot(ac, ap);
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
     if d1 <= 0.0 && d2 <= 0.0 {
-        return (a, length(edges::sub(p, a)));
+        return (a, length(sub(p, a)));
     }
 
-    let bp = edges::sub(p, b);
-    let d3 = edges::dot(ab, bp);
-    let d4 = edges::dot(ac, bp);
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
     if d3 >= 0.0 && d4 <= d3 {
-        return (b, length(edges::sub(p, b)));
+        return (b, length(sub(p, b)));
     }
 
     let vc = d1 * d4 - d3 * d2;
     if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
         let v = d1 / (d1 - d3);
-        let q = add(a, edges::scale(ab, v));
-        return (q, length(edges::sub(p, q)));
+        let q = add(a, scale(ab, v));
+        return (q, length(sub(p, q)));
     }
 
-    let cp = edges::sub(p, c);
-    let d5 = edges::dot(ab, cp);
-    let d6 = edges::dot(ac, cp);
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
     if d6 >= 0.0 && d5 <= d6 {
-        return (c, length(edges::sub(p, c)));
+        return (c, length(sub(p, c)));
     }
 
     let vb = d5 * d2 - d1 * d6;
     if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
         let w = d2 / (d2 - d6);
-        let q = add(a, edges::scale(ac, w));
-        return (q, length(edges::sub(p, q)));
+        let q = add(a, scale(ac, w));
+        return (q, length(sub(p, q)));
     }
 
     let va = d3 * d6 - d5 * d4;
     if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
         let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        let q = add(b, edges::scale(edges::sub(c, b), w));
-        return (q, length(edges::sub(p, q)));
+        let q = add(b, scale(sub(c, b), w));
+        return (q, length(sub(p, q)));
     }
 
     let denom = 1.0 / (va + vb + vc);
     let v = vb * denom;
     let w = vc * denom;
-    let q = add(a, add(edges::scale(ab, v), edges::scale(ac, w)));
-    (q, length(edges::sub(p, q)))
+    let q = add(a, add(scale(ab, v), scale(ac, w)));
+    (q, length(sub(p, q)))
 }
 
 fn triangle_distance(a: &Tri, b: &Tri) -> Option<(Vec3, Vec3, f64)> {
@@ -1478,40 +1478,40 @@ fn triangle_distance(a: &Tri, b: &Tri) -> Option<(Vec3, Vec3, f64)> {
 }
 
 fn segment_triangle(p: Vec3, q: Vec3, t: &Tri) -> Option<Vec3> {
-    let dir = edges::sub(q, p);
+    let dir = sub(q, p);
     let [a, b, c] = t.p;
-    let e1 = edges::sub(b, a);
-    let e2 = edges::sub(c, a);
-    let h = edges::cross(dir, e2);
-    let det = edges::dot(e1, h);
+    let e1 = sub(b, a);
+    let e2 = sub(c, a);
+    let h = cross(dir, e2);
+    let det = dot(e1, h);
     if det.abs() < 1e-14 {
         return None;
     }
     let inv = 1.0 / det;
-    let s = edges::sub(p, a);
-    let u = inv * edges::dot(s, h);
+    let s = sub(p, a);
+    let u = inv * dot(s, h);
     if !(-1e-9..=1.0 + 1e-9).contains(&u) {
         return None;
     }
-    let qv = edges::cross(s, e1);
-    let v = inv * edges::dot(dir, qv);
+    let qv = cross(s, e1);
+    let v = inv * dot(dir, qv);
     if v < -1e-9 || u + v > 1.0 + 1e-9 {
         return None;
     }
-    let time = inv * edges::dot(e2, qv);
+    let time = inv * dot(e2, qv);
     if !(-1e-9..=1.0 + 1e-9).contains(&time) {
         return None;
     }
-    Some(add(p, edges::scale(dir, time)))
+    Some(add(p, scale(dir, time)))
 }
 
 fn segment_segment(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec3, f64) {
-    let d1 = edges::sub(q1, p1);
-    let d2 = edges::sub(q2, p2);
-    let r = edges::sub(p1, p2);
-    let a = edges::dot(d1, d1);
-    let e = edges::dot(d2, d2);
-    let f = edges::dot(d2, r);
+    let d1 = sub(q1, p1);
+    let d2 = sub(q2, p2);
+    let r = sub(p1, p2);
+    let a = dot(d1, d1);
+    let e = dot(d2, d2);
+    let f = dot(d2, r);
     let eps = 1e-14;
     let (mut s, mut t);
     if a <= eps && e <= eps {
@@ -1521,12 +1521,12 @@ fn segment_segment(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec3, f64) 
         s = 0.0;
         t = (f / e).clamp(0.0, 1.0);
     } else {
-        let c = edges::dot(d1, r);
+        let c = dot(d1, r);
         if e <= eps {
             t = 0.0;
             s = (-c / a).clamp(0.0, 1.0);
         } else {
-            let b = edges::dot(d1, d2);
+            let b = dot(d1, d2);
             let denom = a * e - b * b;
             s = if denom > eps {
                 ((b * f - c * e) / denom).clamp(0.0, 1.0)
@@ -1543,9 +1543,9 @@ fn segment_segment(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec3, f64) 
             }
         }
     }
-    let pa = add(p1, edges::scale(d1, s));
-    let pb = add(p2, edges::scale(d2, t));
-    (pa, pb, length2(edges::sub(pa, pb)))
+    let pa = add(p1, scale(d1, s));
+    let pb = add(p2, scale(d2, t));
+    (pa, pb, length2(sub(pa, pb)))
 }
 
 // --- small helpers --------------------------------------------------------------
@@ -1564,7 +1564,7 @@ fn angle_deg(a: Vec3, b: Vec3) -> f64 {
     if denom < 1e-12 {
         return 0.0;
     }
-    (edges::dot(a, b) / denom).clamp(-1.0, 1.0).acos().to_degrees()
+    (dot(a, b) / denom).clamp(-1.0, 1.0).acos().to_degrees()
 }
 
 fn distance2(a: [f64; 2], b: [f64; 2]) -> f64 {

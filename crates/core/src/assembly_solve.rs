@@ -187,20 +187,7 @@ pub(crate) fn register(
     pitch_radius: Option<&Scalar>,
     profile: Option<&Vec<[f64; 2]>>,
 ) -> Result<CommandResult> {
-    if a.datum.is_none() && a.instance == b.instance {
-        return Err(Error::Invalid(
-            "a mate needs two different instances (hint: use `mate` for two connectors on one \
-             instance, or give `a` a datum)"
-                .into(),
-        ));
-    }
-    if b.datum.is_some() {
-        return Err(Error::Invalid(
-            "a named datum can only be the fixed side of a mate (`a`); `b` is the instance that \
-             moves"
-                .into(),
-        ));
-    }
+    assembly::validate_mate_sides(a, b)?;
     if kind.is_drive() && a.datum.is_some() {
         return Err(Error::Invalid(format!(
             "a {kind} mate couples two instances; `a` must be an instance connector with an axis"
@@ -221,20 +208,8 @@ pub(crate) fn register(
             (true, point, axis, Quat::identity(), name.clone())
         },
         None => {
-            let inst = d.instances().get(&a.instance).cloned().ok_or_else(|| {
-                Error::Invalid(format!(
-                    "unknown instance {} (hint: add_instance returns the id)",
-                    a.instance
-                ))
-            })?;
-            let connector = inst.connectors.get(&a.connector).ok_or_else(|| {
-                Error::Invalid(format!(
-                    "instance '{}' has no connector '{}' (defined: {})",
-                    inst.name,
-                    a.connector,
-                    connector_list(&inst)
-                ))
-            })?;
+            let inst = d.instance(a.instance)?.clone();
+            let connector = inst.connector(&a.connector)?;
             (
                 false,
                 connector.point,
@@ -245,20 +220,8 @@ pub(crate) fn register(
         },
     };
 
-    let inst_b = d.instances().get(&b.instance).cloned().ok_or_else(|| {
-        Error::Invalid(format!(
-            "unknown instance {} (hint: add_instance returns the id)",
-            b.instance
-        ))
-    })?;
-    let connector_b = inst_b.connectors.get(&b.connector).ok_or_else(|| {
-        Error::Invalid(format!(
-            "instance '{}' has no connector '{}' (defined: {})",
-            inst_b.name,
-            b.connector,
-            connector_list(&inst_b)
-        ))
-    })?;
+    let inst_b = d.instance(b.instance)?.clone();
+    let connector_b = inst_b.connector(&b.connector)?;
     let b_point = connector_b.point;
     let b_axis = connector_b.axis;
     let ref_b_rot = Quat::from_euler_xyz_deg(inst_b.rotation_deg);
@@ -366,15 +329,6 @@ pub(crate) fn register(
     solve(d, doc, None, None, None)
 }
 
-fn connector_list(inst: &assembly::Instance) -> String {
-    let names: Vec<&str> = inst.connectors.keys().map(String::as_str).collect();
-    if names.is_empty() {
-        "none".to_string()
-    } else {
-        names.join(", ")
-    }
-}
-
 fn validate_profile(profile: &[[f64; 2]]) -> Result<()> {
     if profile.is_empty() {
         return Ok(());
@@ -479,11 +433,7 @@ fn system(d: &Document) -> Result<System> {
     // so the system cannot float (and cannot spin freely).
     let mut grounded: BTreeMap<u64, bool> = BTreeMap::new();
     for id in &participants {
-        let inst = d.instances().get(id).ok_or_else(|| {
-            Error::Invalid(format!(
-                "mate references unknown instance {id} (hint: add_instance returns the id)"
-            ))
-        })?;
+        let inst = d.instance(*id)?;
         let implicit = appears_as_a.contains(id) && !appears_as_b.contains(id);
         grounded.insert(*id, inst.ground_override.unwrap_or(implicit));
     }
@@ -496,11 +446,7 @@ fn system(d: &Document) -> Result<System> {
     let mut bodies = Vec::with_capacity(participants.len());
     let mut variables = 0usize;
     for id in &participants {
-        let inst = d.instances().get(id).ok_or_else(|| {
-            Error::Invalid(format!(
-                "mate references unknown instance {id} (hint: add_instance returns the id)"
-            ))
-        })?;
+        let inst = d.instance(*id)?;
         let is_grounded = grounded.get(id).copied().unwrap_or(false);
         let base = if is_grounded {
             usize::MAX

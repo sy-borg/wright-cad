@@ -26,7 +26,7 @@ use crate::hash::{sketch_elements, Fnv};
 use crate::meshutil::{
     bbox_from_positions, bbox_of, build_triangles, centroid, diagonal, ray_triangle, Tri,
 };
-use crate::vecmath::midpoint;
+use crate::vecmath::{cross, dot, midpoint, sub};
 use crate::{Entity, Shape, edges};
 use wright_protocol::{Bbox, EntityId, Mesh, Vec3};
 
@@ -87,8 +87,8 @@ pub fn check_solid(mesh: &Mesh) -> MeshCheck {
             positions[i1 as usize],
             positions[i2 as usize],
         );
-        let n = edges::cross(edges::sub(p1, p0), edges::sub(p2, p0));
-        if edges::dot(n, n) < 1e-24 {
+        let n = cross(sub(p1, p0), sub(p2, p0));
+        if dot(n, n) < 1e-24 {
             degenerate_tris += 1;
         }
         for (a, b) in [(i0, i1), (i1, i2), (i2, i0)] {
@@ -210,7 +210,7 @@ fn self_intersections(tris: &[Tri], positions: &[[f64; 3]]) -> (usize, Vec<Vec3>
     let tol = (scale * 1e-5).max(1e-6);
     let min_area = negligible_area(scale);
     let mut order: Vec<usize> = (0..tris.len())
-        .filter(|&i| !is_degenerate(&tris[i]) && tris[i].area >= min_area)
+        .filter(|&i| !tris[i].degenerate && tris[i].area >= min_area)
         .collect();
     // Sweep by min X. The tie-break on the triangle index keeps the visit
     // order deterministic even for exactly coincident extents.
@@ -228,7 +228,9 @@ fn self_intersections(tris: &[Tri], positions: &[[f64; 3]]) -> (usize, Vec<Vec3>
             if b.lo[0] > a.hi[0] + tol {
                 break; // sorted by min X: no later triangle can overlap
             }
-            if !aabb_overlap(a, b, tol) || a.shares_vertex(b) {
+            let overlaps =
+                (0..3).all(|k| a.lo[k] <= b.hi[k] + tol && b.lo[k] <= a.hi[k] + tol);
+            if !overlaps || a.shares_vertex(b) {
                 continue;
             }
             if tri_tri_intersect(a, b, tol) {
@@ -242,18 +244,10 @@ fn self_intersections(tris: &[Tri], positions: &[[f64; 3]]) -> (usize, Vec<Vec3>
     (count, points)
 }
 
-fn is_degenerate(t: &Tri) -> bool {
-    edges::dot(t.n, t.n) < 0.5
-}
-
 /// Smaller than this and a triangle is numerical debris (a sub-print-
 /// resolution sliver), not a surface that should drive a trust decision.
 fn negligible_area(scale: f64) -> f64 {
     (scale * scale * 1e-12).max(1e-3)
-}
-
-fn aabb_overlap(a: &Tri, b: &Tri, tol: f64) -> bool {
-    (0..3).all(|i| a.lo[i] <= b.hi[i] + tol && b.lo[i] <= a.hi[i] + tol)
 }
 
 /// Non-coplanar intersection: both triangles must straddle the other's plane
@@ -261,16 +255,16 @@ fn aabb_overlap(a: &Tri, b: &Tri, tol: f64) -> bool {
 /// (which is not a defect). Coplanar triangles are handled separately by
 /// clipping the overlap polygon.
 fn tri_tri_intersect(a: &Tri, b: &Tri, tol: f64) -> bool {
-    if is_degenerate(a) || is_degenerate(b) {
+    if a.degenerate || b.degenerate {
         return false;
     }
     let da: Vec<f64> =
         b.p.iter()
-            .map(|p| edges::dot(a.n, edges::sub(*p, a.p[0])))
+            .map(|p| dot(a.n, sub(*p, a.p[0])))
             .collect();
     let db: Vec<f64> =
         a.p.iter()
-            .map(|p| edges::dot(b.n, edges::sub(*p, b.p[0])))
+            .map(|p| dot(b.n, sub(*p, b.p[0])))
             .collect();
     if da.iter().all(|d| d.abs() <= tol) && db.iter().all(|d| d.abs() <= tol) {
         return coplanar_overlap(a, b, tol);
@@ -378,26 +372,26 @@ fn edges_of(p: &[[f64; 3]; 3]) -> [([f64; 3], [f64; 3]); 3] {
 /// `t` is clamped to [0, 1].
 fn segment_triangle(p0: [f64; 3], p1: [f64; 3], tri: &[[f64; 3]; 3]) -> bool {
     let (a, b, c) = (tri[0], tri[1], tri[2]);
-    let d = edges::sub(p1, p0);
-    let e1 = edges::sub(b, a);
-    let e2 = edges::sub(c, a);
-    let h = edges::cross(d, e2);
-    let det = edges::dot(e1, h);
+    let d = sub(p1, p0);
+    let e1 = sub(b, a);
+    let e2 = sub(c, a);
+    let h = cross(d, e2);
+    let det = dot(e1, h);
     if det.abs() < 1e-12 {
         return false;
     }
     let inv = 1.0 / det;
-    let s = edges::sub(p0, a);
-    let u = edges::dot(s, h) * inv;
+    let s = sub(p0, a);
+    let u = dot(s, h) * inv;
     if !(-1e-9..=1.0 + 1e-9).contains(&u) {
         return false;
     }
-    let q = edges::cross(s, e1);
-    let v = edges::dot(d, q) * inv;
+    let q = cross(s, e1);
+    let v = dot(d, q) * inv;
     if v < -1e-9 || u + v > 1.0 + 1e-9 {
         return false;
     }
-    let t = edges::dot(e2, q) * inv;
+    let t = dot(e2, q) * inv;
     (-1e-9..=1.0 + 1e-9).contains(&t)
 }
 
@@ -426,15 +420,15 @@ fn estimate_min_wall(tris: &[Tri], positions: &[[f64; 3]]) -> (Option<f64>, Opti
     let mut best_at = None;
     for i in (0..tris.len()).step_by(stride) {
         let t = &tris[i];
-        if is_degenerate(t) || t.area < min_area {
+        if t.degenerate || t.area < min_area {
             continue;
         }
         let center = centroid(t);
-        let origin = edges::sub(center, edges::scale(t.n, offset));
-        let dir = edges::scale(t.n, -1.0);
+        let origin = sub(center, crate::vecmath::scale(t.n, offset));
+        let dir = crate::vecmath::scale(t.n, -1.0);
         let mut local = f64::INFINITY;
         for (j, u) in tris.iter().enumerate() {
-            if j == i || shares_edge(t, u) || is_degenerate(u) || u.area < min_area {
+            if j == i || shares_edge(t, u) || u.degenerate || u.area < min_area {
                 continue;
             }
             if let Some(distance) = ray_triangle(origin, dir, &u.p) {

@@ -19,9 +19,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::{Bbox, CylinderInfo, FaceGroupInfo, FaceSelector, HoleCandidate, Mesh, Vec3};
 
-use crate::edges::{self, cross, dot, normalize, sub};
+use crate::edges;
 use crate::plane;
 use crate::refs::{self, axis_name, hash_str, include, point, vec_key};
+use crate::vecmath::{cross, dot, normalize, sub};
 use crate::Error;
 
 /// Facets turning less than this are treated as one smooth surface.
@@ -63,12 +64,13 @@ fn simple_faces(world: &Mesh, entity: u64) -> Result<Vec<FaceGroupInfo>, Error> 
         ranks.insert(base.clone(), ordinal + 1);
         let fingerprint = hash_str(&format!("wright/face/1|{base}#{ordinal}"));
         let mut bbox = Bbox { min: [f64::MAX; 3], max: [f64::MIN; 3] };
-        let mut verts: BTreeSet<[u32; 3]> = BTreeSet::new();
+        let mut verts: BTreeSet<[u64; 3]> = BTreeSet::new();
         for &t in &patch.triangles {
             for k in 0..3 {
                 let Some(&idx) = world.indices.get(t * 3 + k) else { continue };
                 let Some(p) = world.positions.get(idx as usize) else { continue };
-                include(&mut bbox, [p[0] as f64, p[1] as f64, p[2] as f64]);
+                let p = [p[0] as f64, p[1] as f64, p[2] as f64];
+                include(&mut bbox, p);
                 verts.insert([p[0].to_bits(), p[1].to_bits(), p[2].to_bits()]);
             }
         }
@@ -89,14 +91,7 @@ fn simple_faces(world: &Mesh, entity: u64) -> Result<Vec<FaceGroupInfo>, Error> 
                 point(patch.centroid)
             ),
             fingerprint,
-            geometry: hash_str(&format!(
-                "wright/face-geom/1|{}",
-                verts
-                    .iter()
-                    .flat_map(|v| v.iter().map(|x| x.to_string()))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )),
+            geometry: refs::face_geometry(&verts),
             selector: FaceSelector { entity, normal: patch.normal, near: patch.centroid },
         });
     }
@@ -537,6 +532,19 @@ fn eig_sym(mut a: [[f64; 3]; 3]) -> ([f64; 3], [Vec3; 3]) {
 mod tests {
     use super::*;
     use crate::geo;
+
+    #[test]
+    fn simple_faces_shares_the_topology_geometry_hash() {
+        let mesh = geo::box_mesh([10.0, 20.0, 30.0]);
+        let fallback = simple_faces(&mesh, 1).unwrap();
+        let topology = refs::topology(&mesh, 1, SMOOTH_DEG).unwrap();
+        let reference = refs::face_groups(&topology);
+        assert_eq!(fallback.len(), reference.len());
+        for (simple, face) in fallback.iter().zip(&reference) {
+            assert_eq!(simple.fingerprint, face.fingerprint);
+            assert_eq!(simple.geometry, face.geometry);
+        }
+    }
 
     #[test]
     fn a_cylinder_boss_has_an_outer_cylinder() {

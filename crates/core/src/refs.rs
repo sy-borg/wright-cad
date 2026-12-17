@@ -37,6 +37,7 @@ use wright_protocol::{
 use crate::edges::{self, SharpEdge};
 use crate::hash::Fnv;
 use crate::plane;
+use crate::vecmath::{dot, normalize};
 use crate::Error;
 
 /// Two sharp segments continue the same logical edge when their directions
@@ -114,8 +115,6 @@ pub fn topology(mesh: &Mesh, entity: u64, min_angle_deg: f64) -> Result<Topology
         let fingerprint = hash_str(&format!("wright/face/1|{base}#{ordinal}"));
 
         let mut bbox = Bbox { min: [f64::MAX; 3], max: [f64::MIN; 3] };
-        let mut geometry = Fnv::new();
-        geometry.str("wright/face-geom/1");
         let mut verts: BTreeSet<[u64; 3]> = BTreeSet::new();
         for &t in &patch.triangles {
             for &i in &welded_tris[t * 3..t * 3 + 3] {
@@ -124,11 +123,7 @@ pub fn topology(mesh: &Mesh, entity: u64, min_angle_deg: f64) -> Result<Topology
                 verts.insert([p[0].to_bits(), p[1].to_bits(), p[2].to_bits()]);
             }
         }
-        for v in &verts {
-            for x in v {
-                geometry.u64(*x);
-            }
-        }
+        let geometry = face_geometry(&verts);
 
         let id = (index + 1) as u32;
         let descriptor = format!(
@@ -146,7 +141,7 @@ pub fn topology(mesh: &Mesh, entity: u64, min_angle_deg: f64) -> Result<Topology
             tris: patch.triangles.len(),
             edge_ids: Vec::new(),
             fingerprint,
-            geometry: geometry.finish(),
+            geometry,
             descriptor,
             selector: FaceSelector { entity, normal: patch.normal, near: patch.centroid },
         });
@@ -282,21 +277,21 @@ pub fn match_faces(
 ) -> ReferenceReport {
     let tol = angle_tol_deg.unwrap_or(1.0).clamp(1e-6, 90.0);
     let min_cos = tol.to_radians().cos();
-    let want = normal.map(edges::normalize);
+    let want = normal.map(normalize);
 
     let candidates: Vec<&FaceGroup> = topology
         .faces
         .iter()
         .filter(|f| match want {
-            Some(w) => edges::dot(f.normal, w) >= min_cos,
+            Some(w) => dot(f.normal, w) >= min_cos,
             None => true,
         })
         .collect();
 
     let chosen = match near {
         Some(p) => candidates.iter().copied().min_by(|a, b| {
-            let da = (edges::dot(a.normal, p) - edges::dot(a.normal, a.center)).abs();
-            let db = (edges::dot(b.normal, p) - edges::dot(b.normal, b.center)).abs();
+            let da = (dot(a.normal, p) - dot(a.normal, a.center)).abs();
+            let db = (dot(b.normal, p) - dot(b.normal, b.center)).abs();
             da.total_cmp(&db)
                 .then_with(|| {
                     distance(a.center, p).total_cmp(&distance(b.center, p))
@@ -350,14 +345,14 @@ pub fn match_entry_face(
 ) -> ReferenceReport {
     let tol = angle_tol_deg.unwrap_or(5.0).clamp(1e-6, 90.0);
     let min_cos = tol.to_radians().cos();
-    let want = edges::normalize(normal);
+    let want = normalize(normal);
     let plane_tol = (topology.bbox_diagonal * 1e-5).max(1e-4);
     let candidates: Vec<&FaceGroup> = topology
         .faces
         .iter()
         .filter(|f| {
-            edges::dot(f.normal, want) >= min_cos
-                && (edges::dot(f.normal, center) - edges::dot(f.normal, f.center)).abs()
+            dot(f.normal, want) >= min_cos
+                && (dot(f.normal, center) - dot(f.normal, f.center)).abs()
                     <= plane_tol
         })
         .collect();
@@ -436,7 +431,7 @@ pub fn fixed_report(domain: &str, values: &[f64], descriptor: String) -> Referen
 
 /// The report for a mirror plane: one logical match, no ambiguity.
 pub fn mirror_report(origin: Vec3, normal: Vec3) -> ReferenceReport {
-    let n = edges::normalize(normal);
+    let n = normalize(normal);
     fixed_report(
         "wright/mirror-plane/1",
         &[origin[0], origin[1], origin[2], n[0], n[1], n[2]],
@@ -494,7 +489,7 @@ fn group_segments(sharp: &[SharpEdge]) -> Vec<Vec<usize>> {
         for i in 0..members.len() {
             for j in (i + 1)..members.len() {
                 let (a, b) = (members[i], members[j]);
-                if edges::dot(sharp[a].direction(), sharp[b].direction()).abs() >= tangent_cos {
+                if dot(sharp[a].direction(), sharp[b].direction()).abs() >= tangent_cos {
                     union(&mut parent, a, b);
                 }
             }
@@ -526,7 +521,7 @@ fn describe_edge(
     let first_dir = dirs[0];
     let straight = dirs
         .iter()
-        .all(|d| edges::dot(*d, first_dir).abs() >= 1.0 - 1e-9);
+        .all(|d| dot(*d, first_dir).abs() >= 1.0 - 1e-9);
     let length: f64 = segs.iter().map(|e| e.length()).sum();
     let midpoint = length_weighted_midpoint(&segs, length);
 
@@ -538,7 +533,7 @@ fn describe_edge(
         let mut pb = midpoint;
         for e in &segs {
             for p in [e.a, e.b] {
-                let t = edges::dot(p, dir);
+                let t = dot(p, dir);
                 if t < low {
                     low = t;
                     pa = p;
@@ -710,7 +705,7 @@ fn length_weighted_midpoint(segs: &[&SharpEdge], total: f64) -> Vec3 {
 /// Make an undirected edge direction point toward the positive side of its
 /// first non-zero axis, so descriptors read "+Z" regardless of mesh winding.
 fn canonical_dir(d: Vec3) -> Vec3 {
-    let n = edges::normalize(d);
+    let n = normalize(d);
     let first = if n[0].abs() > 1e-9 {
         n[0]
     } else if n[1].abs() > 1e-9 {
@@ -743,13 +738,13 @@ fn uniform_f64(mut values: impl Iterator<Item = f64>) -> Option<f64> {
 }
 
 fn face_for(faces: &[FaceGroup], point: Vec3, normal: Vec3, tol: f64) -> Option<u32> {
-    let want = edges::normalize(normal);
+    let want = normalize(normal);
     let min_cos = 1e-4f64.to_radians().cos();
     faces
         .iter()
-        .filter(|f| edges::dot(f.normal, want) >= min_cos)
+        .filter(|f| dot(f.normal, want) >= min_cos)
         .filter(|f| {
-            (edges::dot(f.normal, point) - edges::dot(f.normal, f.center)).abs() <= tol
+            (dot(f.normal, point) - dot(f.normal, f.center)).abs() <= tol
         })
         .min_by(|a, b| a.area.total_cmp(&b.area).then_with(|| a.id.cmp(&b.id)))
         .map(|f| f.id)
@@ -758,8 +753,8 @@ fn face_for(faces: &[FaceGroup], point: Vec3, normal: Vec3, tol: f64) -> Option<
 fn common_normal(segs: &[&SharpEdge]) -> Option<Vec3> {
     let first = segs.first()?.n1;
     if segs.iter().all(|e| {
-        edges::dot(e.n1, first).abs() >= 1.0 - 1e-9
-            || edges::dot(e.n2, first).abs() >= 1.0 - 1e-9
+        dot(e.n1, first).abs() >= 1.0 - 1e-9
+            || dot(e.n2, first).abs() >= 1.0 - 1e-9
     }) {
         Some(first)
     } else {
@@ -769,7 +764,7 @@ fn common_normal(segs: &[&SharpEdge]) -> Option<Vec3> {
 
 fn distance(a: Vec3, b: Vec3) -> f64 {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    edges::dot(d, d).sqrt()
+    dot(d, d).sqrt()
 }
 
 fn descriptors_of<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -829,12 +824,26 @@ pub(crate) fn hash_str(s: &str) -> String {
     h.finish()
 }
 
+/// Exact-geometry hash for a planar face, from its welded vertex bits. Shared
+/// with the open-mesh fallback in `primitives` so both paths describe the same
+/// face identically.
+pub(crate) fn face_geometry(verts: &BTreeSet<[u64; 3]>) -> String {
+    let mut h = Fnv::new();
+    h.str("wright/face-geom/1");
+    for v in verts {
+        for x in v {
+            h.u64(*x);
+        }
+    }
+    h.finish()
+}
+
 pub(crate) fn point(p: Vec3) -> String {
     format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2])
 }
 
 pub(crate) fn axis_name(v: Vec3) -> String {
-    let n = edges::normalize(v);
+    let n = normalize(v);
     let axes = [
         ([1.0, 0.0, 0.0], "+X"),
         ([-1.0, 0.0, 0.0], "-X"),
@@ -844,7 +853,7 @@ pub(crate) fn axis_name(v: Vec3) -> String {
         ([0.0, 0.0, -1.0], "-Z"),
     ];
     for (axis, name) in axes {
-        if edges::dot(n, axis) >= 1.0 - 1e-6 {
+        if dot(n, axis) >= 1.0 - 1e-6 {
             return name.to_string();
         }
     }

@@ -20,10 +20,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::Mesh;
 
-use crate::edges::{self, dot, normalize, sub};
+use crate::edges;
 use crate::import2d::Curve2d;
 use crate::meshutil::{bounds, plane_cut};
 use crate::plane::Frame;
+use crate::vecmath::{cross, dot, normalize, sub};
 use crate::Error;
 
 /// Section intersections closer than this (in sketch units) are the same
@@ -171,7 +172,7 @@ pub fn project_curves(
         let a = positions[t[0] as usize];
         let b = positions[t[1] as usize];
         let c = positions[t[2] as usize];
-        normals.push(normalize(crate::edges::cross(sub(b, a), sub(c, a))));
+        normals.push(normalize(cross(sub(b, a), sub(c, a))));
     }
 
     let mut edge_faces: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();

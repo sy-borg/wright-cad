@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 
 use wright_protocol::{EdgeFilter, Mesh};
 
+use crate::vecmath::{cross, dot, normalize, sub};
 use crate::Error;
 
 /// A straight edge segment where two faces meet, with the outward normals of
@@ -60,10 +61,6 @@ impl SharpEdge {
         if self.convex { 180.0 - between } else { 180.0 + between }
     }
 }
-
-// Vector math lives in `vecmath`; re-exported here because the mesh queries
-// and their callers grew up importing these through `edges`.
-pub use crate::vecmath::{cross, dot, normalize, scale, sub};
 
 struct EdgeRecord {
     /// Directed edge as first seen on a non-degenerate triangle — fixes the

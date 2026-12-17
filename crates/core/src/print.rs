@@ -36,6 +36,7 @@ use crate::edges;
 use crate::meshutil::{
     bbox_from_positions, build_triangles, centroid, diagonal, ray_triangle, zero_bbox,
 };
+use crate::vecmath::{cross, dot, sub};
 
 /// The shared welded-triangle record (see [`crate::meshutil::Tri`]).
 type PTri = crate::meshutil::Tri;
@@ -395,7 +396,7 @@ fn shell_reports(
         let mut hi = [f64::MIN; 3];
         for &i in ids {
             let t = &tris[i];
-            volume += edges::dot(t.p[0], edges::cross(t.p[1], t.p[2])) / 6.0;
+            volume += dot(t.p[0], cross(t.p[1], t.p[2])) / 6.0;
             for q in t.p {
                 for (k, value) in q.iter().enumerate() {
                     lo[k] = lo[k].min(*value);
@@ -623,7 +624,7 @@ fn cups(tris: &[PTri], scale: f64, min_area: f64) -> (Vec<CupReport>, f64) {
     let mut floors: Vec<(usize, f64)> = Vec::new();
     for &i in upward.iter().step_by(stride) {
         let t = &tris[i];
-        let origin = edges::sub(centroid(t), edges::scale(t.n, -offset));
+        let origin = sub(centroid(t), crate::vecmath::scale(t.n, -offset));
         let mut nearest = f64::INFINITY;
         for (j, u) in tris.iter().enumerate() {
             if j == i || u.degenerate || t.shares_vertex(u) {

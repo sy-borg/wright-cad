@@ -1,9 +1,10 @@
 //! Read-only inspection: validation, scene diffs, references, orientation and arrangement.
 
 use crate::{
-    Document, Entity, Error, Result, Shape, edges, fillet, mat4, print, refs, sketch,
-    transform_mesh, validate, world_bbox,
+    Document, Entity, Error, Result, Shape, fillet, mat4, print, refs, sketch, transform_mesh,
+    validate, world_bbox,
 };
+use crate::vecmath::{dot, normalize};
 
 use wright_protocol::{
     Bbox, Command, DocId, EntityChange, EntityId, EntitySummary, Mesh, OrientationCandidate,
@@ -216,13 +217,13 @@ pub(crate) fn suggest_for_entity(
 }
 
 pub(crate) fn push_direction(directions: &mut Vec<(Vec3, String)>, normal: Vec3, label: &str) {
-    let n = edges::normalize(normal);
-    if edges::dot(n, n) < 0.5 {
+    let n = normalize(normal);
+    if dot(n, n) < 0.5 {
         return;
     }
     if directions
         .iter()
-        .any(|(existing, _)| edges::dot(edges::normalize(*existing), n) > 0.9995)
+        .any(|(existing, _)| dot(normalize(*existing), n) > 0.9995)
     {
         return;
     }

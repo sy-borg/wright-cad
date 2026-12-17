@@ -39,6 +39,7 @@
 use wright_protocol::{BooleanOp, EdgeFilter, Mesh};
 
 use crate::edges::{self, SharpEdge};
+use crate::vecmath::{cross, dot, normalize, scale};
 use crate::{boolean, solid, Error};
 
 #[derive(Debug, Clone, Copy)]
@@ -166,7 +167,7 @@ pub fn apply(
         // effectively perpendicular to it.
         normals_at
             .get(&key(p))
-            .is_some_and(|ns| ns.iter().any(|n| edges::dot(*n, dir).abs() > 0.866))
+            .is_some_and(|ns| ns.iter().any(|n| dot(*n, dir).abs() > 0.866))
     };
 
     // A convex rim treatment only cuts on the material side of the face. A
@@ -197,12 +198,12 @@ pub fn apply(
                     continue;
                 }
                 // The rim edge must cross the concave edge, not run along it.
-                if edges::dot(c.direction(), dir).abs() > 0.5 {
+                if dot(c.direction(), dir).abs() > 0.5 {
                     continue;
                 }
                 // One face butts against the concave edge (the rim face,
                 // normal along the concave edge); the other is the side wall.
-                let (d1, d2) = (edges::dot(c.n1, dir).abs(), edges::dot(c.n2, dir).abs());
+                let (d1, d2) = (dot(c.n1, dir).abs(), dot(c.n2, dir).abs());
                 if d1.max(d2) < 0.866 || d1.min(d2) > 0.5 {
                     continue;
                 }
@@ -210,7 +211,7 @@ pub fn apply(
                 // Only the corner end matters, and keeping the coplanar
                 // footprint on the wall short keeps the boolean clean.
                 let far = if key(c.a) == key(p) { c.b } else { c.a };
-                let step = edges::normalize([far[0] - p[0], far[1] - p[1], far[2] - p[2]]);
+                let step = normalize([far[0] - p[0], far[1] - p[1], far[2] - p[2]]);
                 let reach = size * 3.0;
                 let sub = SharpEdge {
                     a: p,
@@ -247,7 +248,7 @@ pub fn apply(
                     continue;
                 }
                 let o = selected[j];
-                if o.convex != convex || edges::dot(o.direction(), dir).abs() <= cos_joint {
+                if o.convex != convex || dot(o.direction(), dir).abs() <= cos_joint {
                     return false;
                 }
                 any = true;
@@ -329,7 +330,7 @@ pub fn apply(
                 }
                 // Edges that continue almost straight are one swept band,
                 // not a corner to miter.
-                if edges::dot(ei.direction(), ej.direction()).abs() > cos_joint {
+                if dot(ei.direction(), ej.direction()).abs() > cos_joint {
                     continue;
                 }
                 let a = match extended.get(&i) {
@@ -401,7 +402,7 @@ fn reflect(mesh: &Mesh, p: [f64; 3], n: [f64; 3]) -> Mesh {
     let mut m = mesh.clone();
     for q in &mut m.positions {
         let d = 2.0
-            * edges::dot(
+            * dot(
                 [q[0] as f64 - p[0], q[1] as f64 - p[1], q[2] as f64 - p[2]],
                 n,
             );
@@ -460,8 +461,8 @@ fn tool_range(
     // concave one. In both cases the tool sits on the side that gets
     // reshaped.
     let sign = if edge.convex { -1.0 } else { 1.0 };
-    let u = edges::normalize(edges::scale(edge.n1, sign));
-    let v = edges::normalize(edges::scale(edge.n2, sign));
+    let u = normalize(scale(edge.n1, sign));
+    let v = normalize(scale(edge.n2, sign));
     let w = edge.direction();
 
     // Poke the tool a hair through both faces so its flat sides are not
@@ -550,7 +551,7 @@ fn extrude_profile(profile: &[[f64; 2]], length: f64) -> Result<Mesh, Error> {
 /// `(r, r)`, i.e. the corner, both face setbacks, and the tangent arc.
 fn fillet_profile(r: f64, edge: &SharpEdge, bleed: f64) -> Vec<[f64; 2]> {
     // The arc spans the angle between the two faces: 90° on a box corner.
-    let arc_deg = edges::dot(edge.n1, edge.n2).clamp(-1.0, 1.0).acos().to_degrees();
+    let arc_deg = dot(edge.n1, edge.n2).clamp(-1.0, 1.0).acos().to_degrees();
     // 16 facets per 90°: fine enough that flat shading reads as a round
     // surface at print scale, cheap enough to boolean quickly.
     let steps = ((arc_deg / 90.0) * 16.0).ceil().max(6.0) as usize;
@@ -576,7 +577,7 @@ pub fn signed_volume(mesh: &Mesh) -> f64 {
             [q[0] as f64, q[1] as f64, q[2] as f64]
         };
         let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
-        v += edges::dot(a, edges::cross(b, c)) / 6.0;
+        v += dot(a, cross(b, c)) / 6.0;
     }
     v
 }
@@ -678,7 +679,7 @@ mod tests {
         let left = edges::sharp_edges(&m, 30.0).unwrap();
         assert!(!left.is_empty());
         assert!(
-            left.iter().all(|e| edges::dot(e.direction(), [0.0, 0.0, 1.0]).abs() < 1e-6),
+            left.iter().all(|e| dot(e.direction(), [0.0, 0.0, 1.0]).abs() < 1e-6),
             "only the top and bottom rims stay sharp"
         );
         // Volume loss is four slivers, not twelve.
@@ -733,7 +734,7 @@ mod tests {
             edges::sharp_edges(m, 30.0)
                 .unwrap()
                 .iter()
-                .filter(|e| edges::dot(e.direction(), [0.0, 0.0, 1.0]).abs() > 0.99)
+                .filter(|e| dot(e.direction(), [0.0, 0.0, 1.0]).abs() > 0.99)
                 .map(|e| e.length())
                 .collect()
         };

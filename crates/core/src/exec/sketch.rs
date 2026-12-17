@@ -22,31 +22,13 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             if let Some(report) = &reference {
                 d.record_reference(report);
             }
-            let id = d.next_entity();
-            let shape = Shape::Sketch {
-                elements: Vec::new(),
-                constraints: Vec::new(),
-                next_element: 1,
-                next_constraint: 1,
-                solved: true,
-                residual: 0.0,
-                dof: 0,
-                over_constrained: false,
-                diagnostics: Vec::new(),
-            };
-            let entity = Entity {
-                id,
-                name: name.clone(),
-                shape,
-                mesh: sketch::display_mesh(&[]),
-                translation,
-                rotation_deg,
-                scale: [1.0; 3],
-                color: [0.15, 0.55, 0.85, 1.0],
-                geom_key: rebuild::sketch_key(&[]),
-            };
-            let mesh = entity.mesh.clone();
-            d.state.entities.insert(id, entity);
+            let id = new_sketch_entity(d, name.clone(), translation, rotation_deg);
+            let mesh = d
+                .state
+                .entities
+                .get(&id)
+                .map(|e| e.mesh.clone())
+                .unwrap_or_default();
             if let Some(report) = &reference {
                 bind_face_expect(d, report);
             }

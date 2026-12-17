@@ -194,11 +194,12 @@ pub fn text_width(text: &str, height: f64) -> f64 {
     text.chars().count() as f64 * height * 0.6
 }
 
-/// Format a coordinate deterministically with trailing zeros trimmed.
-/// Normalizes `-0` so identical geometry always produces identical bytes.
-pub fn number(v: f64) -> String {
+/// Format a coordinate deterministically at a fixed decimal precision with
+/// trailing zeros trimmed. Normalizes `-0` so identical geometry always
+/// produces identical bytes.
+pub fn number_with_precision(v: f64, precision: usize) -> String {
     let v = if v == 0.0 { 0.0 } else { v };
-    let mut s = format!("{v:.6}");
+    let mut s = format!("{v:.precision$}");
     if s.contains('.') {
         while s.ends_with('0') {
             s.pop();
@@ -211,6 +212,12 @@ pub fn number(v: f64) -> String {
         s = "0".to_string();
     }
     s
+}
+
+/// Format a coordinate deterministically with trailing zeros trimmed.
+/// Normalizes `-0` so identical geometry always produces identical bytes.
+pub fn number(v: f64) -> String {
+    number_with_precision(v, 6)
 }
 
 /// DXF symbol names allow letters, digits, spaces and `$ _ -`; everything

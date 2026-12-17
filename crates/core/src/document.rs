@@ -58,6 +58,12 @@ impl Param {
 
 pub type ParamMap = BTreeMap<String, Param>;
 
+fn unknown_instance(id: u64) -> Error {
+    Error::Invalid(format!(
+        "unknown instance {id} (hint: add_instance returns the id)"
+    ))
+}
+
 /// A named configuration: parameter overrides resolved against the base
 /// parameters, plus the program steps this variant suppresses.
 #[derive(Debug, Clone, Default)]
@@ -449,6 +455,14 @@ impl Document {
 
     pub(crate) fn instances_mut(&mut self) -> &mut BTreeMap<u64, assembly::Instance> {
         &mut self.state.instances
+    }
+
+    pub(crate) fn instance(&self, id: u64) -> Result<&assembly::Instance> {
+        self.state.instances.get(&id).ok_or_else(|| unknown_instance(id))
+    }
+
+    pub(crate) fn instance_mut(&mut self, id: u64) -> Result<&mut assembly::Instance> {
+        self.state.instances.get_mut(&id).ok_or_else(|| unknown_instance(id))
     }
 
     pub(crate) fn mates(&self) -> &[crate::assembly_solve::MateConstraint] {

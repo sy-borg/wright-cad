@@ -46,66 +46,88 @@ class WrightError(RuntimeError):
 _DATUM_PLANES = ("xy", "xz", "yz")
 
 
-def _mirror_plane_payload(plane: Any) -> dict:
-    """Normalize the client's mirror `plane` sugar into the wire form.
+def _normalize_plane(
+    plane: Any,
+    *,
+    what: str = "plane",
+    allow_none: bool = False,
+    allow_face: bool = False,
+    offset: float | str | None = None,
+) -> dict | None:
+    """Normalize plane sugar into a wire ``Datum``/``Custom``/``Named``/``Face`` dict.
 
-    Accepted forms:
-      * ``"xy" | "xz" | "yz"`` → a datum plane
-      * ``{"plane": "xy", "offset": 5}`` → a datum plane
-      * ``{"origin": [x, y, z], "normal": [x, y, z]}`` → any plane
-      * ``{"named": "deck"}`` → a named datum plane
-      * ``{"datum": {...}}`` / ``{"custom": {...}}`` → wire form, passed through
+    ``allow_none`` accepts ``None`` as the default XY plane (or ``None`` when
+    ``offset`` is also omitted); ``allow_face`` accepts ``entity``/``face``
+    face planes; ``offset`` applies to datum planes.
     """
+    if plane is None:
+        if not allow_none:
+            raise TypeError(f"{what} must be a string, a dict, or a wire-form dict")
+        if offset is None:
+            return None
+        plane = "xy"
     if isinstance(plane, str):
         if plane not in _DATUM_PLANES:
-            raise ValueError(f"mirror plane must be one of {_DATUM_PLANES} or a plane dict (got {plane!r})")
-        return {"datum": {"plane": plane}}
+            if allow_face:
+                raise ValueError(
+                    f"{what} must be one of {_DATUM_PLANES}, a face/custom dict, or None "
+                    f"(got {plane!r})"
+                )
+            raise ValueError(
+                f"{what} must be one of {_DATUM_PLANES} or a plane dict (got {plane!r})"
+            )
+        spec: dict[str, Any] = {"plane": plane}
+        if offset is not None:
+            spec["offset"] = offset
+        return {"datum": spec}
     if not isinstance(plane, dict):
-        raise TypeError("mirror plane must be a string, a dict, or a wire-form dict")
-    if "named" in plane:
-        named = plane["named"]
+        suffix = ", or None" if allow_none else ""
+        raise TypeError(f"{what} must be a string, a dict{suffix}")
+
+    if offset is not None and "datum" not in plane and "plane" not in plane:
+        raise ValueError(
+            "offset only applies to a datum plane (plane='xy'/'xz'/'yz' or {'plane': ...})"
+        )
+
+    payload = dict(plane)
+    if "datum" in payload:
+        if offset is not None:
+            payload["datum"] = {**payload["datum"], "offset": offset}
+        return payload
+    if "named" in payload:
+        named = payload["named"]
         return {"named": {"name": named["name"] if isinstance(named, dict) else named}}
-    if "datum" in plane or "custom" in plane:
-        return dict(plane)
-    if "plane" in plane:
-        return {"datum": dict(plane)}
-    if "origin" in plane:
-        return {"custom": dict(plane)}
+    if "custom" in payload or (allow_face and "face" in payload):
+        return payload
+    if "plane" in payload:
+        if offset is not None:
+            payload["offset"] = offset
+        return {"datum": payload}
+    if "origin" in payload:
+        return {"custom": payload}
+    if allow_face and "entity" in payload:
+        return {"face": payload}
+    if allow_face:
+        raise ValueError(
+            "plane dict must contain 'plane' (datum), 'origin' + 'normal' (custom), "
+            "or 'entity' / 'face' (an existing solid's face)"
+        )
     raise ValueError(
-        "mirror plane dict must contain 'plane' (datum), 'origin' + 'normal' (custom), "
+        f"{what} dict must contain 'plane' (datum) or 'origin' + 'normal' (custom), "
         "or already be a {'datum': ...} / {'custom': ...} wire form"
     )
+
+
+def _mirror_plane_payload(plane: Any) -> dict:
+    """Normalize the client's mirror/split/measure `plane` sugar into wire form."""
+    payload = _normalize_plane(plane, what="mirror plane")
+    assert payload is not None
+    return payload
 
 
 def _work_plane_payload(plane: Any) -> dict | None:
-    """Normalize a `section`/`project` plane into the wire `WorkPlane`.
-
-    Accepted forms mirror mirror planes: ``"xy" | "xz" | "yz"``,
-    ``{"plane": "xy", "offset": 5}``, ``{"origin": [...], "normal": [...]}``,
-    ``{"named": "deck"}``, or an already-normalized ``{"datum": ...}`` /
-    ``{"custom": ...}`` dict.
-    """
-    if plane is None:
-        return None
-    if isinstance(plane, str):
-        if plane not in _DATUM_PLANES:
-            raise ValueError(f"plane must be one of {_DATUM_PLANES} or a plane dict (got {plane!r})")
-        return {"datum": {"plane": plane}}
-    if not isinstance(plane, dict):
-        raise TypeError("plane must be a string, a dict, or None")
-    if "named" in plane:
-        named = plane["named"]
-        return {"named": {"name": named["name"] if isinstance(named, dict) else named}}
-    if "datum" in plane or "custom" in plane:
-        return dict(plane)
-    if "plane" in plane:
-        return {"datum": dict(plane)}
-    if "origin" in plane:
-        return {"custom": dict(plane)}
-    raise ValueError(
-        "plane dict must contain 'plane' (datum) or 'origin' + 'normal' (custom), "
-        "or already be a {'datum': ...} / {'custom': ...} wire form"
-    )
+    """Normalize a `section`/`project`/`draft` plane into the wire `WorkPlane`."""
+    return _normalize_plane(plane, what="plane", allow_none=True)
 
 
 def _measure_target_payload(value: Any) -> dict:
@@ -181,44 +203,8 @@ def _sketch_plane_payload(plane: Any, offset: float | str | None) -> dict | None
       * ``{"datum": {...}}`` / ``{"custom": {...}}`` → wire form, passed
         through
     """
-    if plane is None:
-        if offset is None:
-            return None
-        plane = "xy"
-    if isinstance(plane, str):
-        if plane not in _DATUM_PLANES:
-            raise ValueError(f"plane must be one of {_DATUM_PLANES}, a face/custom dict, or None (got {plane!r})")
-        spec: dict[str, Any] = {"plane": plane}
-        if offset is not None:
-            spec["offset"] = offset
-        return {"datum": spec}
-    if not isinstance(plane, dict):
-        raise TypeError("plane must be a string, a dict, or None")
-
-    if offset is not None and "datum" not in plane and "plane" not in plane:
-        raise ValueError("offset only applies to a datum plane (plane='xy'/'xz'/'yz' or {'plane': ...})")
-
-    payload = dict(plane)
-    if "datum" in payload:
-        if offset is not None:
-            payload["datum"] = {**payload["datum"], "offset": offset}
-        return payload
-    if "named" in payload:
-        named = payload["named"]
-        return {"named": {"name": named["name"] if isinstance(named, dict) else named}}
-    if "custom" in payload or "face" in payload:
-        return payload
-    if "plane" in payload:
-        if offset is not None:
-            payload["offset"] = offset
-        return {"datum": payload}
-    if "origin" in payload:
-        return {"custom": payload}
-    if "entity" in payload:
-        return {"face": payload}
-    raise ValueError(
-        "plane dict must contain 'plane' (datum), 'origin' + 'normal' (custom), "
-        "or 'entity' / 'face' (an existing solid's face)"
+    return _normalize_plane(
+        plane, what="plane", allow_none=True, allow_face=True, offset=offset
     )
 
 

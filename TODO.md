@@ -6,40 +6,6 @@ determinism guarantees in `AGENTS.md` in mind: any change that touches
 geometry, default appearance or export bytes may require regenerating the
 committed example artifacts.
 
-## Next, low risk
-
-- [ ] **Reuse `new_sketch_entity` in `AddSketch`.** `crates/core/src/exec/sketch.rs`
-      builds the same empty `Shape::Sketch` literal that
-      `sketch_ops::new_sketch_entity` already owns. Use the helper so sketch
-      creation has one implementation.
-- [ ] **Consolidate assembly instance/connector plumbing.**
-      `Document` has no `instance()` accessor, so `assembly.rs` and
-      `assembly_solve.rs` repeat the unknown-instance error (14 copies) and the
-      no-connector error (3 copies). Add `Document::instance()` and
-      `Instance::connector()` / `Instance::connector_world()`, then share the
-      common two-side mate validation between `assembly::mate` and
-      `assembly_solve::register`.
-- [ ] **Finish the `edges` → `vecmath` migration.** `crates/core/src/edges.rs:66`
-      still re-exports `cross/dot/normalize/scale/sub` from `vecmath`, and seven
-      core modules call them as `edges::dot` etc. Import from `vecmath`
-      directly and delete the shim.
-- [ ] **Share the Python plane normalizers.** `_mirror_plane_payload` and
-      `_work_plane_payload` in `python/wright/client.py` are nearly identical.
-      Give them one normalizer with flags for `None`, face and offset handling.
-- [ ] **One Python version source.** The version is hardcoded in
-      `Cargo.toml`, `python/pyproject.toml`, `client.py.__version__` and
-      `mcp_server.SERVER_INFO`. At minimum make the MCP server import
-      `client.__version__` instead of carrying its own string.
-- [ ] **`primitives` fallback geometry hash.** The fingerprint now uses the
-      shared FNV, but `primitives::simple_faces` still serializes welded
-      vertices differently from `refs::topology` (`u32` bits vs `u64` bits).
-      Consider sharing the exact-geometry hash too so an open-mesh fallback and
-      a closed-mesh reference describe the same face identically.
-- [ ] **Small math leftovers:** `validate::is_degenerate` duplicates the
-      `Tri::degenerate` field; `pdf::number` and `drawing::number` differ only
-      in precision; `aabb_overlap(&Tri)` has a single caller. Fold these only
-      if the next change already touches those files.
-
 ## Medium refactors
 
 - [ ] **Remove the remaining entity-creation boilerplate.** The “unwrap cached

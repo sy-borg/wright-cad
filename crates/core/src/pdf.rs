@@ -21,20 +21,7 @@ const MM_TO_PT: f64 = 72.0 / 25.4;
 const PAGE_MARGIN: f64 = 12.0;
 
 fn number(v: f64) -> String {
-    let v = if v == 0.0 { 0.0 } else { v };
-    let mut s = format!("{v:.4}");
-    if s.contains('.') {
-        while s.ends_with('0') {
-            s.pop();
-        }
-        if s.ends_with('.') {
-            s.pop();
-        }
-    }
-    if s == "-0" {
-        s = "0".into();
-    }
-    s
+    drawing::number_with_precision(v, 4)
 }
 
 /// Fold drawing text into the WinAnsi bytes Helvetica can show.

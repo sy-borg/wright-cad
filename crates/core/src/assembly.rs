@@ -108,6 +108,44 @@ impl Instance {
         let r = mat4::rotation_xyz_deg(self.rotation_deg);
         mat4::transform_direction(&r, a)
     }
+
+    /// Look up a named connector, reporting the defined names on failure.
+    pub fn connector(&self, name: &str) -> Result<&Connector> {
+        self.connectors.get(name).ok_or_else(|| {
+            let valid: Vec<&str> = self.connectors.keys().map(String::as_str).collect();
+            Error::Invalid(format!(
+                "instance '{}' has no connector '{name}' (defined: {})",
+                self.name,
+                if valid.is_empty() { "none".to_string() } else { valid.join(", ") }
+            ))
+        })
+    }
+
+    /// World-space connector point and axis.
+    pub fn connector_world(&self, name: &str) -> Result<(Vec3, Option<Vec3>)> {
+        let c = self.connector(name)?;
+        Ok((self.point(c.point), c.axis.map(|a| self.axis(a))))
+    }
+}
+
+/// Validate the two sides of a mate before resolving instances/connectors.
+pub(crate) fn validate_mate_sides(a: &MateRef, b: &MateRef) -> Result<()> {
+    if a.datum.is_none() && a.instance == b.instance {
+        return Err(Error::Invalid(
+            "a mate needs two different instances (hint: two connectors on the same \
+             instance are a sketch-level relation, not a mate; give `a` a datum for a \
+             grounded side)"
+                .into(),
+        ));
+    }
+    if b.datum.is_some() {
+        return Err(Error::Invalid(
+            "a named datum can only be the fixed side of a mate (`a`); `b` is the instance that \
+             moves"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Validate a part snapshot and compute the facts shown in results.
@@ -381,12 +419,7 @@ pub fn add_instance(
 
 /// Rewrite one instance's member transforms from its placement.
 pub fn place_instance(d: &mut Document, instance_id: u64) -> Result<()> {
-    let instance = d.instances().get(&instance_id).cloned().ok_or_else(|| {
-        Error::Invalid(format!(
-            "unknown instance {instance_id} (hint: add_instance returns the id; \
-             get_scene names every member)"
-        ))
-    })?;
+    let instance = d.instance(instance_id)?.clone();
     for member in &instance.members {
         let (t, r, s) = combine(&instance, member);
         if let Some(e) = d.entities_mut().get_mut(&member.entity) {
@@ -422,11 +455,7 @@ pub fn add_connector(
         }
         None => None,
     };
-    let inst = d.instances_mut().get_mut(&instance).ok_or_else(|| {
-        Error::Invalid(format!(
-            "unknown instance {instance} (hint: add_instance returns the id)"
-        ))
-    })?;
+    let inst = d.instance_mut(instance)?;
     if inst.connectors.contains_key(name) {
         return Err(Error::Invalid(format!(
             "instance '{}' already has a connector called '{name}'",
@@ -459,11 +488,7 @@ pub fn move_instance(
         }
     }
     {
-        let inst = d.instances_mut().get_mut(&instance).ok_or_else(|| {
-            Error::Invalid(format!(
-                "unknown instance {instance} (hint: add_instance returns the id)"
-            ))
-        })?;
+        let inst = d.instance_mut(instance)?;
         if let Some(t) = translation {
             inst.translation = t;
         }
@@ -524,11 +549,7 @@ pub fn set_instance_appearance(
         None => None,
     };
     let part = {
-        let inst = d.instances().get(&instance).ok_or_else(|| {
-            Error::Invalid(format!(
-                "unknown instance {instance} (hint: add_instance returns the id)"
-            ))
-        })?;
+        let inst = d.instance(instance)?;
         d.parts().get(&inst.part).cloned().ok_or_else(|| {
             Error::Invalid(format!(
                 "instance '{}' belongs to part '{}', which is no longer defined",
@@ -536,11 +557,7 @@ pub fn set_instance_appearance(
             ))
         })?
     };
-    let mut inst = d.instances().get(&instance).cloned().ok_or_else(|| {
-        Error::Invalid(format!(
-            "unknown instance {instance} (hint: add_instance returns the id)"
-        ))
-    })?;
+    let mut inst = d.instance(instance)?.clone();
     let base = build_part(&part, &inst.parameters)?;
     let entities: Vec<EntityId> = inst.members.iter().map(|m| m.entity).collect();
     if clear {
@@ -576,11 +593,7 @@ pub fn ground_instance(
     instance: u64,
     grounded: bool,
 ) -> Result<CommandResult> {
-    let inst = d.instances_mut().get_mut(&instance).ok_or_else(|| {
-        Error::Invalid(format!(
-            "unknown instance {instance} (hint: add_instance returns the id)"
-        ))
-    })?;
+    let inst = d.instance_mut(instance)?;
     inst.ground_override = Some(grounded);
     Ok(CommandResult::InstanceGrounded {
         doc,
@@ -615,11 +628,7 @@ pub fn explode(
     let ids: Vec<u64> = match instances {
         Some(ids) => {
             for id in ids {
-                if !d.instances().contains_key(id) {
-                    return Err(Error::Invalid(format!(
-                        "unknown instance {id} (hint: add_instance returns the id)"
-                    )));
-                }
+                d.instance(*id)?;
             }
             ids.to_vec()
         },
@@ -858,22 +867,6 @@ pub fn replace_part(
     })
 }
 
-fn connector_world(inst: &Instance, name: &str) -> Result<(Vec3, Option<Vec3>)> {
-    let c = inst.connectors.get(name).ok_or_else(|| {
-        let valid: Vec<&str> = inst.connectors.keys().map(String::as_str).collect();
-        Error::Invalid(format!(
-            "instance '{}' has no connector '{name}' (defined: {})",
-            inst.name,
-            if valid.is_empty() {
-                "none".to_string()
-            } else {
-                valid.join(", ")
-            }
-        ))
-    })?;
-    Ok((inst.point(c.point), c.axis.map(|a| inst.axis(a))))
-}
-
 pub fn mate(
     d: &mut Document,
     doc: DocId,
@@ -888,20 +881,7 @@ pub fn mate(
              `solve_mates` for the system solver"
         )));
     }
-    if a.datum.is_none() && a.instance == b.instance {
-        return Err(Error::Invalid(
-            "a mate needs two different instances (hint: two connectors on the same \
-             instance are a sketch-level relation, not a mate)"
-                .into(),
-        ));
-    }
-    if b.datum.is_some() {
-        return Err(Error::Invalid(
-            "a named datum can only be the fixed side of a mate (`a`); `b` is the instance that \
-             moves"
-                .into(),
-        ));
-    }
+    validate_mate_sides(a, b)?;
     let offset = match offset {
         Some(v) => d.resolve(v)?,
         None => 0.0,
@@ -912,30 +892,16 @@ pub fn mate(
 
     let inst_a = match &a.datum {
         Some(_) => None,
-        None => Some(d.instances().get(&a.instance).cloned().ok_or_else(|| {
-            Error::Invalid(format!(
-                "unknown instance {} (hint: add_instance returns the id)",
-                a.instance
-            ))
-        })?),
+        None => Some(d.instance(a.instance)?.clone()),
     };
-    let mut inst_b = d.instances().get(&b.instance).cloned().ok_or_else(|| {
-        Error::Invalid(format!(
-            "unknown instance {} (hint: add_instance returns the id)",
-            b.instance
-        ))
-    })?;
+    let mut inst_b = d.instance(b.instance)?.clone();
     let (pa, aa) = match (&a.datum, &inst_a) {
         (Some(name), _) => d.resolve_datum_reference(name)?,
-        (None, Some(inst)) => connector_world(inst, &a.connector)?,
+        (None, Some(inst)) => inst.connector_world(&a.connector)?,
         (None, None) => unreachable!("instance a is resolved when no datum is set"),
     };
-    let (pb, ab) = connector_world(&inst_b, &b.connector)?;
-    let b_local = inst_b
-        .connectors
-        .get(&b.connector)
-        .map(|c| c.point)
-        .ok_or_else(|| Error::Invalid("missing connector".into()))?;
+    let (pb, ab) = inst_b.connector_world(&b.connector)?;
+    let b_local = inst_b.connector(&b.connector)?.point;
     let a_label = match (&a.datum, &inst_a) {
         (Some(name), _) => name.clone(),
         (None, Some(inst)) => format!("{}.{}", inst.name, a.connector),
@@ -1160,12 +1126,7 @@ pub fn check_interference(
             Some(ids) => {
                 let mut out = Vec::new();
                 for id in ids {
-                    let inst = d.instances().get(id).ok_or_else(|| {
-                        Error::Invalid(format!(
-                            "unknown instance {id} (hint: add_instance returns the id)"
-                        ))
-                    })?;
-                    out.push(inst);
+                    out.push(d.instance(*id)?);
                 }
                 out
             }
