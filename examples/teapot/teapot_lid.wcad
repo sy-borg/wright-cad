@@ -1,0 +1,291 @@
+{
+  "format": "wright-document",
+  "version": 10,
+  "protocol": 1,
+  "name": "teapot_lid_part",
+  "parameters": {},
+  "program": [
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "lid_profile",
+      "plane": {
+        "datum": {
+          "plane": "xz"
+        }
+      }
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 1,
+      "p1": [
+        0.0,
+        110.0
+      ],
+      "p2": [
+        31.5,
+        110.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 1,
+      "p1": [
+        31.5,
+        110.0
+      ],
+      "p2": [
+        31.5,
+        115.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 1,
+      "p1": [
+        31.5,
+        115.2
+      ],
+      "p2": [
+        45.5,
+        115.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 1,
+      "p1": [
+        45.5,
+        115.2
+      ],
+      "p2": [
+        45.5,
+        119.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 1,
+      "p1": [
+        45.5,
+        119.2
+      ],
+      "p2": [
+        44.5,
+        120.4
+      ]
+    },
+    {
+      "method": "add_sketch_spline",
+      "doc": 1,
+      "sketch": 1,
+      "points": [
+        [
+          44.5,
+          120.4
+        ],
+        [
+          42.2,
+          122.1
+        ],
+        [
+          38.2,
+          124.8
+        ],
+        [
+          32.0,
+          127.3
+        ],
+        [
+          24.0,
+          129.3
+        ],
+        [
+          15.0,
+          130.4
+        ],
+        [
+          7.0,
+          130.75
+        ],
+        [
+          0.0,
+          130.8
+        ]
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 1,
+      "p1": [
+        0.0,
+        130.8
+      ],
+      "p2": [
+        0.0,
+        110.0
+      ]
+    },
+    {
+      "method": "revolve",
+      "doc": 1,
+      "sketch": 1,
+      "angle_deg": 360.0,
+      "axis": "y",
+      "segments": 128,
+      "name": "lid",
+      "color": [
+        0.94,
+        0.89,
+        0.8,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "knob_profile",
+      "plane": {
+        "datum": {
+          "plane": "xz"
+        }
+      }
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 3,
+      "p1": [
+        0.0,
+        130.3
+      ],
+      "p2": [
+        5.2,
+        130.3
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 3,
+      "p1": [
+        5.2,
+        130.3
+      ],
+      "p2": [
+        5.2,
+        131.7
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 3,
+      "p1": [
+        5.2,
+        131.7
+      ],
+      "p2": [
+        3.3,
+        132.2
+      ]
+    },
+    {
+      "method": "add_sketch_spline",
+      "doc": 1,
+      "sketch": 3,
+      "points": [
+        [
+          3.3,
+          132.2
+        ],
+        [
+          2.9,
+          134.2
+        ],
+        [
+          4.2,
+          136.0
+        ],
+        [
+          7.2,
+          137.6
+        ],
+        [
+          8.8,
+          139.8
+        ],
+        [
+          8.6,
+          142.4
+        ],
+        [
+          6.8,
+          144.8
+        ],
+        [
+          3.8,
+          146.8
+        ],
+        [
+          0.0,
+          147.8
+        ]
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 3,
+      "p1": [
+        0.0,
+        147.8
+      ],
+      "p2": [
+        0.0,
+        130.3
+      ]
+    },
+    {
+      "method": "revolve",
+      "doc": 1,
+      "sketch": 3,
+      "angle_deg": 360.0,
+      "axis": "y",
+      "segments": 96,
+      "name": "knob",
+      "color": [
+        0.86,
+        0.64,
+        0.24,
+        1.0
+      ]
+    },
+    {
+      "method": "set_material",
+      "doc": 1,
+      "entity": 2,
+      "material": "pla",
+      "density_g_cm3": null,
+      "cost_per_kg": null
+    },
+    {
+      "method": "set_material",
+      "doc": 1,
+      "entity": 4,
+      "material": "pla",
+      "density_g_cm3": null,
+      "cost_per_kg": null
+    }
+  ],
+  "source": {
+    "language": "python",
+    "text": "\"\"\"Teapot with lid — a hollow, printable ceramic-style tea pot.\n\nGeometry\n--------\n* body: watertight revolved shell (flat foot ring, bulbous belly, narrow neck,\n  flat rim, open top, thick inner cavity)\n* spout: smooth 14-station loft along a cubic Bezier, tapering from 27 mm at\n  the root to 11.6 mm at the tip, with a matching hollow bore cut from the\n  cavity right through to the mouth (a real pouring passage)\n* handle: smooth triangulated tube swept along an ear-shaped cubic Bezier and\n  fused into the body wall at both ends\n* lid: separate revolved plug/rim/dome part with a brass-coloured finial;\n  the plug drops into the neck with clearance and the rim rests on the pot rim\n\nThe assembly document (\"teapot\") imports the body and lid parts, so it shows\nonly the three finished solids (body, lid, knob) and exports cleanly to STL /\n3MF / STEP. Rebuild with:\n\n    python teapot.py\n\"\"\"\nfrom __future__ import annotations\n\nimport math\nfrom pathlib import Path\n\nfrom wright import Wright\n\n# ---------------------------------------------------------------------------\n# Palette (RGBA 0..1)\n# ---------------------------------------------------------------------------\nTEAL = [0.07, 0.36, 0.40, 1.0]\nIVORY = [0.94, 0.89, 0.80, 1.0]\nBRASS = [0.86, 0.64, 0.24, 1.0]\n\n# ---------------------------------------------------------------------------\n# Construction constants (mm)\n# ---------------------------------------------------------------------------\nRIM_TOP_Z = 115.2\nLID_UNDERSIDE_Z = 115.2\nLID_PLUG_R = 31.5\n\nSPOUT_P0 = (66.0, 0.0, 46.0)\nSPOUT_P1 = (92.0, 0.0, 40.0)\nSPOUT_P2 = (91.0, 0.0, 98.0)\nSPOUT_P3 = (115.0, 0.0, 122.0)\nSPOUT_ROOT_R = 13.5\nSPOUT_TIP_R = 5.8\nSPOUT_WALL = 1.9\nSPOUT_TS = [0.0, 0.06, 0.14, 0.23, 0.33, 0.43, 0.53, 0.63, 0.72, 0.80, 0.87, 0.93, 0.97, 1.0]\n\nHANDLE_P0 = (-45.5, 0.0, 96.0)\nHANDLE_P1 = (-145.0, 0.0, 116.0)\nHANDLE_P2 = (-150.0, 0.0, 18.0)\nHANDLE_P3 = (-64.0, 0.0, 36.0)\nHANDLE_R_TOP = 7.2\nHANDLE_R_BOTTOM = 6.6\n\n\ndef call(cad: Wright, method: str, **params):\n    \"\"\"Raw bus call helper (keeps every step explicit and replayable).\"\"\"\n    return cad.call(method, params)\n\n\n# ---------------------------------------------------------------------------\n# Curve / mesh helpers\n# ---------------------------------------------------------------------------\ndef bezier(P0, P1, P2, P3, t: float):\n    u = 1.0 - t\n    return [\n        u**3 * P0[i] + 3 * u * u * t * P1[i] + 3 * u * t * t * P2[i] + t**3 * P3[i]\n        for i in range(3)\n    ]\n\n\ndef bezier_tangent(P0, P1, P2, P3, t: float):\n    u = 1.0 - t\n    d = [\n        3 * u * u * (P1[i] - P0[i]) + 6 * u * t * (P2[i] - P1[i]) + 3 * t * t * (P3[i] - P2[i])\n        for i in range(3)\n    ]\n    length = math.sqrt(sum(x * x for x in d))\n    return [x / length for x in d]\n\n\ndef spout_radius(t: float) -> float:\n    \"\"\"Outer spout radius along the Bezier (slightly eased taper).\"\"\"\n    return SPOUT_ROOT_R - (SPOUT_ROOT_R - SPOUT_TIP_R) * (t**0.95)\n\n\ndef tube_mesh(stations, ring_count: int):\n    \"\"\"Closed tube mesh from (centre, tangent, radius) stations.\n\n    Ring vertices are laid out in a right-handed frame (world +Y, tangent x +Y,\n    tangent), so the winding below is outward-facing. Both ends are closed with\n    triangle fans, giving a watertight solid.\n    \"\"\"\n    positions = []\n    indices = []\n    m = ring_count\n    for centre, tangent, radius in stations:\n        ex = (0.0, 1.0, 0.0)\n        ey = (\n            tangent[1] * ex[2] - tangent[2] * ex[1],\n            tangent[2] * ex[0] - tangent[0] * ex[2],\n            tangent[0] * ex[1] - tangent[1] * ex[0],\n        )\n        for j in range(m):\n            th = 2.0 * math.pi * j / m\n            c, s = math.cos(th), math.sin(th)\n            positions.append(\n                [round(centre[k] + radius * (c * ex[k] + s * ey[k]), 4) for k in range(3)]\n            )\n\n    def vid(i, j):\n        return i * m + (j % m)\n\n    for i in range(len(stations) - 1):\n        for j in range(m):\n            a, b, c, d = vid(i, j), vid(i + 1, j), vid(i + 1, j + 1), vid(i, j + 1)\n            indices.extend([a, d, c, a, c, b])\n\n    start_centre = len(positions)\n    positions.append([round(v, 4) for v in stations[0][0]])\n    end_centre = len(positions)\n    positions.append([round(v, 4) for v in stations[-1][0]])\n    last = len(stations) - 1\n    for j in range(m):\n        indices.extend([start_centre, vid(0, j + 1), vid(0, j)])\n        indices.extend([end_centre, vid(last, j), vid(last, j + 1)])\n    return positions, indices\n\n\ndef handle_mesh():\n    \"\"\"Smooth 72-segment handle tube with a gentle taper toward the bottom.\"\"\"\n    segments, around = 72, 32\n    stations = []\n    for i in range(segments + 1):\n        t = i / segments\n        centre = bezier(HANDLE_P0, HANDLE_P1, HANDLE_P2, HANDLE_P3, t)\n        tangent = bezier_tangent(HANDLE_P0, HANDLE_P1, HANDLE_P2, HANDLE_P3, t)\n        radius = HANDLE_R_TOP + (HANDLE_R_BOTTOM - HANDLE_R_TOP) * t\n        stations.append((centre, tangent, radius))\n    return tube_mesh(stations, around)\n\n\ndef spout_bore_mesh():\n    \"\"\"Hollow pouring passage: starts inside the body cavity, follows the\n    spout centreline, and exits just past the tip with a 1.9 mm wall.\"\"\"\n    start_t, end_t = 0.0, 1.0\n    c0 = bezier(SPOUT_P0, SPOUT_P1, SPOUT_P2, SPOUT_P3, start_t)\n    t0 = bezier_tangent(SPOUT_P0, SPOUT_P1, SPOUT_P2, SPOUT_P3, start_t)\n    c1 = bezier(SPOUT_P0, SPOUT_P1, SPOUT_P2, SPOUT_P3, end_t)\n    t1 = bezier_tangent(SPOUT_P0, SPOUT_P1, SPOUT_P2, SPOUT_P3, end_t)\n\n    # Extend 18 mm back into the cavity and 4 mm past the mouth so the cut\n    # opens cleanly without touching either outer surface.\n    stations = [\n        (\n            tuple(c0[k] - t0[k] * 18.0 for k in range(3)),\n            t0,\n            spout_radius(0.0) - SPOUT_WALL,\n        )\n    ]\n    for t in SPOUT_TS:\n        c = bezier(SPOUT_P0, SPOUT_P1, SPOUT_P2, SPOUT_P3, t)\n        td = bezier_tangent(SPOUT_P0, SPOUT_P1, SPOUT_P2, SPOUT_P3, t)\n        stations.append((tuple(c), td, spout_radius(t) - SPOUT_WALL))\n    stations.append(\n        (\n            tuple(c1[k] + t1[k] * 4.0 for k in range(3)),\n            t1,\n            spout_radius(1.0) - SPOUT_WALL,\n        )\n    )\n    return tube_mesh(stations, 48)\n\n\n# ---------------------------------------------------------------------------\n# Part 1: hollow body + spout + handle (one fused printable solid)\n# ---------------------------------------------------------------------------\ndef build_body(cad: Wright) -> int:\n    doc = cad.document(\"teapot_body_part\", reset=True)\n\n    # ---- revolved shell profile on the XZ plane (u = radius, v = height) ----\n    sk = call(cad, \"add_sketch\", doc=doc, name=\"body_profile\", plane={\"datum\": {\"plane\": \"xz\"}})[\"entity\"]\n\n    def line(p1, p2):\n        call(cad, \"add_sketch_line\", doc=doc, sketch=sk, p1=p1, p2=p2)\n\n    def spline(points):\n        call(cad, \"add_sketch_spline\", doc=doc, sketch=sk, points=points)\n\n    # foot ring and recessed underside\n    line([0.0, 2.6], [28.5, 2.6])\n    line([28.5, 2.6], [31.5, 0.0])\n    line([31.5, 0.0], [44.0, 0.0])\n    line([44.0, 0.0], [47.5, 3.5])\n    # outer body: belly, shoulder, gently flared neck that turns into the rim\n    spline([\n        [47.5, 3.5], [57.0, 11.0], [66.0, 25.0], [71.0, 41.0], [72.0, 55.0],\n        [69.0, 71.0], [61.5, 87.0], [50.0, 99.0], [40.5, 106.5], [37.0, 110.2],\n        [37.1, 111.6], [38.0, 113.4], [39.8, 114.6], [42.0, RIM_TOP_Z],\n    ])\n    # flat rim (the lid seats on this 4.2 mm-wide band at z = 115.2)\n    line([42.0, RIM_TOP_Z], [37.8, RIM_TOP_Z])\n    line([37.8, RIM_TOP_Z], [36.6, 114.6])\n    # inner cavity wall down to the flat floor, then close on the axis\n    spline([\n        [36.6, 114.6], [34.8, 111.5], [32.8, 108.2], [33.0, 104.5], [36.5, 100.0],\n        [44.5, 93.0], [55.0, 80.0], [60.5, 64.0], [62.0, 49.0], [60.5, 35.0],\n        [55.5, 22.0], [47.0, 12.5], [36.0, 7.5], [20.0, 6.2], [0.0, 6.0],\n    ])\n    line([0.0, 6.0], [0.0, 2.6])\n\n    shell = call(cad, \"revolve\", doc=doc, sketch=sk, angle_deg=360, axis=\"y\", segments=128,\n                 name=\"body_shell\", color=TEAL)[\"entity\"]\n\n    # ---- spout: lofted tapered tube along the Bezier ------------------------\n    spout_sketches = []\n    for k, t in enumerate(SPOUT_TS):\n        c = bezier(SPOUT_P0, SPOUT_P1, SPOUT_P2, SPOUT_P3, t)\n        td = bezier_tangent(SPOUT_P0, SPOUT_P1, SPOUT_P2, SPOUT_P3, t)\n        s = call(\n            cad, \"add_sketch\", doc=doc, name=f\"spout_section_{k:02d}\",\n            plane={\"custom\": {\n                \"origin\": [round(v, 4) for v in c],\n                \"normal\": [round(v, 6) for v in td],\n                \"x_axis\": [0, 1, 0],\n            }},\n        )[\"entity\"]\n        call(cad, \"add_sketch_circle\", doc=doc, sketch=s, center=[0, 0], radius=round(spout_radius(t), 4))\n        spout_sketches.append(s)\n\n    spout = call(cad, \"loft\", doc=doc, sketches=spout_sketches, segments=64,\n                 name=\"spout\", color=TEAL)[\"entity\"]\n\n    # ---- handle: smooth swept tube mesh -------------------------------------\n    h_pos, h_idx = handle_mesh()\n    handle = call(cad, \"add_mesh\", doc=doc, name=\"handle\", positions=h_pos, indices=h_idx,\n                  color=TEAL)[\"entity\"]\n\n    # ---- fuse body + spout + handle, then bore the pouring passage ----------\n    fused = call(cad, \"boolean\", doc=doc, op=\"union\", entities=[shell, spout, handle],\n                 name=\"teapot_body_fused\", color=TEAL)[\"entity\"]\n\n    b_pos, b_idx = spout_bore_mesh()\n    bore = call(cad, \"add_mesh\", doc=doc, name=\"spout_bore_cutter\", positions=b_pos, indices=b_idx,\n                color=[0.5, 0.5, 0.5, 1.0])[\"entity\"]\n\n    body = call(cad, \"boolean\", doc=doc, op=\"difference\", entities=[fused, bore],\n                name=\"teapot_body\", color=TEAL)[\"entity\"]\n\n    # Keep only the finished solid in the part document.\n    for eid in (shell, spout, handle, fused, bore):\n        call(cad, \"delete\", doc=doc, entity=eid)\n\n    call(cad, \"set_material\", doc=doc, entity=body, material=\"petg\")\n    return doc\n\n\n# ---------------------------------------------------------------------------\n# Part 2: lid with plug, flange, dome and finial\n# ---------------------------------------------------------------------------\ndef build_lid(cad: Wright) -> int:\n    doc = cad.document(\"teapot_lid_part\", reset=True)\n\n    # ---- lid body ------------------------------------------------------------\n    sk = call(cad, \"add_sketch\", doc=doc, name=\"lid_profile\", plane={\"datum\": {\"plane\": \"xz\"}})[\"entity\"]\n\n    def line(p1, p2):\n        call(cad, \"add_sketch_line\", doc=doc, sketch=sk, p1=p1, p2=p2)\n\n    # plug bottom -> plug side -> flange underside -> flange side -> rounded edge\n    line([0.0, 110.0], [LID_PLUG_R, 110.0])\n    line([LID_PLUG_R, 110.0], [LID_PLUG_R, LID_UNDERSIDE_Z])\n    line([LID_PLUG_R, LID_UNDERSIDE_Z], [45.5, LID_UNDERSIDE_Z])\n    line([45.5, LID_UNDERSIDE_Z], [45.5, 119.2])\n    line([45.5, 119.2], [44.5, 120.4])\n    # shallow dome down to the axis\n    call(cad, \"add_sketch_spline\", doc=doc, sketch=sk, points=[\n        [44.5, 120.4], [42.2, 122.1], [38.2, 124.8], [32.0, 127.3],\n        [24.0, 129.3], [15.0, 130.4], [7.0, 130.75], [0.0, 130.8],\n    ])\n    line([0.0, 130.8], [0.0, 110.0])\n\n    lid = call(cad, \"revolve\", doc=doc, sketch=sk, angle_deg=360, axis=\"y\", segments=128,\n               name=\"lid\", color=IVORY)[\"entity\"]\n\n    # ---- turned finial (brass) ----------------------------------------------\n    ksk = call(cad, \"add_sketch\", doc=doc, name=\"knob_profile\", plane={\"datum\": {\"plane\": \"xz\"}})[\"entity\"]\n\n    def kline(p1, p2):\n        call(cad, \"add_sketch_line\", doc=doc, sketch=ksk, p1=p1, p2=p2)\n\n    kline([0.0, 130.3], [5.2, 130.3])\n    kline([5.2, 130.3], [5.2, 131.7])\n    kline([5.2, 131.7], [3.3, 132.2])\n    call(cad, \"add_sketch_spline\", doc=doc, sketch=ksk, points=[\n        [3.3, 132.2], [2.9, 134.2], [4.2, 136.0], [7.2, 137.6], [8.8, 139.8],\n        [8.6, 142.4], [6.8, 144.8], [3.8, 146.8], [0.0, 147.8],\n    ])\n    kline([0.0, 147.8], [0.0, 130.3])\n\n    knob = call(cad, \"revolve\", doc=doc, sketch=ksk, angle_deg=360, axis=\"y\", segments=96,\n                name=\"knob\", color=BRASS)[\"entity\"]\n\n    call(cad, \"set_material\", doc=doc, entity=lid, material=\"pla\")\n    call(cad, \"set_material\", doc=doc, entity=knob, material=\"pla\")\n    return doc\n\n\n# ---------------------------------------------------------------------------\n# Assembly + delivery\n# ---------------------------------------------------------------------------\ndef build_assembly(cad: Wright, body_doc: int, lid_doc: int) -> int:\n    asm = cad.document(\"teapot\", reset=True)\n\n    call(cad, \"import_part\", **{\"doc\": asm, \"from\": body_doc, \"name\": \"body\"})\n    call(cad, \"import_part\", **{\"doc\": asm, \"from\": lid_doc, \"name\": \"lid\"})\n\n    body_inst = call(cad, \"add_instance\", doc=asm, part=\"body\", name=\"body\")[\"instance\"]\n    lid_inst = call(cad, \"add_instance\", doc=asm, part=\"lid\", name=\"lid\")[\"instance\"]\n\n    # Useful named attachment points for downstream assembly work.\n    call(cad, \"add_connector\", doc=asm, instance=body_inst, name=\"lid_seat\",\n         point=[0, 0, RIM_TOP_Z], axis=[0, 0, 1])\n    call(cad, \"add_connector\", doc=asm, instance=body_inst, name=\"spout_outlet\",\n         point=list(SPOUT_P3), axis=[0.70710678, 0, 0.70710678])\n    call(cad, \"add_connector\", doc=asm, instance=lid_inst, name=\"knob_top\",\n         point=[0, 0, 147.8], axis=[0, 0, 1])\n    return asm\n\n\ndef main() -> None:\n    cad = Wright.open()\n    body_doc = build_body(cad)\n    lid_doc = build_lid(cad)\n    asm = build_assembly(cad, body_doc, lid_doc)\n\n    source_text = Path(__file__).read_text(encoding=\"utf-8\") if \"__file__\" in globals() else None\n    source = {\"language\": \"python\", \"text\": source_text} if source_text else None\n\n    # Part files (for reuse / inspection) and the clean assembly deliverables.\n    part_source = {\"source\": source} if source else {}\n    call(cad, \"save_document\", doc=body_doc, path=\"teapot_body.wcad\", **part_source)\n    call(cad, \"save_document\", doc=lid_doc, path=\"teapot_lid.wcad\", **part_source)\n    call(cad, \"export_stl\", doc=asm, path=\"teapot.stl\")\n    call(cad, \"export_3mf\", doc=asm, path=\"teapot.3mf\")\n    call(cad, \"render_offscreen\", doc=asm, width=1100, height=820,\n         eye=[220, -365, 205], target=[-6, 0, 72], fov_deg=34, path=\"teapot_hero.png\")\n    save_args = {\"doc\": asm, \"path\": \"teapot.wcad\"}\n    if source is not None:\n        save_args[\"source\"] = source\n    call(cad, \"save_document\", **save_args)\n\n    # Truth checks on the deliverable assembly.\n    report = call(cad, \"validate\", doc=asm, entities=[e[\"id\"] for e in call(cad, \"get_scene\", doc=asm)[\"entities\"]])\n    print(f\"teapot: {len(report['solids'])} solids, ok={report['ok']}, \"\n          f\"volume={report['totals']['volume']:.0f} mm^3\")\n    for s in report[\"solids\"]:\n        print(f\"  {s['name']}: {'OK' if s['ok'] else 'FAIL'}, {s['tris']} tris, \"\n              f\"volume {s['volume']:.0f} mm^3, printable={s['print']['printable']}\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  }
+}
