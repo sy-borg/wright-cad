@@ -1,0 +1,1469 @@
+{
+  "format": "wright-document",
+  "version": 10,
+  "protocol": 1,
+  "name": "snowman",
+  "parameters": {},
+  "program": [
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "base_snow",
+      "center": [
+        0.0,
+        0.0,
+        32.0
+      ],
+      "radius": 38.0,
+      "segments": 48,
+      "color": [
+        0.93,
+        0.96,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "mid_snow",
+      "center": [
+        0.0,
+        0.0,
+        80.0
+      ],
+      "radius": 28.0,
+      "segments": 48,
+      "color": [
+        0.93,
+        0.96,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "head_snow",
+      "center": [
+        0.0,
+        0.0,
+        115.0
+      ],
+      "radius": 21.0,
+      "segments": 48,
+      "color": [
+        0.93,
+        0.96,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        1,
+        2,
+        3
+      ],
+      "name": "snow_stack",
+      "color": [
+        0.93,
+        0.96,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 1
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 2
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 3
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "bottom_cut_tool",
+      "center": [
+        0.0,
+        0.0,
+        -10.0
+      ],
+      "size": [
+        140.0,
+        140.0,
+        20.0
+      ],
+      "color": [
+        1.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "difference",
+      "entities": [
+        4,
+        5
+      ],
+      "name": "snow_body",
+      "color": [
+        0.93,
+        0.96,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 4
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 5
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "hat_brim",
+      "center": [
+        0.0,
+        0.0,
+        137.0
+      ],
+      "radius": 25.0,
+      "height": 4.0,
+      "segments": 48,
+      "color": [
+        0.09,
+        0.09,
+        0.11,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "hat_crown",
+      "center": [
+        0.0,
+        0.0,
+        153.5
+      ],
+      "radius": 17.0,
+      "height": 34.0,
+      "segments": 48,
+      "color": [
+        0.09,
+        0.09,
+        0.11,
+        1.0
+      ]
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        7,
+        8
+      ],
+      "name": "black_top_hat",
+      "color": [
+        0.09,
+        0.09,
+        0.11,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 7
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 8
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "band_outer",
+      "center": [
+        0.0,
+        0.0,
+        143.0
+      ],
+      "radius": 19.0,
+      "height": 6.0,
+      "segments": 64,
+      "color": [
+        0.78,
+        0.07,
+        0.1,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "band_inner",
+      "center": [
+        0.0,
+        0.0,
+        143.0
+      ],
+      "radius": 16.8,
+      "height": 12.0,
+      "segments": 64,
+      "color": [
+        0.5,
+        0.5,
+        0.5,
+        1.0
+      ]
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "difference",
+      "entities": [
+        10,
+        11
+      ],
+      "name": "red_hat_band",
+      "color": [
+        0.78,
+        0.07,
+        0.1,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 10
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 11
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "leaf_a",
+      "center": [
+        -3.8,
+        -18.3,
+        146.0
+      ],
+      "radius": 5.0,
+      "segments": 32,
+      "color": [
+        0.1,
+        0.5,
+        0.19,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 13,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        38.0,
+        0.0
+      ],
+      "scale": [
+        0.68,
+        0.42,
+        1.3
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "leaf_b",
+      "center": [
+        3.8,
+        -18.3,
+        146.0
+      ],
+      "radius": 5.0,
+      "segments": 32,
+      "color": [
+        0.1,
+        0.5,
+        0.19,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 14,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        -38.0,
+        0.0
+      ],
+      "scale": [
+        0.68,
+        0.42,
+        1.3
+      ]
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        13,
+        14
+      ],
+      "name": "holly_leaves",
+      "color": [
+        0.1,
+        0.5,
+        0.19,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 13
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 14
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "berry_a",
+      "center": [
+        0.0,
+        -20.2,
+        143.9
+      ],
+      "radius": 2.2,
+      "segments": 24,
+      "color": [
+        0.84,
+        0.06,
+        0.09,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "berry_b",
+      "center": [
+        -3.0,
+        -19.8,
+        142.4
+      ],
+      "radius": 2.2,
+      "segments": 24,
+      "color": [
+        0.84,
+        0.06,
+        0.09,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "berry_c",
+      "center": [
+        3.0,
+        -19.8,
+        142.4
+      ],
+      "radius": 2.2,
+      "segments": 24,
+      "color": [
+        0.84,
+        0.06,
+        0.09,
+        1.0
+      ]
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        16,
+        17,
+        18
+      ],
+      "name": "holly_berries",
+      "color": [
+        0.84,
+        0.06,
+        0.09,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 16
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 17
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 18
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "scarf_collar",
+      "center": [
+        0.0,
+        0.0,
+        101.0
+      ],
+      "radius": 29.0,
+      "height": 9.0,
+      "segments": 64,
+      "color": [
+        0.78,
+        0.07,
+        0.1,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "scarf_tail",
+      "center": [
+        -12.0,
+        -26.0,
+        84.0
+      ],
+      "size": [
+        13.0,
+        5.0,
+        38.0
+      ],
+      "color": [
+        0.78,
+        0.07,
+        0.1,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 21,
+      "translation": null,
+      "rotation_deg": [
+        8.0,
+        0.0,
+        8.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "fringe_1",
+      "center": [
+        -17.17,
+        -23.35,
+        62.4
+      ],
+      "size": [
+        2.6,
+        4.5,
+        6.5
+      ],
+      "color": [
+        0.78,
+        0.07,
+        0.1,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "fringe_2",
+      "center": [
+        -13.97,
+        -23.35,
+        62.4
+      ],
+      "size": [
+        2.6,
+        4.5,
+        6.5
+      ],
+      "color": [
+        0.78,
+        0.07,
+        0.1,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "fringe_3",
+      "center": [
+        -10.77,
+        -23.35,
+        62.4
+      ],
+      "size": [
+        2.6,
+        4.5,
+        6.5
+      ],
+      "color": [
+        0.78,
+        0.07,
+        0.1,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "fringe_4",
+      "center": [
+        -7.57,
+        -23.35,
+        62.4
+      ],
+      "size": [
+        2.6,
+        4.5,
+        6.5
+      ],
+      "color": [
+        0.78,
+        0.07,
+        0.1,
+        1.0
+      ]
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        20,
+        21,
+        22,
+        23,
+        24,
+        25
+      ],
+      "name": "red_scarf",
+      "color": [
+        0.78,
+        0.07,
+        0.1,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 20
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 21
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 22
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 23
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 24
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 25
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "nose_profile",
+      "plane": {
+        "datum": {
+          "plane": "xy"
+        }
+      }
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 27,
+      "center": [
+        0.0,
+        0.0
+      ],
+      "radius": 4.2
+    },
+    {
+      "method": "sweep",
+      "doc": 1,
+      "sketch": 27,
+      "path": {
+        "polyline": {
+          "points": [
+            [
+              0.0,
+              -18.0,
+              117.5
+            ],
+            [
+              0.0,
+              -40.5,
+              115.6
+            ]
+          ],
+          "closed": false
+        }
+      },
+      "segments": null,
+      "scale_end": 0.43,
+      "name": "carrot_nose",
+      "color": [
+        1.0,
+        0.42,
+        0.05,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "smile_profile",
+      "plane": {
+        "datum": {
+          "plane": "xy"
+        }
+      }
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 29,
+      "center": [
+        0.0,
+        0.0
+      ],
+      "radius": 1.5
+    },
+    {
+      "method": "sweep",
+      "doc": 1,
+      "sketch": 29,
+      "path": {
+        "polyline": {
+          "points": [
+            [
+              -8.2,
+              -19.307,
+              112.8
+            ],
+            [
+              -5.8,
+              -20.012,
+              111.701
+            ],
+            [
+              -3.0,
+              -20.475,
+              110.894
+            ],
+            [
+              0.0,
+              -20.634,
+              110.6
+            ],
+            [
+              3.0,
+              -20.475,
+              110.894
+            ],
+            [
+              5.8,
+              -20.012,
+              111.701
+            ],
+            [
+              8.2,
+              -19.307,
+              112.8
+            ]
+          ],
+          "closed": false
+        }
+      },
+      "segments": null,
+      "name": "coal_smile",
+      "color": [
+        0.07,
+        0.07,
+        0.09,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "coal_eye_left",
+      "center": [
+        -7.2,
+        -19.3,
+        120.5
+      ],
+      "radius": 3.1,
+      "segments": 32,
+      "color": [
+        0.07,
+        0.07,
+        0.09,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "coal_eye_right",
+      "center": [
+        7.2,
+        -19.3,
+        120.5
+      ],
+      "radius": 3.1,
+      "segments": 32,
+      "color": [
+        0.07,
+        0.07,
+        0.09,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "rosy_cheek_left",
+      "center": [
+        -13.0,
+        -16.0,
+        115.8
+      ],
+      "radius": 3.6,
+      "segments": 32,
+      "color": [
+        1.0,
+        0.52,
+        0.6,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 33,
+      "translation": null,
+      "rotation_deg": null,
+      "scale": [
+        1.0,
+        0.45,
+        0.75
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "rosy_cheek_right",
+      "center": [
+        13.0,
+        -16.0,
+        115.8
+      ],
+      "radius": 3.6,
+      "segments": 32,
+      "color": [
+        1.0,
+        0.52,
+        0.6,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 34,
+      "translation": null,
+      "rotation_deg": null,
+      "scale": [
+        1.0,
+        0.45,
+        0.75
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "coal_button_1",
+      "center": [
+        0.0,
+        -26.45,
+        74.0
+      ],
+      "radius": 3.0,
+      "segments": 32,
+      "color": [
+        0.07,
+        0.07,
+        0.09,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "coal_button_2",
+      "center": [
+        0.0,
+        -26.81,
+        84.0
+      ],
+      "radius": 3.0,
+      "segments": 32,
+      "color": [
+        0.07,
+        0.07,
+        0.09,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "coal_button_3",
+      "center": [
+        0.0,
+        -23.35,
+        94.0
+      ],
+      "radius": 3.0,
+      "segments": 32,
+      "color": [
+        0.07,
+        0.07,
+        0.09,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "left_main_a",
+      "center": [
+        -33.0,
+        -0.5,
+        92.5
+      ],
+      "radius": 2.7,
+      "height": 21.2132,
+      "segments": 24,
+      "color": [
+        0.42,
+        0.25,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 38,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        70.7322,
+        -177.1376
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "left_main_b",
+      "center": [
+        -53.0,
+        -1.5,
+        101.5
+      ],
+      "radius": 2.7,
+      "height": 22.8473,
+      "segments": 24,
+      "color": [
+        0.42,
+        0.25,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 39,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        61.2194,
+        -177.1376
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "left_finger_a",
+      "center": [
+        -43.0,
+        -1.0,
+        104.75
+      ],
+      "radius": 2.1,
+      "height": 16.6208,
+      "segments": 24,
+      "color": [
+        0.42,
+        0.25,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 40,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        6.9112,
+        0.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "left_finger_b",
+      "center": [
+        -60.0,
+        -1.75,
+        107.75
+      ],
+      "radius": 2.1,
+      "height": 18.775,
+      "segments": 24,
+      "color": [
+        0.42,
+        0.25,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 41,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        48.2578,
+        -177.9546
+      ],
+      "scale": null
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        38,
+        39,
+        40,
+        41
+      ],
+      "name": "twig_arm_left",
+      "color": [
+        0.42,
+        0.25,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 38
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 39
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 40
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 41
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "right_main_a",
+      "center": [
+        33.0,
+        -0.5,
+        92.5
+      ],
+      "radius": 2.7,
+      "height": 20.6398,
+      "segments": 24,
+      "color": [
+        0.42,
+        0.25,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 43,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        75.9806,
+        -2.8624
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "right_main_b",
+      "center": [
+        53.0,
+        -1.5,
+        99.5
+      ],
+      "radius": 2.7,
+      "height": 21.9545,
+      "segments": 24,
+      "color": [
+        0.42,
+        0.25,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 44,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        65.799,
+        -2.8624
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "right_finger_a",
+      "center": [
+        45.5,
+        -1.0,
+        103.75
+      ],
+      "radius": 2.1,
+      "height": 16.7705,
+      "segments": 24,
+      "color": [
+        0.42,
+        0.25,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 45,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        10.3048,
+        0.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "right_finger_b",
+      "center": [
+        61.0,
+        -1.75,
+        104.75
+      ],
+      "radius": 2.1,
+      "height": 18.775,
+      "segments": 24,
+      "color": [
+        0.42,
+        0.25,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 46,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        48.2578,
+        -2.0454
+      ],
+      "scale": null
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        43,
+        44,
+        45,
+        46
+      ],
+      "name": "twig_arm_right",
+      "color": [
+        0.42,
+        0.25,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 43
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 44
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 45
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 46
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "gift_box",
+      "center": [
+        42.0,
+        -27.0,
+        12.0
+      ],
+      "size": [
+        26.0,
+        24.0,
+        24.0
+      ],
+      "color": [
+        0.8,
+        0.07,
+        0.1,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 48,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        12.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "ribbon_wrap_x",
+      "center": [
+        42.0,
+        -27.0,
+        12.3
+      ],
+      "size": [
+        26.8,
+        5.0,
+        24.6
+      ],
+      "color": [
+        1.0,
+        0.72,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 49,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        12.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "ribbon_wrap_y",
+      "center": [
+        42.0,
+        -27.0,
+        12.3
+      ],
+      "size": [
+        5.0,
+        24.8,
+        24.6
+      ],
+      "color": [
+        1.0,
+        0.72,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 50,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        12.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "bow_loop_left",
+      "center": [
+        37.6,
+        -27.5,
+        26.7
+      ],
+      "radius": 4.2,
+      "segments": 32,
+      "color": [
+        1.0,
+        0.72,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 51,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        28.0,
+        12.0
+      ],
+      "scale": [
+        1.15,
+        0.55,
+        0.55
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "bow_loop_right",
+      "center": [
+        46.4,
+        -27.5,
+        26.7
+      ],
+      "radius": 4.2,
+      "segments": 32,
+      "color": [
+        1.0,
+        0.72,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 52,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        -28.0,
+        12.0
+      ],
+      "scale": [
+        1.15,
+        0.55,
+        0.55
+      ]
+    },
+    {
+      "method": "add_sphere",
+      "doc": 1,
+      "name": "bow_knot",
+      "center": [
+        42.0,
+        -27.5,
+        25.7
+      ],
+      "radius": 2.4,
+      "segments": 32,
+      "color": [
+        1.0,
+        0.72,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "boolean",
+      "doc": 1,
+      "op": "union",
+      "entities": [
+        49,
+        50,
+        51,
+        52,
+        53
+      ],
+      "name": "gift_ribbon",
+      "color": [
+        1.0,
+        0.72,
+        0.12,
+        1.0
+      ]
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 49
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 50
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 51
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 52
+    },
+    {
+      "method": "delete",
+      "doc": 1,
+      "entity": 53
+    }
+  ],
+  "source": {
+    "language": "python",
+    "text": "\"\"\"Build the Wright CAD Christmas snowman mascot.\n\nThe public ``wright`` client attaches to the shared engine when one is running\n(``wright up`` / the MCP server), otherwise it starts a private one. The script\nis idempotent: it resets the ``snowman`` document and rebuilds every piece.\n\nOutputs, next to this script:\n  snowman.3mf    multi-object, per-colour build in assembled coordinates\n  snowman.stl    single fused mesh (snowman + gift) for one-material printing\n  snowman.wcad   replayable snapshot with this script embedded as the recipe\n  snowman_hero.png, snowman_front.png\n\nUsage: .venv/bin/python examples/snowman/snowman.py\n\"\"\"\n\nimport base64\nimport math\nimport os\n\nfrom wright import Wright\n\nOUT = os.path.dirname(os.path.abspath(__file__))\n\nSNOW = (0.93, 0.96, 1.0, 1.0)\nBLACK = (0.07, 0.07, 0.09, 1.0)\nHAT_BLACK = (0.09, 0.09, 0.11, 1.0)\nSCARF_RED = (0.78, 0.07, 0.10, 1.0)\nGIFT_RED = (0.80, 0.07, 0.10, 1.0)\nBERRY_RED = (0.84, 0.06, 0.09, 1.0)\nHOLLY_GREEN = (0.10, 0.50, 0.19, 1.0)\nCARROT = (1.0, 0.42, 0.05, 1.0)\nGOLD = (1.0, 0.72, 0.12, 1.0)\nTWIG_BROWN = (0.42, 0.25, 0.12, 1.0)\nBLUSH_PINK = (1.0, 0.52, 0.60, 1.0)\nTOOL_GREY = (0.5, 0.5, 0.5, 1.0)\nTOOL_RED = (1.0, 0.0, 0.0, 1.0)\n\n\ndef main() -> None:\n    cad = Wright.open()\n    doc = cad.document(\"snowman\", reset=True)\n\n    # --- small helpers ----------------------------------------------------\n    def sphere(name, center, radius, color, segments=32):\n        return cad.add_sphere(\n            doc, name=name, center=center, radius=radius,\n            segments=segments, color=color,\n        )[\"entity\"]\n\n    def cyl(name, center, radius, height, color, segments=48):\n        return cad.add_cylinder(\n            doc, name=name, center=center, radius=radius, height=height,\n            segments=segments, color=color,\n        )[\"entity\"]\n\n    def box(name, center, size, color):\n        return cad.add_box(doc, name=name, center=center, size=size, color=color)[\"entity\"]\n\n    def union(name, parts, color):\n        merged = cad.boolean(doc, \"union\", parts, name=name, color=color)[\"entity\"]\n        for part in parts:\n            cad.delete(doc, part)\n        return merged\n\n    def difference(name, base, cutters, color):\n        merged = cad.boolean(doc, \"difference\", [base, *cutters], name=name, color=color)[\"entity\"]\n        cad.delete(doc, base)\n        for cutter in cutters:\n            cad.delete(doc, cutter)\n        return merged\n\n    def cyl_between(name, a, b, radius, color, segments=24):\n        \"\"\"A cylinder whose local +Z runs from point ``a`` to point ``b``.\"\"\"\n        dx, dy, dz = (b[i] - a[i] for i in range(3))\n        length = (dx * dx + dy * dy + dz * dz) ** 0.5\n        mid = [(a[i] + b[i]) / 2.0 for i in range(3)]\n        ry = math.degrees(math.acos(dz / length))\n        rz = math.degrees(math.atan2(dy, dx))\n        part = cyl(name, mid, radius, round(length, 4), color, segments=segments)\n        cad.transform(doc, part, rotation_deg=(0.0, round(ry, 4), round(rz, 4)))\n        return part\n\n    # --- snow body: three stacked spheres with a flat printable foot ------\n    base = sphere(\"base_snow\", (0, 0, 32), 38, SNOW, segments=48)\n    mid = sphere(\"mid_snow\", (0, 0, 80), 28, SNOW, segments=48)\n    head = sphere(\"head_snow\", (0, 0, 115), 21, SNOW, segments=48)\n    stack = union(\"snow_stack\", [base, mid, head], SNOW)\n    foot_cut = box(\"bottom_cut_tool\", (0, 0, -10), (140, 140, 20), TOOL_RED)\n    body = difference(\"snow_body\", stack, [foot_cut], SNOW)\n\n    # --- top hat with a red band and a holly sprig ------------------------\n    brim = cyl(\"hat_brim\", (0, 0, 137), 25, 4, HAT_BLACK)\n    crown = cyl(\"hat_crown\", (0, 0, 153.5), 17, 34, HAT_BLACK)\n    union(\"black_top_hat\", [brim, crown], HAT_BLACK)\n\n    band_outer = cyl(\"band_outer\", (0, 0, 143), 19.0, 6, SCARF_RED, segments=64)\n    band_inner = cyl(\"band_inner\", (0, 0, 143), 16.8, 12, TOOL_GREY, segments=64)\n    difference(\"red_hat_band\", band_outer, [band_inner], SCARF_RED)\n\n    leaf_a = sphere(\"leaf_a\", (-3.8, -18.3, 146.0), 5, HOLLY_GREEN)\n    cad.transform(doc, leaf_a, scale=(0.68, 0.42, 1.3), rotation_deg=(0, 38, 0))\n    leaf_b = sphere(\"leaf_b\", (3.8, -18.3, 146.0), 5, HOLLY_GREEN)\n    cad.transform(doc, leaf_b, scale=(0.68, 0.42, 1.3), rotation_deg=(0, -38, 0))\n    union(\"holly_leaves\", [leaf_a, leaf_b], HOLLY_GREEN)\n\n    berries = [\n        sphere(\"berry_a\", (0, -20.2, 143.9), 2.2, BERRY_RED, segments=24),\n        sphere(\"berry_b\", (-3.0, -19.8, 142.4), 2.2, BERRY_RED, segments=24),\n        sphere(\"berry_c\", (3.0, -19.8, 142.4), 2.2, BERRY_RED, segments=24),\n    ]\n    union(\"holly_berries\", berries, BERRY_RED)\n\n    # --- chunky red scarf: solid collar, tilted tail, four fringe tabs ----\n    collar = cyl(\"scarf_collar\", (0, 0, 101), 29, 9, SCARF_RED, segments=64)\n    tail = box(\"scarf_tail\", (-12, -26, 84), (13, 5, 38), SCARF_RED)\n    cad.transform(doc, tail, rotation_deg=(8, 0, 8))\n    fringes = [\n        box(\"fringe_1\", (-17.17, -23.35, 62.4), (2.6, 4.5, 6.5), SCARF_RED),\n        box(\"fringe_2\", (-13.97, -23.35, 62.4), (2.6, 4.5, 6.5), SCARF_RED),\n        box(\"fringe_3\", (-10.77, -23.35, 62.4), (2.6, 4.5, 6.5), SCARF_RED),\n        box(\"fringe_4\", (-7.57, -23.35, 62.4), (2.6, 4.5, 6.5), SCARF_RED),\n    ]\n    union(\"red_scarf\", [collar, tail, *fringes], SCARF_RED)\n\n    # --- carrot nose: a tapered circular sweep pointing out of the face ---\n    nose_profile = cad.add_sketch(\n        doc, name=\"nose_profile\", plane={\"datum\": {\"plane\": \"xy\"}}\n    )[\"entity\"]\n    cad.add_sketch_circle(doc, nose_profile, center=(0, 0), radius=4.2)\n    cad.sweep(\n        doc, nose_profile,\n        path={\"polyline\": {\"points\": [[0, -18.0, 117.5], [0, -40.5, 115.6]], \"closed\": False}},\n        scale_end=0.43, name=\"carrot_nose\", color=CARROT,\n    )\n\n    # --- coal smile: a tiny tube swept along a curve on the head ----------\n    smile_profile = cad.add_sketch(\n        doc, name=\"smile_profile\", plane={\"datum\": {\"plane\": \"xy\"}}\n    )[\"entity\"]\n    cad.add_sketch_circle(doc, smile_profile, center=(0, 0), radius=1.5)\n    smile_points = []\n    for x in (-8.2, -5.8, -3.0, 0.0, 3.0, 5.8, 8.2):\n        z = 110.6 + 2.2 * (x / 8.2) ** 2\n        y = -(21.0 ** 2 - x * x - (z - 115.0) ** 2) ** 0.5 - 0.1\n        smile_points.append([round(x, 3), round(y, 3), round(z, 3)])\n    cad.sweep(\n        doc, smile_profile,\n        path={\"polyline\": {\"points\": smile_points, \"closed\": False}},\n        name=\"coal_smile\", color=BLACK,\n    )\n\n    # --- face details and buttons (each a solid coal/cheek piece) ---------\n    sphere(\"coal_eye_left\", (-7.2, -19.3, 120.5), 3.1, BLACK)\n    sphere(\"coal_eye_right\", (7.2, -19.3, 120.5), 3.1, BLACK)\n    for name, x in ((\"rosy_cheek_left\", -13.0), (\"rosy_cheek_right\", 13.0)):\n        cheek = sphere(name, (x, -16.0, 115.8), 3.6, BLUSH_PINK)\n        cad.transform(doc, cheek, scale=(1.0, 0.45, 0.75))\n    for name, z, y in (\n        (\"coal_button_1\", 74.0, -26.45),\n        (\"coal_button_2\", 84.0, -26.81),\n        (\"coal_button_3\", 94.0, -23.35),\n    ):\n        sphere(name, (0.0, y, z), 3.0, BLACK)\n\n    # --- twig arms: two-segment branches with two upward fingers each -----\n    left_arm = [\n        cyl_between(\"left_main_a\", (-23, 0, 89), (-43, -1, 96), 2.7, TWIG_BROWN),\n        cyl_between(\"left_main_b\", (-43, -1, 96), (-63, -2, 107), 2.7, TWIG_BROWN),\n        cyl_between(\"left_finger_a\", (-44, -1, 96.5), (-42, -1, 113), 2.1, TWIG_BROWN),\n        cyl_between(\"left_finger_b\", (-53, -1.5, 101.5), (-67, -2, 114), 2.1, TWIG_BROWN),\n    ]\n    union(\"twig_arm_left\", left_arm, TWIG_BROWN)\n    right_arm = [\n        cyl_between(\"right_main_a\", (23, 0, 90), (43, -1, 95), 2.7, TWIG_BROWN),\n        cyl_between(\"right_main_b\", (43, -1, 95), (63, -2, 104), 2.7, TWIG_BROWN),\n        cyl_between(\"right_finger_a\", (44, -1, 95.5), (47, -1, 112), 2.1, TWIG_BROWN),\n        cyl_between(\"right_finger_b\", (54, -1.5, 98.5), (68, -2, 111), 2.1, TWIG_BROWN),\n    ]\n    union(\"twig_arm_right\", right_arm, TWIG_BROWN)\n\n    # --- wrapped Christmas gift sitting beside the snowman ----------------\n    gift = box(\"gift_box\", (42, -27, 12), (26, 24, 24), GIFT_RED)\n    cad.transform(doc, gift, rotation_deg=(0, 0, 12))\n    wrap_x = box(\"ribbon_wrap_x\", (42, -27, 12.3), (26.8, 5, 24.6), GOLD)\n    cad.transform(doc, wrap_x, rotation_deg=(0, 0, 12))\n    wrap_y = box(\"ribbon_wrap_y\", (42, -27, 12.3), (5, 24.8, 24.6), GOLD)\n    cad.transform(doc, wrap_y, rotation_deg=(0, 0, 12))\n    bow_l = sphere(\"bow_loop_left\", (37.6, -27.5, 26.7), 4.2, GOLD)\n    cad.transform(doc, bow_l, scale=(1.15, 0.55, 0.55), rotation_deg=(0, 28, 12))\n    bow_r = sphere(\"bow_loop_right\", (46.4, -27.5, 26.7), 4.2, GOLD)\n    cad.transform(doc, bow_r, scale=(1.15, 0.55, 0.55), rotation_deg=(0, -28, 12))\n    knot = sphere(\"bow_knot\", (42, -27.5, 25.7), 2.4, GOLD)\n    union(\"gift_ribbon\", [wrap_x, wrap_y, bow_l, bow_r, knot], GOLD)\n\n    # --- verify, render, export ------------------------------------------\n    scene = cad.get_scene(doc)\n    solids = [e for e in scene[\"entities\"] if e.get(\"sketch\") is None]\n    solid_ids = [e[\"id\"] for e in solids]\n    report = cad.validate(\n        doc, min_wall_mm=1.5, overhang_angle_deg=45, layer_height_mm=0.2,\n        min_feature_mm=2.0, bridge_angle_deg=45,\n    )\n    print(\n        f\"solids: {len(solids)}  tris: {sum(s['tris'] for s in report['solids'])}  \"\n        f\"validate: ok={report['ok']} printable={report['printable']}\"\n    )\n    for solid in report[\"solids\"]:\n        print(\n            f\"  {solid['name']:<18} ok={solid['ok']} watertight={solid['watertight']} \"\n            f\"shells={solid['print']['shells'].__len__()} \"\n            f\"vol={solid['volume']:.0f} mm3 min_feature={solid['print']['min_feature']:.2f} mm\"\n        )\n    assert report[\"ok\"], \"every piece must be a watertight, non-self-intersecting solid\"\n\n    props = cad.mass_properties(doc, entities=solid_ids, material=\"pla\")\n    bbox = props[\"assembly\"][\"bbox\"]\n    size = [bbox[\"max\"][i] - bbox[\"min\"][i] for i in range(3)]\n    print(\n        f\"PLA mass: {props['assembly']['mass_g']:.1f} g  \"\n        f\"assembled bbox: {size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} mm\"\n    )\n\n    views = {\n        \"hero\": dict(\n            width=1000, height=1000, eye=(170.0, -370.0, 175.0),\n            target=(12.0, 0.0, 82.0), up=(0.0, 0.0, 1.0), fov_deg=34.0,\n        ),\n        \"front\": dict(\n            width=900, height=900, eye=(0.0, -420.0, 100.0),\n            target=(10.0, 0.0, 84.0), up=(0.0, 0.0, 1.0), fov_deg=34.0,\n        ),\n    }\n    for label, view in views.items():\n        path = os.path.join(OUT, f\"snowman_{label}.png\")\n        result = cad.render_offscreen(doc, background=(0.95, 0.96, 0.98, 1.0), path=path, **view)\n        assert base64.b64decode(result[\"png_base64\"])[:8] == b\"\\x89PNG\\r\\n\\x1a\\n\"\n        print(f\"render {label:<5} -> {path} ({os.path.getsize(path)} bytes)\")\n\n    mf = os.path.join(OUT, \"snowman.3mf\")\n    result = cad.export_3mf(doc, mf, entities=solid_ids)\n    print(f\"3mf -> {mf} ({result['objects']} objects, {result['bytes']} bytes)\")\n\n    with open(__file__, encoding=\"utf-8\") as fh:\n        source = {\"language\": \"python\", \"text\": fh.read()}\n    wcad = os.path.join(OUT, \"snowman.wcad\")\n    result = cad.save_document(doc, wcad, source=source)\n    print(f\"wcad -> {wcad} ({result['bytes']} bytes)\")\n\n    # One-material STL: reopen the saved snapshot in a scratch document, fuse\n    # every piece into one mesh, and export only the fused body.\n    tmp = cad.open_document(wcad, name=\"snowman_stl_scratch\")[\"doc\"]\n    fused = cad.fuse_mesh(tmp, solid_ids, name=\"snowman_fused\", color=SNOW)[\"entity\"]\n    fused_report = cad.validate(\n        tmp, entities=[fused], min_wall_mm=1.5, overhang_angle_deg=45,\n        layer_height_mm=0.2, min_feature_mm=2.0, bridge_angle_deg=45,\n    )\n    shell_rows = fused_report[\"solids\"][0][\"print\"][\"shells\"]\n    print(\n        f\"fused STL mesh: ok={fused_report['ok']} shells={len(shell_rows)} \"\n        f\"(outer={sum(1 for s in shell_rows if s['outer'])}, \"\n        f\"cavities={sum(1 for s in shell_rows if s['cavity'])})\"\n    )\n    stl = os.path.join(OUT, \"snowman.stl\")\n    result = cad.export_stl(tmp, stl, entities=[fused])\n    print(f\"stl -> {stl} ({result['tris']} tris, {result['bytes']} bytes)\")\n    cad.close_document(tmp)\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  }
+}
