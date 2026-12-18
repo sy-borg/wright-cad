@@ -26,7 +26,7 @@ use crate::hash::{sketch_elements, Fnv};
 use crate::meshutil::{
     bbox_from_positions, bbox_of, build_triangles, centroid, diagonal, ray_triangle, Tri,
 };
-use crate::vecmath::{cross, dot, midpoint, sub};
+use crate::vecmath::{cross, dot, length, midpoint, sub};
 use crate::{Entity, Shape, edges};
 use wright_protocol::{Bbox, EntityId, Mesh, Vec3};
 
@@ -230,7 +230,7 @@ fn self_intersections(tris: &[Tri], positions: &[[f64; 3]]) -> (usize, Vec<Vec3>
             }
             let overlaps =
                 (0..3).all(|k| a.lo[k] <= b.hi[k] + tol && b.lo[k] <= a.hi[k] + tol);
-            if !overlaps || a.shares_vertex(b) {
+            if !overlaps {
                 continue;
             }
             if tri_tri_intersect(a, b, tol) {
@@ -278,17 +278,90 @@ fn tri_tri_intersect(a: &Tri, b: &Tri, tol: f64) -> bool {
         return false;
     }
 
-    for edge in edges_of(&a.p) {
-        if segment_triangle(edge.0, edge.1, &b.p) {
-            return true;
+    // Intersect each triangle with the other's plane and compare the two
+    // resulting intervals along the planes' common line. Merely sharing a
+    // vertex (or an edge) meets at a single point/length-zero interval and is
+    // ordinary surface contact; only a positive-length overlap is a crossing.
+    let line = cross(a.n, b.n);
+    let line_len = length(line);
+    if !line_len.is_finite() || line_len <= 1e-15 {
+        return false;
+    }
+    let dir = [line[0] / line_len, line[1] / line_len, line[2] / line_len];
+    let Some((a0, a1)) = triangle_plane_segment(&a.p, b.p[0], b.n, tol) else {
+        return false;
+    };
+    let Some((b0, b1)) = triangle_plane_segment(&b.p, a.p[0], a.n, tol) else {
+        return false;
+    };
+    let (a0s, a1s) = (dot(a0, dir), dot(a1, dir));
+    let (b0s, b1s) = (dot(b0, dir), dot(b1, dir));
+    let (amin, amax) = if a0s <= a1s { (a0s, a1s) } else { (a1s, a0s) };
+    let (bmin, bmax) = if b0s <= b1s { (b0s, b1s) } else { (b1s, b0s) };
+    let overlap = amax.min(bmax) - amin.max(bmin);
+    overlap.is_finite() && overlap > tol
+}
+
+/// The segment where a triangle crosses a plane. Distances within `tol` are
+/// snapped onto the plane so a shared vertex is represented by the exact same
+/// point from both triangles. Returns `None` when the intersection is a single
+/// point (or numerically indistinguishable from one).
+fn triangle_plane_segment(
+    tri: &[[f64; 3]; 3],
+    origin: [f64; 3],
+    normal: [f64; 3],
+    tol: f64,
+) -> Option<([f64; 3], [f64; 3])> {
+    let d = tri.map(|p| {
+        let value = dot(normal, sub(p, origin));
+        if value.abs() <= tol {
+            0.0
+        } else {
+            value
+        }
+    });
+    let mut points: Vec<[f64; 3]> = Vec::with_capacity(4);
+    let mut push = |p: [f64; 3]| {
+        if points
+            .iter()
+            .all(|q| dot(sub(*q, p), sub(*q, p)) > tol * tol)
+        {
+            points.push(p);
+        }
+    };
+    for i in 0..3 {
+        let j = (i + 1) % 3;
+        if d[i] == 0.0 {
+            push(tri[i]);
+        }
+        if (d[i] > 0.0 && d[j] < 0.0) || (d[i] < 0.0 && d[j] > 0.0) {
+            let t = d[i] / (d[i] - d[j]);
+            push([
+                tri[i][0] + (tri[j][0] - tri[i][0]) * t,
+                tri[i][1] + (tri[j][1] - tri[i][1]) * t,
+                tri[i][2] + (tri[j][2] - tri[i][2]) * t,
+            ]);
         }
     }
-    for edge in edges_of(&b.p) {
-        if segment_triangle(edge.0, edge.1, &a.p) {
-            return true;
+    if points.len() < 2 {
+        return None;
+    }
+    // Pick the farthest pair; typically there are exactly two points.
+    let mut best = (points[0], points[1], 0.0);
+    for i in 0..points.len() {
+        for j in i + 1..points.len() {
+            let delta = sub(points[j], points[i]);
+            let dist2 = dot(delta, delta);
+            if dist2 > best.2 {
+                best = (points[i], points[j], dist2);
+            }
         }
     }
-    false
+    if best.2 <= tol * tol {
+        None
+    } else {
+        Some((best.0, best.1))
+    }
 }
 
 fn coplanar_overlap(a: &Tri, b: &Tri, tol: f64) -> bool {
@@ -362,37 +435,6 @@ fn polygon_area(poly: &[[f64; 2]]) -> f64 {
 
 fn cross2(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[1] - a[1] * b[0]
-}
-
-fn edges_of(p: &[[f64; 3]; 3]) -> [([f64; 3], [f64; 3]); 3] {
-    [(p[0], p[1]), (p[1], p[2]), (p[2], p[0])]
-}
-
-/// Moller-Trumbore segment/triangle test. `p0`/`p1` define the segment, so
-/// `t` is clamped to [0, 1].
-fn segment_triangle(p0: [f64; 3], p1: [f64; 3], tri: &[[f64; 3]; 3]) -> bool {
-    let (a, b, c) = (tri[0], tri[1], tri[2]);
-    let d = sub(p1, p0);
-    let e1 = sub(b, a);
-    let e2 = sub(c, a);
-    let h = cross(d, e2);
-    let det = dot(e1, h);
-    if det.abs() < 1e-12 {
-        return false;
-    }
-    let inv = 1.0 / det;
-    let s = sub(p0, a);
-    let u = dot(s, h) * inv;
-    if !(-1e-9..=1.0 + 1e-9).contains(&u) {
-        return false;
-    }
-    let q = cross(s, e1);
-    let v = dot(d, q) * inv;
-    if v < -1e-9 || u + v > 1.0 + 1e-9 {
-        return false;
-    }
-    let t = dot(e2, q) * inv;
-    (-1e-9..=1.0 + 1e-9).contains(&t)
 }
 
 // --- minimum wall ---------------------------------------------------------------
@@ -534,6 +576,83 @@ mod tests {
         );
         assert!(check.self_intersections > 0, "overlap must be detected");
         assert!(!check.self_intersection_points.is_empty());
+    }
+
+    #[test]
+    fn overlapping_triangles_sharing_a_vertex_are_self_intersections() {
+        let mut mesh = Mesh::default();
+        mesh.positions = vec![
+            [0.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [0.0, 3.0, 0.0],
+            [0.5, 0.25, 0.0],
+            [0.25, 0.5, 0.0],
+        ];
+        mesh.indices = vec![0, 1, 2, 0, 3, 4];
+        let check = check_solid(&mesh);
+        assert!(
+            check.self_intersections > 0,
+            "coplanar triangles sharing a vertex with positive overlap must be flagged"
+        );
+
+        // Same topology but merely touching at the shared vertex: ordinary
+        // contact, not a self-intersection.
+        let mut touch = Mesh::default();
+        touch.positions = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+        ];
+        touch.indices = vec![0, 1, 2, 0, 3, 4];
+        let check = check_solid(&touch);
+        assert_eq!(
+            check.self_intersections, 0,
+            "shared-vertex-only contact must not be reported"
+        );
+    }
+
+    #[test]
+    fn a_fan_triangulated_concave_polygon_reports_coplanar_overlaps() {
+        let poly = [
+            [0.0f32, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [3.0, 3.0, 0.0],
+            [2.0, 3.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 3.0, 0.0],
+            [0.0, 3.0, 0.0],
+        ];
+        let mut mesh = Mesh::default();
+        mesh.positions = poly.to_vec();
+        mesh.indices = vec![0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7];
+        let check = check_solid(&mesh);
+        assert!(
+            check.self_intersections > 0,
+            "fan triangles sharing the fan origin overlap in the concave cap"
+        );
+    }
+
+    #[test]
+    fn non_coplanar_triangles_sharing_a_vertex_can_still_cross() {
+        let mut mesh = Mesh::default();
+        mesh.positions = vec![
+            [0.0, 0.0, 0.0],
+            [4.0, 0.0, 0.0],
+            [0.0, 4.0, 0.0],
+            [2.0, 0.5, -1.0],
+            [2.0, 0.5, 1.0],
+        ];
+        // Second triangle (0,3,4) crosses the first along a positive segment
+        // starting at their shared vertex.
+        mesh.indices = vec![0, 1, 2, 0, 3, 4];
+        let check = check_solid(&mesh);
+        assert!(
+            check.self_intersections > 0,
+            "vertex-adjacent crossing triangles must be flagged"
+        );
     }
 
     #[test]

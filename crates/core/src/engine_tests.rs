@@ -5964,6 +5964,101 @@ fn import_mesh_is_a_self_contained_program_step() {
 }
 
 #[test]
+fn concave_obj_prism_imports_exports_and_validates() {
+    let poly = [
+        (0.0, 0.0),
+        (3.0, 0.0),
+        (3.0, 3.0),
+        (2.0, 3.0),
+        (2.0, 1.0),
+        (1.0, 1.0),
+        (1.0, 3.0),
+        (0.0, 3.0),
+    ];
+    let mut obj = String::from("o u_prism\n");
+    for z in [0.0, 1.0] {
+        for (x, y) in poly {
+            obj.push_str(&format!("v {x} {y} {z}\n"));
+        }
+    }
+    // Bottom cap reversed, top cap CCW, then outward side quads.
+    obj.push_str("f 8 7 6 5 4 3 2 1\n");
+    obj.push_str("f 9 10 11 12 13 14 15 16\n");
+    for i in 0..8 {
+        let j = (i + 1) % 8;
+        obj.push_str(&format!("f {} {} {} {}\n", i + 1, j + 1, 9 + j, 9 + i));
+    }
+
+    let (obj_path, obj_s) = temp_file("wright_concave_u_prism.obj");
+    let (stl_path, stl_s) = temp_file("wright_concave_u_prism.stl");
+    std::fs::write(&obj_path, obj).unwrap();
+
+    let mut e = engine();
+    e.execute(Command::ImportMesh {
+        doc: 1,
+        path: obj_s,
+        name: None,
+        scale: None,
+        format: None,
+        smooth_angle_deg: None,
+        color: None,
+    })
+    .unwrap();
+
+    let meshes = scene_meshes(&e);
+    let mut area = 0.0f64;
+    for (_, mesh) in &meshes {
+        for tri in mesh.indices.chunks_exact(3) {
+            let a = mesh.positions[tri[0] as usize];
+            let b = mesh.positions[tri[1] as usize];
+            let c = mesh.positions[tri[2] as usize];
+            let ab = [b[0] as f64 - a[0] as f64, b[1] as f64 - a[1] as f64, b[2] as f64 - a[2] as f64];
+            let ac = [c[0] as f64 - a[0] as f64, c[1] as f64 - a[1] as f64, c[2] as f64 - a[2] as f64];
+            let n = [
+                ab[1] * ac[2] - ab[2] * ac[1],
+                ab[2] * ac[0] - ab[0] * ac[2],
+                ab[0] * ac[1] - ab[1] * ac[0],
+            ];
+            area += 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        }
+    }
+    assert!((area - 30.0).abs() < 1e-4, "expected surface area 30, got {area}");
+
+    match e.execute(Command::ExportStl { doc: 1, path: stl_s, entities: None, config: None }).unwrap() {
+        CommandResult::StlExported { tris, .. } => assert_eq!(tris, 28),
+        r => panic!("unexpected result {r:?}"),
+    }
+    assert!(std::fs::metadata(&stl_path).unwrap().len() > 0);
+
+    match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: None,
+            min_wall_mm: None,
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { ok, solids, warnings, .. } => {
+            assert!(ok, "concave OBJ prism must validate: {warnings:?}");
+            let s = &solids[0];
+            assert!(s.watertight);
+            assert_eq!(s.open_edges, 0);
+            assert_eq!(s.non_manifold_edges, 0);
+            assert_eq!(s.self_intersections, 0);
+            assert!((s.volume - 7.0).abs() < 1e-5, "volume {}", s.volume);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    let _ = std::fs::remove_file(obj_path);
+    let _ = std::fs::remove_file(stl_path);
+}
+
+#[test]
 fn imported_mesh_participates_in_booleans_and_transforms() {
     let (stl_path, stl_s) = temp_file("wright_import_editable.stl");
     let mesh = geo::box_mesh([20.0, 20.0, 10.0]);

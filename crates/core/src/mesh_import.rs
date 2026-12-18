@@ -556,6 +556,347 @@ fn read_f32(bytes: &[u8], at: usize) -> Result<f32> {
 
 // --- OBJ --------------------------------------------------------------------
 
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    cross(a, b)
+}
+
+fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    dot(a, b)
+}
+
+fn len3(a: [f64; 3]) -> f64 {
+    dot3(a, a).sqrt()
+}
+
+/// Deterministic ear-clipping triangulation of one OBJ face. Simple planar
+/// concave polygons are supported; malformed faces (non-planar, self-
+/// intersecting, degenerate) are rejected rather than turned into overlapping
+/// or outside-the-face triangles.
+fn triangulate_face(
+    positions: &[[f64; 3]],
+    corners: &[u32],
+    line_no: usize,
+) -> Result<Vec<[u32; 3]>> {
+    let face_err = |msg: String| {
+        Error::Document(format!("OBJ line {}: {msg}", line_no + 1))
+    };
+    let n = corners.len();
+    if n == 3 {
+        return Ok(vec![[corners[0], corners[1], corners[2]]]);
+    }
+    for i in 0..n {
+        for j in i + 1..n {
+            if corners[i] == corners[j] {
+                return Err(face_err(format!(
+                    "face repeats vertex {} (hint: a face must be a simple polygon)",
+                    corners[i] + 1
+                )));
+            }
+        }
+    }
+
+    let pts: Vec<[f64; 3]> = corners
+        .iter()
+        .map(|&index| positions[index as usize])
+        .collect();
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in &pts {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let mut diag2 = 0.0;
+    for k in 0..3 {
+        let d = hi[k] - lo[k];
+        diag2 += d * d;
+    }
+    let scale = diag2.sqrt();
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(face_err(
+            "face has zero extent and cannot be triangulated safely".into(),
+        ));
+    }
+
+    // Newell's method gives the polygon area vector, robust to concavity.
+    let p0 = pts[0];
+    let mut normal = [0.0; 3];
+    for i in 0..n {
+        let a = sub3(pts[i], p0);
+        let b = sub3(pts[(i + 1) % n], p0);
+        let c = cross3(a, b);
+        for k in 0..3 {
+            normal[k] += c[k];
+        }
+    }
+    let normal_len = len3(normal);
+    if !normal_len.is_finite() || normal_len <= scale * scale * 1e-12 {
+        return Err(face_err(
+            "face is degenerate and cannot be triangulated safely".into(),
+        ));
+    }
+    let unit = [normal[0] / normal_len, normal[1] / normal_len, normal[2] / normal_len];
+
+    let plane_tol = (scale * 1e-5).max(1e-9);
+    for p in &pts {
+        let distance = dot3(sub3(*p, p0), unit);
+        if !distance.is_finite() || distance.abs() > plane_tol {
+            return Err(face_err(
+                "polygon face is not planar (hint: split it into triangles or planar faces)".into(),
+            ));
+        }
+    }
+
+    // Build a right-handed basis so the projected polygon is CCW when the
+    // source winding follows the Newell normal.
+    let reference = if unit[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let u_raw = cross3(reference, unit);
+    let u_len = len3(u_raw);
+    let u = [u_raw[0] / u_len, u_raw[1] / u_len, u_raw[2] / u_len];
+    let v = cross3(unit, u);
+    let pts2: Vec<[f64; 2]> = pts
+        .iter()
+        .map(|p| {
+            let d = sub3(*p, p0);
+            [dot3(d, u), dot3(d, v)]
+        })
+        .collect();
+
+    let signed_area = polygon_area2(&pts2);
+    if !signed_area.is_finite() || signed_area.abs() <= scale * scale * 1e-12 {
+        return Err(face_err(
+            "face is degenerate and cannot be triangulated safely".into(),
+        ));
+    }
+    let flipped = signed_area < 0.0;
+    let mut poly: Vec<usize> = (0..n).collect();
+    if flipped {
+        poly.reverse();
+    }
+
+    let eps_area = (scale * scale * 1e-12).max(1e-18);
+    let point_eps = (scale * 1e-12).max(1e-15);
+    validate_simple_polygon(&pts2, &poly, eps_area, point_eps)
+        .map_err(|msg| face_err(msg))?;
+
+    let mut local_tris: Vec<[usize; 3]> = Vec::with_capacity(n - 2);
+    while poly.len() > 3 {
+        let m = poly.len();
+        let mut selected = None;
+        'ears: for pos in 0..m {
+            let ip = poly[(pos + m - 1) % m];
+            let ic = poly[pos];
+            let inx = poly[(pos + 1) % m];
+            let a = pts2[ip];
+            let b = pts2[ic];
+            let c = pts2[inx];
+            let e1 = [b[0] - a[0], b[1] - a[1]];
+            let e2 = [c[0] - b[0], c[1] - b[1]];
+            let turn = cross2(e1, e2);
+            if turn < -eps_area {
+                continue; // reflex corner
+            }
+            let collinear = turn.abs() <= eps_area;
+            if collinear {
+                // A straight continuation is a degenerate ear; preserve the
+                // collinear vertex's edges with a zero-area triangle. A
+                // reversal (spike) is not a simple polygon.
+                if e1[0] * e2[0] + e1[1] * e2[1] <= 0.0 {
+                    continue;
+                }
+                for &io in &poly {
+                    if io == ip || io == ic || io == inx {
+                        continue;
+                    }
+                    if point_on_segment(pts2[io], a, c, eps_area, point_eps) {
+                        continue 'ears;
+                    }
+                }
+            } else {
+                for &io in &poly {
+                    if io == ip || io == ic || io == inx {
+                        continue;
+                    }
+                    if point_in_triangle(pts2[io], a, b, c, eps_area) {
+                        continue 'ears;
+                    }
+                }
+            }
+            selected = Some((pos, [ip, ic, inx]));
+            break;
+        }
+        let Some((pos, tri)) = selected else {
+            return Err(face_err(
+                "polygon face cannot be triangulated safely (hint: check for \
+                 self-intersections or use triangle faces)"
+                    .into(),
+            ));
+        };
+        local_tris.push(tri);
+        poly.remove(pos);
+    }
+    local_tris.push([poly[0], poly[1], poly[2]]);
+
+    let clipped_area: f64 = local_tris
+        .iter()
+        .map(|t| triangle_area2(pts2[t[0]], pts2[t[1]], pts2[t[2]]))
+        .sum();
+    let area_tol = (signed_area.abs() * 1e-9).max(scale * scale * 1e-12);
+    if !clipped_area.is_finite() || (clipped_area - signed_area.abs()).abs() > area_tol {
+        return Err(face_err(
+            "polygon face triangulation did not preserve its area (hint: check \
+             for self-intersections)"
+                .into(),
+        ));
+    }
+
+    let mut out = Vec::with_capacity(local_tris.len());
+    for t in local_tris {
+        let tri = [corners[t[0]], corners[t[1]], corners[t[2]]];
+        out.push(if flipped {
+            [tri[0], tri[2], tri[1]]
+        } else {
+            tri
+        });
+    }
+    Ok(out)
+}
+
+fn cross2(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+fn polygon_area2(points: &[[f64; 2]]) -> f64 {
+    let mut sum = 0.0;
+    for i in 0..points.len() {
+        let p = points[i];
+        let q = points[(i + 1) % points.len()];
+        sum += p[0] * q[1] - q[0] * p[1];
+    }
+    0.5 * sum
+}
+
+fn triangle_area2(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    0.5 * cross2([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]])
+}
+
+fn point_in_triangle(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2], eps: f64) -> bool {
+    let ab = cross2([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let bc = cross2([c[0] - b[0], c[1] - b[1]], [p[0] - b[0], p[1] - b[1]]);
+    let ca = cross2([a[0] - c[0], a[1] - c[1]], [p[0] - c[0], p[1] - c[1]]);
+    ab >= -eps && bc >= -eps && ca >= -eps
+}
+
+fn point_on_segment(
+    p: [f64; 2],
+    a: [f64; 2],
+    b: [f64; 2],
+    eps_area: f64,
+    eps_point: f64,
+) -> bool {
+    let ab = cross2([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    if ab.abs() > eps_area {
+        return false;
+    }
+    p[0] >= a[0].min(b[0]) - eps_point
+        && p[0] <= a[0].max(b[0]) + eps_point
+        && p[1] >= a[1].min(b[1]) - eps_point
+        && p[1] <= a[1].max(b[1]) + eps_point
+}
+
+fn segments_intersect(
+    a: [f64; 2],
+    b: [f64; 2],
+    c: [f64; 2],
+    d: [f64; 2],
+    eps_area: f64,
+    eps_point: f64,
+) -> bool {
+    let o1 = cross2([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
+    let o2 = cross2([b[0] - a[0], b[1] - a[1]], [d[0] - a[0], d[1] - a[1]]);
+    let o3 = cross2([d[0] - c[0], d[1] - c[1]], [a[0] - c[0], a[1] - c[1]]);
+    let o4 = cross2([d[0] - c[0], d[1] - c[1]], [b[0] - c[0], b[1] - c[1]]);
+    let sign = |v: f64| {
+        if v > eps_area {
+            1
+        } else if v < -eps_area {
+            -1
+        } else {
+            0
+        }
+    };
+    let (s1, s2, s3, s4) = (sign(o1), sign(o2), sign(o3), sign(o4));
+    if s1 * s2 < 0 && s3 * s4 < 0 {
+        return true;
+    }
+    (s1 == 0 && point_on_segment(c, a, b, eps_area, eps_point))
+        || (s2 == 0 && point_on_segment(d, a, b, eps_area, eps_point))
+        || (s3 == 0 && point_on_segment(a, c, d, eps_area, eps_point))
+        || (s4 == 0 && point_on_segment(b, c, d, eps_area, eps_point))
+}
+
+fn validate_simple_polygon(
+    pts: &[[f64; 2]],
+    poly: &[usize],
+    eps_area: f64,
+    eps_point: f64,
+) -> std::result::Result<(), String> {
+    let m = poly.len();
+    for i in 0..m {
+        let a = pts[poly[i]];
+        let b = pts[poly[(i + 1) % m]];
+        let edge = [b[0] - a[0], b[1] - a[1]];
+        if edge[0] * edge[0] + edge[1] * edge[1] <= eps_point * eps_point {
+            return Err("face has a zero-length edge and cannot be triangulated safely".into());
+        }
+    }
+    for i in 0..m {
+        let ai = poly[i];
+        let bi = poly[(i + 1) % m];
+        let a = pts[ai];
+        let b = pts[bi];
+        for j in i + 1..m {
+            if j == i + 1 || (i == 0 && j == m - 1) {
+                continue;
+            }
+            let cj = poly[j];
+            let dj = poly[(j + 1) % m];
+            let c = pts[cj];
+            let d = pts[dj];
+            if segments_intersect(a, b, c, d, eps_area, eps_point) {
+                return Err(
+                    "polygon face is self-intersecting (hint: a face must be a simple polygon)"
+                        .into(),
+                );
+            }
+        }
+    }
+    // Reject spikes where adjacent edges overlap in the reverse direction.
+    for i in 0..m {
+        let prev = pts[poly[(i + m - 1) % m]];
+        let curr = pts[poly[i]];
+        let next = pts[poly[(i + 1) % m]];
+        let e1 = [curr[0] - prev[0], curr[1] - prev[1]];
+        let e2 = [next[0] - curr[0], next[1] - curr[1]];
+        let turn = cross2(e1, e2);
+        if turn.abs() <= eps_area && e1[0] * e2[0] + e1[1] * e2[1] < 0.0 {
+            return Err(
+                "polygon face has a folded edge (hint: a face must be a simple polygon)".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn parse_obj(bytes: &[u8]) -> Result<Parsed> {
     let text = String::from_utf8_lossy(bytes);
     let mut positions: Vec<[f64; 3]> = Vec::new();
@@ -618,11 +959,7 @@ fn parse_obj(bytes: &[u8]) -> Result<Parsed> {
                         line_no + 1
                     )));
                 }
-                // Fan-triangulate polygons (OBJ has no guaranteed convexity,
-                // but fanning is the format's conventional interpretation).
-                for i in 1..corners.len() - 1 {
-                    triangles.push([corners[0], corners[i], corners[i + 1]]);
-                }
+                triangles.extend(triangulate_face(&positions, &corners, line_no)?);
             },
             _ => {},
         }
@@ -1317,6 +1654,71 @@ mod tests {
         assert_eq!(imported.triangles, 4, "two quads fan to two triangles each");
         assert_eq!(imported.vertices, 8);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn obj_concave_polygon_triangulates_without_covering_the_void() {
+        let poly = [
+            (0.0, 0.0),
+            (3.0, 0.0),
+            (3.0, 3.0),
+            (2.0, 3.0),
+            (2.0, 1.0),
+            (1.0, 1.0),
+            (1.0, 3.0),
+            (0.0, 3.0),
+        ];
+        let mut text = String::new();
+        for (x, y) in poly {
+            text.push_str(&format!("v {x} {y} 0\n"));
+        }
+        text.push_str("f 1 2 3 4 5 6 7 8\n");
+        let parsed = parse_obj(text.as_bytes()).unwrap();
+        assert_eq!(parsed.triangles.len(), 6);
+
+        let mut area = 0.0;
+        for t in &parsed.triangles {
+            let a = parsed.positions[t[0] as usize];
+            let b = parsed.positions[t[1] as usize];
+            let c = parsed.positions[t[2] as usize];
+            let ab = [b[0] - a[0], b[1] - a[1]];
+            let ac = [c[0] - a[0], c[1] - a[1]];
+            let signed = 0.5 * (ab[0] * ac[1] - ab[1] * ac[0]);
+            assert!(signed >= 0.0, "winding must follow the source face");
+            area += signed;
+            // The missing notch is x in (1, 2), y in (1, 3): the point
+            // (1.5, 2) must not be covered by any triangle.
+            let p = [1.5, 2.0];
+            let inside = [
+                (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]),
+                (c[0] - b[0]) * (p[1] - b[1]) - (c[1] - b[1]) * (p[0] - b[0]),
+                (a[0] - c[0]) * (p[1] - c[1]) - (a[1] - c[1]) * (p[0] - c[0]),
+            ];
+            assert!(
+                !inside.iter().all(|&v| v >= 0.0),
+                "triangle {t:?} covers the U-shaped void"
+            );
+        }
+        assert!((area - 7.0).abs() < 1e-9, "expected area 7, got {area}");
+    }
+
+    #[test]
+    fn obj_rejects_faces_it_cannot_triangulate_safely() {
+        // Bow-tie (self-intersecting) quad with a non-zero signed area.
+        let bowtie = "v 0 0 0\nv 2 2 0\nv 2 0 0\nv 0 1 0\nf 1 2 3 4\n";
+        let Err(err) = parse_obj(bowtie.as_bytes()) else {
+            panic!("self-intersecting face must be rejected");
+        };
+        let err = err.to_string();
+        assert!(err.contains("self-intersecting"), "{err}");
+
+        // Non-planar quad.
+        let nonplanar = "v 0 0 0\nv 2 0 0\nv 2 2 1\nv 0 2 0\nf 1 2 3 4\n";
+        let Err(err) = parse_obj(nonplanar.as_bytes()) else {
+            panic!("non-planar face must be rejected");
+        };
+        let err = err.to_string();
+        assert!(err.contains("not planar"), "{err}");
     }
 
     #[test]
