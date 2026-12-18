@@ -130,7 +130,8 @@ pub use engine::Engine;
 pub use workspace::Workspace;
 
 pub(crate) use document::{
-    check_bounds, patch_program, read_snapshot, validate_param_meta, world_bbox,
+    check_bounds, patch_program, read_snapshot, refresh_part_program, validate_param_meta,
+    world_bbox,
 };
 pub(crate) use exec::exec;
 pub(crate) use modeling::*;

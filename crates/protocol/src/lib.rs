@@ -687,10 +687,15 @@ pub enum Command {
 
     /// Re-sync an embedded part from a newer source (M28): read a `.wcad`
     /// file or another open document and record a [`Command::ReplacePart`]
-    /// step. Every existing instance of the part is rebuilt in place: member
-    /// entity ids are reused where the member still exists, member transforms
-    /// and per-instance parameter overrides are kept, and connectors stay in
-    /// instance-local coordinates. The assembly remains self-contained.
+    /// step before member-local assembly steps, so later transforms, fillets
+    /// and appearance edits replay on top of the refreshed member. Every
+    /// existing instance of the part is rebuilt in place: member entity ids
+    /// are reused by logical source-member identity (name and occurrence, not
+    /// the numeric source id), member-local edits and per-instance parameter
+    /// overrides are kept, and connectors stay in instance-local coordinates.
+    /// The result reports the source-id mapping (`source_map`) and any
+    /// surviving member entity renumbering. The assembly remains
+    /// self-contained.
     RefreshPart {
         doc: DocId,
         /// The registered part to refresh.
@@ -703,9 +708,13 @@ pub enum Command {
         from: Option<DocId>,
     },
 
-    /// Replace a part definition and rebuild its instances. This is the
-    /// program step `refresh_part` records; agents normally use
-    /// `refresh_part`.
+    /// Replace a part definition and rebuild its instances, matching members
+    /// by logical source identity and returning the source-id mapping. Local
+    /// appearance/placement edits are preserved; local geometry edits are
+    /// rejected with a diagnostic rather than silently discarded. This is the
+    /// low-level program step `refresh_part` records; agents normally use
+    /// `refresh_part`, which also positions the step before member-local
+    /// edits.
     ReplacePart {
         doc: DocId,
         name: String,
@@ -4282,6 +4291,20 @@ pub enum CommandResult {
         members: usize,
         added: Vec<EntityId>,
         removed: Vec<EntityId>,
+        /// Surviving member entity ids whose assembly id changed by logical
+        /// member identity. Matched members keep their ids, so this is
+        /// normally empty; it follows the `renumbered` convention of other
+        /// structural edits.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        renumbered: Vec<IdChange>,
+        /// Part-local source solid ids that moved to a different numeric id
+        /// across the source patch, mapped by logical member identity.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        source_renumbered: Vec<IdChange>,
+        /// Every old part-local source solid id that still exists, mapped to
+        /// its new source id (including identity mappings).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        source_map: Vec<IdChange>,
     },
     /// An exploded view was applied (M28).
     Exploded {

@@ -26,8 +26,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::{
     AssemblyMassProperties, Bbox, BomRow, BooleanOp, CommandResult, DocId, DocumentSnapshot,
-    EntityId, InterferenceHit, InstanceMove, MateKind, MateRef, MaterialSpec, Mesh, Rgba, Scalar,
-    SolidMassProperties, Vec3, DOCUMENT_FORMAT, DOCUMENT_VERSION,
+    EntityId, IdChange, InterferenceHit, InstanceMove, MateKind, MateRef, MaterialSpec, Mesh, Rgba,
+    Scalar, SolidMassProperties, Vec3, DOCUMENT_FORMAT, DOCUMENT_VERSION,
 };
 
 use crate::mat4;
@@ -167,6 +167,20 @@ pub fn register_part(
              use a different name, or delete the existing instances first)"
         )));
     }
+    let part = prepare_part_snapshot(name, snapshot)?;
+    d.parts_mut().insert(name.to_string(), part);
+    Ok(CommandResult::PartDefined {
+        doc,
+        name: name.to_string(),
+        solids: d.parts()[name].solids,
+        parameters: d.parts()[name].parameters,
+    })
+}
+
+/// Validate a part snapshot and build its definition without mutating the
+/// document. Shared by registration, refresh and direct replacement so all
+/// three reject the same malformed inputs with the same diagnostics.
+pub(crate) fn prepare_part_snapshot(name: &str, snapshot: DocumentSnapshot) -> Result<Part> {
     if snapshot.format != DOCUMENT_FORMAT {
         return Err(Error::Invalid(format!(
             "part '{name}' is not a wright document (format: '{}')",
@@ -180,15 +194,15 @@ pub fn register_part(
             snapshot.version
         )));
     }
+    part_definition(name, snapshot)
+}
 
-    let part = part_definition(name, snapshot)?;
-    d.parts_mut().insert(name.to_string(), part);
-    Ok(CommandResult::PartDefined {
-        doc,
-        name: name.to_string(),
-        solids: d.parts()[name].solids,
-        parameters: d.parts()[name].parameters,
-    })
+pub(crate) fn unknown_part_error(d: &Document, name: &str) -> Error {
+    let valid: Vec<&str> = d.parts().keys().map(String::as_str).collect();
+    Error::Invalid(format!(
+        "no part '{name}' to refresh (defined: {})",
+        if valid.is_empty() { "none".to_string() } else { valid.join(", ") }
+    ))
 }
 
 /// Replay a part snapshot once and build its definition.
@@ -216,6 +230,79 @@ fn part_definition(name: &str, snapshot: DocumentSnapshot) -> Result<Part> {
         parameters: snapshot.parameters.len(),
         snapshot,
     })
+}
+
+/// Logical identity of one printable source solid inside a part: its name
+/// plus its occurrence among solids with that name. Numeric source entity ids
+/// move when a source edit inserts or removes a feature, so they are not
+/// identities; the name stays attached to the feature the user modeled.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct MemberIdentity {
+    name: String,
+    occurrence: usize,
+}
+
+fn member_identities(base: &Document) -> BTreeMap<EntityId, MemberIdentity> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut out = BTreeMap::new();
+    for (id, entity) in base.entities() {
+        if matches!(entity.shape, Shape::Sketch { .. }) {
+            continue;
+        }
+        let slot = counts.entry(entity.name.clone()).or_insert(0);
+        let identity = MemberIdentity {
+            name: entity.name.clone(),
+            occurrence: *slot,
+        };
+        *slot += 1;
+        out.insert(*id, identity);
+    }
+    out
+}
+
+/// Map old source solid ids to new source solid ids by logical identity.
+fn source_member_mapping(old: &Document, new: &Document) -> BTreeMap<EntityId, EntityId> {
+    let old_ids = member_identities(old);
+    let new_by_identity: BTreeMap<MemberIdentity, EntityId> = member_identities(new)
+        .into_iter()
+        .map(|(id, identity)| (identity, id))
+        .collect();
+    old_ids
+        .into_iter()
+        .filter_map(|(old_source, identity)| {
+            new_by_identity
+                .get(&identity)
+                .map(|new_source| (old_source, *new_source))
+        })
+        .collect()
+}
+
+/// Source-id mapping report for replacing `old` with `new`: every matched
+/// old source id in `source_map` and only the moved ones in
+/// `source_renumbered`.
+pub(crate) fn part_source_mapping(
+    old: &Part,
+    new: &Part,
+) -> Result<(Vec<IdChange>, Vec<IdChange>)> {
+    let empty = BTreeMap::new();
+    let old_base = build_part(old, &empty)?;
+    let new_base = build_part(new, &empty)?;
+    let mapping = source_member_mapping(&old_base, &new_base);
+    let mut source_map = Vec::new();
+    let mut source_renumbered = Vec::new();
+    for (from, to) in mapping {
+        let name = old_base
+            .entities()
+            .get(&from)
+            .map(|e| e.name.clone())
+            .unwrap_or_default();
+        let change = IdChange { from, to, name };
+        if from != to {
+            source_renumbered.push(change.clone());
+        }
+        source_map.push(change);
+    }
+    Ok((source_map, source_renumbered))
 }
 
 /// Replay a part with overrides into a private document.
@@ -380,7 +467,7 @@ pub fn add_instance(
             local_scale: ls,
         };
         let id = d.next_entity();
-        let key = rebuild::part_member_key(&part.name, source, &overrides);
+        let key = rebuild::part_member_key(&part.name, &part.snapshot, source, &overrides);
         let (t, r, s) = combine(&instance, &member);
         let entity = crate::Entity {
             id,
@@ -734,35 +821,34 @@ pub fn explode(
 }
 
 /// Re-sync an embedded part from a newer snapshot, rebuilding every instance
-/// in place. Member entity ids are reused by source solid so downstream steps
-/// keep addressing the same member.
+/// in place. Member entity ids are reused by logical source identity (the
+/// source member's name and occurrence), not by numeric source id, so a
+/// structural source edit cannot silently transfer an assembly entity or a
+/// downstream reference to a different solid.
+///
+/// Member-local appearance/placement edits already on the entity are kept;
+/// member-local *geometry* edits (fillet/chamfer/etc.) are rejected with a
+/// diagnostic instead of being silently discarded. `refresh_part` positions
+/// the refresh before member-local program steps, so those steps replay on
+/// top of the refreshed member.
 pub fn replace_part(
     d: &mut Document,
     doc: DocId,
     name: &str,
     snapshot: DocumentSnapshot,
 ) -> Result<CommandResult> {
-    if !d.parts().contains_key(name) {
-        let valid: Vec<&str> = d.parts().keys().map(String::as_str).collect();
-        return Err(Error::Invalid(format!(
-            "no part '{name}' to refresh (defined: {})",
-            if valid.is_empty() { "none".to_string() } else { valid.join(", ") }
-        )));
-    }
-    if snapshot.format != DOCUMENT_FORMAT {
-        return Err(Error::Invalid(format!(
-            "part '{name}' is not a wright document (format: '{}')",
-            snapshot.format
-        )));
-    }
-    if snapshot.version > DOCUMENT_VERSION {
-        return Err(Error::Invalid(format!(
-            "part '{name}' is version {} but this build reads up to {DOCUMENT_VERSION} \
-             (hint: upgrade the server)",
-            snapshot.version
-        )));
-    }
-    let part = part_definition(name, snapshot)?;
+    let old_part = d
+        .parts()
+        .get(name)
+        .cloned()
+        .ok_or_else(|| unknown_part_error(d, name))?;
+    let part = prepare_part_snapshot(name, snapshot)?;
+
+    // Report the logical source-id remapping for the part definition itself
+    // (this is independent of any one instance's parameter overrides for the
+    // ordinary case; instance parameters are matched below per instance).
+    let (source_map, source_renumbered) = part_source_mapping(&old_part, &part)?;
+
     d.parts_mut().insert(name.to_string(), part.clone());
 
     let instance_ids: Vec<u64> = d
@@ -776,37 +862,122 @@ pub fn replace_part(
     let mut members_total = 0usize;
     for instance_id in &instance_ids {
         let mut inst = d.instances().get(instance_id).cloned().expect("instance exists");
+        let old_base = build_part(&old_part, &inst.parameters)?;
+        let old_identities = member_identities(&old_base);
         let base = build_part(&part, &inst.parameters)?;
-        let new_members: Vec<(EntityId, Vec3, Vec3, Vec3, String, Rgba, Mesh, Option<MaterialSpec>)> =
-            base.entities()
-                .values()
-                .filter(|e| !matches!(e.shape, Shape::Sketch { .. }))
-                .map(|e| {
-                    (
-                        e.id,
-                        e.translation,
-                        e.rotation_deg,
-                        e.scale,
-                        e.name.clone(),
-                        e.color,
-                        e.mesh.clone(),
-                        base.materials().get(&e.id).cloned(),
-                    )
-                })
-                .collect();
+        let new_identities = member_identities(&base);
+        let new_members: Vec<(
+            EntityId,
+            MemberIdentity,
+            Vec3,
+            Vec3,
+            Vec3,
+            String,
+            Rgba,
+            Mesh,
+            Option<MaterialSpec>,
+        )> = base
+            .entities()
+            .values()
+            .filter(|e| !matches!(e.shape, Shape::Sketch { .. }))
+            .map(|e| {
+                (
+                    e.id,
+                    new_identities
+                        .get(&e.id)
+                        .cloned()
+                        .expect("every solid has an identity"),
+                    e.translation,
+                    e.rotation_deg,
+                    e.scale,
+                    e.name.clone(),
+                    e.color,
+                    e.mesh.clone(),
+                    base.materials().get(&e.id).cloned(),
+                )
+            })
+            .collect();
 
-        // Reuse entity ids by source solid; the rest are removed.
-        let mut pool: BTreeMap<EntityId, Member> =
-            inst.members.iter().map(|m| (m.source, *m)).collect();
+        // Reuse entity ids by logical source identity; unmatched old members
+        // are removed and unmatched new source solids are added.
+        let mut pool: BTreeMap<MemberIdentity, Member> = BTreeMap::new();
+        for member in &inst.members {
+            if let Some(identity) = old_identities.get(&member.source) {
+                pool.insert(identity.clone(), *member);
+            }
+        }
         let mut members = Vec::with_capacity(new_members.len());
-        for (source, lt, lr, ls, member_name, part_color, mesh, part_material) in new_members {
-            let member = match pool.remove(&source) {
-                Some(existing) => Member {
-                    source,
-                    local_translation: lt,
-                    local_rotation_deg: lr,
-                    local_scale: ls,
-                    entity: existing.entity,
+        for (
+            source,
+            identity,
+            lt,
+            lr,
+            ls,
+            member_name,
+            part_color,
+            mesh,
+            part_material,
+        ) in new_members
+        {
+            let old_source_entity = old_base
+                .entities()
+                .iter()
+                .find(|(_, e)| !matches!(e.shape, Shape::Sketch { .. }) && {
+                    old_identities.get(&e.id) == Some(&identity)
+                })
+                .map(|(_, e)| e);
+            let mut preserved_placement = None;
+            let mut preserved_color = None;
+            let mut preserved_material = None;
+            let member = match pool.remove(&identity) {
+                Some(existing) => {
+                    let old_placement = combine(&inst, &existing);
+                    if let Some(current) = d.entities().get(&existing.entity).cloned() {
+                        let old_key = rebuild::part_member_key(
+                            &old_part.name,
+                            &old_part.snapshot,
+                            existing.source,
+                            &inst.parameters,
+                        );
+                        if current.geom_key != old_key {
+                            return Err(Error::Invalid(format!(
+                                "member entity {} ('{}') has local geometry edits that \
+                                 replace_part would discard (hint: use refresh_part, which \
+                                 re-inserts the refresh before member-local steps, or remove \
+                                 the edit before calling replace_part)",
+                                current.id, current.name
+                            )));
+                        }
+                        if current.translation != old_placement.0
+                            || current.rotation_deg != old_placement.1
+                            || current.scale != old_placement.2
+                        {
+                            preserved_placement =
+                                Some((current.translation, current.rotation_deg, current.scale));
+                        }
+                        let expected_color = inst.color.unwrap_or(
+                            old_source_entity
+                                .map(|e| e.color)
+                                .unwrap_or([0.7, 0.72, 0.75, 1.0]),
+                        );
+                        if current.color != expected_color {
+                            preserved_color = Some(current.color);
+                        }
+                        let expected_material = inst.material.clone().or_else(|| {
+                            old_base.materials().get(&existing.source).cloned()
+                        });
+                        let current_material = d.materials().get(&existing.entity).cloned();
+                        if current_material != expected_material {
+                            preserved_material = Some(current_material);
+                        }
+                    }
+                    Member {
+                        source,
+                        local_translation: lt,
+                        local_rotation_deg: lr,
+                        local_scale: ls,
+                        entity: existing.entity,
+                    }
                 },
                 None => {
                     let id = d.next_entity();
@@ -820,8 +991,8 @@ pub fn replace_part(
                     }
                 },
             };
-            let (t, r, s) = combine(&inst, &member);
-            let key = rebuild::part_member_key(&part.name, source, &inst.parameters);
+            let (t, r, s) = preserved_placement.unwrap_or_else(|| combine(&inst, &member));
+            let key = rebuild::part_member_key(&part.name, &part.snapshot, source, &inst.parameters);
             let entity = crate::Entity {
                 id: member.entity,
                 name: format!("{}.{}", inst.name, member_name),
@@ -833,11 +1004,13 @@ pub fn replace_part(
                 translation: t,
                 rotation_deg: r,
                 scale: s,
-                color: inst.color.unwrap_or(part_color),
+                color: preserved_color.unwrap_or(inst.color.unwrap_or(part_color)),
                 geom_key: key,
             };
             d.entities_mut().insert(member.entity, entity);
-            match inst.material.clone().or(part_material) {
+            let material = preserved_material
+                .unwrap_or_else(|| inst.material.clone().or(part_material));
+            match material {
                 Some(spec) => {
                     d.materials_mut().insert(member.entity, spec);
                 },
@@ -864,6 +1037,10 @@ pub fn replace_part(
         members: members_total,
         added,
         removed,
+        // Surviving members keep their assembly entity id by logical identity.
+        renumbered: Vec::new(),
+        source_renumbered,
+        source_map,
     })
 }
 
@@ -1207,7 +1384,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use wright_protocol::{Bbox, Command, EntitySnapshot, SVec3};
+    use wright_protocol::{Bbox, Command, EntitySnapshot, ProgramOp, SVec3};
 
     use crate::Engine;
 
@@ -2546,6 +2723,309 @@ mod tests {
         };
         assert!((bbox_of(&mut e, reopened, "one.body").max[0] - 15.0).abs() < 1e-4);
         let _ = std::fs::remove_file(path);
+    }
+
+    fn scene_bits(e: &Engine, doc: DocId) -> String {
+        let d = e.doc_for_test(doc);
+        let entities: Vec<_> = d.entities().values().map(|entity| entity.snapshot()).collect();
+        serde_json::to_string(&entities).unwrap()
+    }
+
+    fn cold_replay_asm(e: &mut Engine, doc: DocId) {
+        let d = e.doc_mut(doc).unwrap();
+        d.cache.clear();
+        d.replay().unwrap();
+    }
+
+    #[test]
+    fn replacing_add_part_invalidates_downstream_member_cache() {
+        let mut e = Engine::new();
+        let part = create(&mut e, "changing part");
+        e.execute(Command::SetParameter {
+            doc: part,
+            name: "w".into(),
+            value: num(10.0),
+            description: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
+        })
+        .unwrap();
+        e.execute(Command::AddBox {
+            doc: part,
+            name: "body".into(),
+            center: vec3([0.0, 0.0, 0.0]),
+            size: [Scalar::Expression("w".into()), num(10.0), num(10.0)],
+            color: None,
+        })
+        .unwrap();
+        let asm = create(&mut e, "cache assembly");
+        import_from(&mut e, asm, part, "block");
+        add_instance(&mut e, asm, "block", "one", [0.0, 0.0, 0.0], &[]);
+        let member = scene(&mut e, asm)[0].id;
+        let cutter = box_part(&mut e, asm, [0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
+        let fused = match e
+            .execute(Command::Boolean {
+                doc: asm,
+                op: BooleanOp::Union,
+                entities: vec![member, cutter],
+                name: None,
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::EntityCreated { entity, .. } => entity,
+            r => panic!("unexpected {r:?}"),
+        };
+        assert!((scene(&mut e, asm).iter().find(|s| s.id == fused).unwrap().world_bbox.max[0] - 5.0).abs() < 1e-4);
+
+        // Change the embedded part's saved knob value and replace its add_part
+        // step with the new snapshot.
+        e.execute(Command::SetParameter {
+            doc: part,
+            name: "w".into(),
+            value: num(30.0),
+            description: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
+        })
+        .unwrap();
+        let snapshot = e.doc_for_test(part).snapshot(None);
+        e.execute(Command::PatchProgram {
+            doc: asm,
+            ops: vec![ProgramOp::Replace {
+                at: 0,
+                command: Command::AddPart {
+                    doc: asm,
+                    name: "block".into(),
+                    part: snapshot,
+                },
+            }],
+            dry_run: false,
+        })
+        .unwrap();
+
+        let snap_bits = scene_bits(&e, asm);
+        let snapshots = scene(&mut e, asm);
+        let member_box = snapshots.iter().find(|s| s.id == member).unwrap();
+        let fused_box = snapshots.iter().find(|s| s.id == fused).unwrap();
+        assert!((member_box.world_bbox.max[0] - 15.0).abs() < 1e-4, "{member_box:?}");
+        assert!((fused_box.world_bbox.max[0] - 15.0).abs() < 1e-4, "{fused_box:?}");
+
+        cold_replay_asm(&mut e, asm);
+        assert_eq!(scene_bits(&e, asm), snap_bits, "warm replay must match cold replay");
+    }
+
+    #[test]
+    fn refresh_part_preserves_member_local_edits() {
+        let mut e = Engine::new();
+        let part = create(&mut e, "edited part");
+        box_part(&mut e, part, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let asm = create(&mut e, "edited assembly");
+        import_from(&mut e, asm, part, "cube");
+        add_instance(&mut e, asm, "cube", "one", [0.0, 0.0, 0.0], &[]);
+        let member = scene(&mut e, asm)[0].id;
+
+        e.execute(Command::Transform {
+            doc: asm,
+            entity: member,
+            translation: Some(vec3([100.0, 0.0, 0.0])),
+            rotation_deg: None,
+            scale: None,
+        })
+        .unwrap();
+        e.execute(Command::Fillet {
+            doc: asm,
+            entity: member,
+            radius: num(1.0),
+            radius_end: None,
+            extent: None,
+            edges: None,
+            min_angle_deg: None,
+        })
+        .unwrap();
+        let before = scene(&mut e, asm)
+            .into_iter()
+            .find(|s| s.id == member)
+            .unwrap();
+        assert_eq!(before.translation, [100.0, 0.0, 0.0]);
+        assert!(before.mesh.indices.len() / 3 > 12);
+
+        e.execute(Command::RefreshPart {
+            doc: asm,
+            name: "cube".into(),
+            path: None,
+            from: Some(part),
+        })
+        .unwrap();
+        let after = scene(&mut e, asm)
+            .into_iter()
+            .find(|s| s.id == member)
+            .unwrap();
+        assert_eq!(after.translation, [100.0, 0.0, 0.0], "transform edit survives refresh");
+        assert_eq!(
+            after.mesh.indices.len(),
+            before.mesh.indices.len(),
+            "fillet edit survives refresh"
+        );
+        assert_eq!(scene_bits(&e, asm), {
+            let snap = scene_bits(&e, asm);
+            cold_replay_asm(&mut e, asm);
+            assert_eq!(scene_bits(&e, asm), snap, "refresh replay must match cold replay");
+            snap
+        });
+    }
+
+    #[test]
+    fn refresh_part_maps_logical_members_across_source_insert() {
+        let mut e = Engine::new();
+        let part = create(&mut e, "two solids");
+        e.execute(Command::AddBox {
+            doc: part,
+            name: "A".into(),
+            center: vec3([-20.0, 0.0, 0.0]),
+            size: vec3([10.0, 10.0, 10.0]),
+            color: None,
+        })
+        .unwrap();
+        e.execute(Command::AddBox {
+            doc: part,
+            name: "B".into(),
+            center: vec3([20.0, 0.0, 0.0]),
+            size: vec3([10.0, 10.0, 10.0]),
+            color: None,
+        })
+        .unwrap();
+        let asm = create(&mut e, "logical assembly");
+        import_from(&mut e, asm, part, "pair");
+        add_instance(&mut e, asm, "pair", "one", [0.0, 0.0, 0.0], &[]);
+        let initial = scene(&mut e, asm);
+        let a_id = initial.iter().find(|s| s.name == "one.A").unwrap().id;
+        let b_id = initial.iter().find(|s| s.name == "one.B").unwrap().id;
+        // An assembly step targeting B must stay attached to B after a source
+        // insert renumbers the part-local source solids.
+        e.execute(Command::Transform {
+            doc: asm,
+            entity: b_id,
+            translation: Some(vec3([20.0, 0.0, 50.0])),
+            rotation_deg: None,
+            scale: None,
+        })
+        .unwrap();
+
+        e.execute(Command::PatchProgram {
+            doc: part,
+            ops: vec![ProgramOp::Insert {
+                at: 0,
+                command: Command::AddBox {
+                    doc: part,
+                    name: "intruder".into(),
+                    center: vec3([0.0, 0.0, 0.0]),
+                    size: vec3([2.0, 2.0, 2.0]),
+                    color: None,
+                },
+            }],
+            dry_run: false,
+        })
+        .unwrap();
+        let result = e
+            .execute(Command::RefreshPart {
+                doc: asm,
+                name: "pair".into(),
+                path: None,
+                from: Some(part),
+            })
+            .unwrap();
+        match result {
+            CommandResult::PartRefreshed {
+                source_map,
+                source_renumbered,
+                added,
+                ..
+            } => {
+                let mapped: Vec<_> = source_map.iter().map(|c| (c.from, c.to, c.name.as_str())).collect();
+                assert!(mapped.contains(&(1, 2, "A")), "{mapped:?}");
+                assert!(mapped.contains(&(2, 3, "B")), "{mapped:?}");
+                let moved: Vec<_> = source_renumbered.iter().map(|c| (c.from, c.to)).collect();
+                assert!(moved.contains(&(1, 2)) && moved.contains(&(2, 3)), "{moved:?}");
+                assert_eq!(added.len(), 1);
+            },
+            r => panic!("unexpected {r:?}"),
+        }
+        let after = scene(&mut e, asm);
+        let names: BTreeMap<EntityId, String> =
+            after.iter().map(|s| (s.id, s.name.clone())).collect();
+        assert_eq!(names.get(&a_id).map(String::as_str), Some("one.A"));
+        assert_eq!(names.get(&b_id).map(String::as_str), Some("one.B"));
+        assert!(after.iter().any(|s| s.name == "one.intruder"));
+        let b = after.iter().find(|s| s.id == b_id).unwrap();
+        assert_eq!(b.translation, [20.0, 0.0, 50.0], "downstream edit still targets B");
+        let a = after.iter().find(|s| s.id == a_id).unwrap();
+        assert!((a.world_bbox.max[0] + 15.0).abs() < 1e-4, "{a:?}");
+
+        let snap = scene_bits(&e, asm);
+        cold_replay_asm(&mut e, asm);
+        assert_eq!(scene_bits(&e, asm), snap);
+    }
+
+    #[test]
+    fn refresh_part_rejects_dropping_a_referenced_member() {
+        let mut e = Engine::new();
+        let part = create(&mut e, "pair remove");
+        box_part(&mut e, part, [-20.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        e.execute(Command::AddBox {
+            doc: part,
+            name: "B".into(),
+            center: vec3([20.0, 0.0, 0.0]),
+            size: vec3([10.0, 10.0, 10.0]),
+            color: None,
+        })
+        .unwrap();
+        let asm = create(&mut e, "remove assembly");
+        import_from(&mut e, asm, part, "pair");
+        add_instance(&mut e, asm, "pair", "one", [0.0, 0.0, 0.0], &[]);
+        let b_id = scene(&mut e, asm)
+            .into_iter()
+            .find(|s| s.name == "one.B")
+            .unwrap()
+            .id;
+        e.execute(Command::Transform {
+            doc: asm,
+            entity: b_id,
+            translation: Some(vec3([20.0, 0.0, 50.0])),
+            rotation_deg: None,
+            scale: None,
+        })
+        .unwrap();
+
+        // Removing B from the source makes the existing transform dangle; the
+        // refresh must fail instead of silently retargeting entity B to A.
+        e.execute(Command::PatchProgram {
+            doc: part,
+            ops: vec![ProgramOp::Remove { at: 1 }],
+            dry_run: false,
+        })
+        .unwrap();
+        let before = scene_bits(&e, asm);
+        let err = e
+            .execute(Command::RefreshPart {
+                doc: asm,
+                name: "pair".into(),
+                path: None,
+                from: Some(part),
+            })
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("cannot refresh part 'pair'")
+                && err.to_string().contains("no entity 2"),
+            "{err}"
+        );
+        assert_eq!(scene_bits(&e, asm), before, "failed refresh must roll back");
     }
 
     #[test]

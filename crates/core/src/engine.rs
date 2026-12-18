@@ -16,7 +16,8 @@ use crate::{
     append_modeling, arrange_plans, assembly, assembly_solve, check_bounds,
     collect_drawing, compare, diff_documents, drawing_sheet, dxf, execute_modeling,
     ensure_solid, expr, finish_curve_import, fmt_num, import2d, measure, mesh_import,
-    patch_program, pick, primitives, print, read_snapshot, reference_checks, refs, render, resolve_work_plane,
+    patch_program, pick, primitives, print, read_snapshot, reference_checks, refresh_part_program,
+    refs, render, resolve_work_plane,
     selected_solids, sketch_validation, solid_validation, step, stl,
     suggest_for_entity, svg, threemf, transform_mesh,
     union_bbox, validate_param_meta, validate_positive, validate_print_angle, validation_totals,
@@ -327,11 +328,8 @@ impl Engine {
                         ))
                     },
                 };
-                self.execute(Command::ReplacePart {
-                    doc: *doc,
-                    name: name.clone(),
-                    part: snapshot,
-                })
+                let d = self.doc_mut(*doc)?;
+                refresh_part_program(d, name, snapshot)
             },
 
             // --- modeling: record into the program, then execute --------

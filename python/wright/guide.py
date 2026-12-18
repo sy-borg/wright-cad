@@ -348,7 +348,8 @@ Reuse whole parts instead of copying geometry:
   import_part{doc,path?|from?:doc_id}   register a .wcad file or a snapshot of
                                         an open document; nothing is placed yet
   refresh_part{doc,name,path?|from?:id} adopt a changed part; instances rebuild
-                                        in place and keep ids/placement/connectors
+                                        in place before member-local steps, keeping
+                                        logical member ids, edits/placement/connectors
   add_instance{doc,part,name,translation?,rotation_deg?,scale?,parameters?,
                color?,material?}
                                         place it; members become

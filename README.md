@@ -710,10 +710,19 @@ from the registration pose.
 
 A part is a snapshot, not a live link, but `refresh_part` makes adopting a
 changed design explicit: it reads a new `.wcad` or open document and rebuilds
-every existing instance in place, reusing member entity ids by source solid and
-keeping placements, parameter overrides, connectors and appearance overrides.
-The refreshed snapshot is recorded in the assembly program, so the assembly
-stays self-contained and replays without the source.
+every existing instance in place. The recorded `replace_part` step is placed
+before member-local assembly steps, so transforms, fillets, colors and other
+member edits replay on top of the refreshed geometry instead of being
+discarded. Members are matched by logical source identity (the source solid's
+name, not its numeric id), keeping member entity ids and downstream references
+attached to the same solid across source inserts/removals; the result reports
+`source_map` and `source_renumbered`, and a removed member still referenced by
+a later step rejects the refresh instead of retargeting it. Placements,
+parameter overrides, connectors and appearance overrides are kept. The
+refreshed snapshot is recorded in the assembly program, so the assembly stays
+self-contained and replays without the source. Member geometry is keyed by the
+embedded part definition's content, so replacing a part invalidates cached
+downstream booleans and exports on warm replay exactly like a cold replay.
 
 `set_instance_appearance` (or `color`/`material` on `add_instance`) finishes one
 instance: a display color and/or a print material applied to all its members,

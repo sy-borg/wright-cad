@@ -1491,6 +1491,146 @@ pub(crate) fn patch_program(d: &mut Document, ops: &[ProgramOp], dry_run: bool) 
     }
 }
 
+/// `refresh_part` body: install a new embedded part snapshot and replay with
+/// the `replace_part` step positioned immediately after the part's first
+/// instance (or `add_part` when nothing is placed yet), before every
+/// member-local edit. That way `transform`, `fillet`, `set_color` and other
+/// later steps re-apply to the refreshed member instead of being overwritten
+/// by a refresh recorded at the end of the program. Existing `replace_part`
+/// steps for the same part are replaced rather than stacked.
+pub(crate) fn refresh_part_program(
+    d: &mut Document,
+    name: &str,
+    snapshot: DocumentSnapshot,
+) -> Result<CommandResult> {
+    if !d.state.parts.contains_key(name) {
+        return Err(assembly::unknown_part_error(d, name));
+    }
+    let old_part = d.state.parts.get(name).cloned().expect("checked above");
+    let new_part = assembly::prepare_part_snapshot(name, snapshot.clone())?;
+    let (source_map, source_renumbered) =
+        assembly::part_source_mapping(&old_part, &new_part)?;
+
+    let old_members: BTreeSet<EntityId> = d
+        .state
+        .instances
+        .values()
+        .filter(|inst| inst.part == name)
+        .flat_map(|inst| inst.members.iter().map(|m| m.entity))
+        .collect();
+
+    let mut entries: Vec<(Command, Option<usize>, bool)> = d
+        .state
+        .program
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(step, command)| {
+            (command, Some(step), d.state.suppressed.contains(&step))
+        })
+        .collect();
+    entries.retain(|(command, _, _)| {
+        !matches!(command, Command::ReplacePart { name: part, .. } if part == name)
+    });
+    let insert_at = entries
+        .iter()
+        .position(|(command, _, _)| {
+            matches!(command, Command::AddInstance { part, .. } if part == name)
+        })
+        .map(|index| index + 1)
+        .or_else(|| {
+            entries
+                .iter()
+                .position(|(command, _, _)| {
+                    matches!(command, Command::AddPart { name: part, .. } if part == name)
+                })
+                .map(|index| index + 1)
+        })
+        .unwrap_or(entries.len());
+    entries.insert(
+        insert_at,
+        (
+            Command::ReplacePart {
+                doc: d.id,
+                name: name.to_string(),
+                part: snapshot,
+            },
+            None,
+            false,
+        ),
+    );
+
+    let old_to_new: BTreeMap<usize, usize> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(new, (_, origin, _))| origin.map(|old| (old, new)))
+        .collect();
+    let remap = |set: &BTreeSet<usize>| -> BTreeSet<usize> {
+        set.iter()
+            .filter_map(|old| old_to_new.get(old).copied())
+            .collect()
+    };
+    let base_suppressed = remap(&d.state.base_suppressed);
+    let config_suppressed: BTreeMap<String, BTreeSet<usize>> = d
+        .state
+        .configs
+        .iter()
+        .map(|(config, value)| (config.clone(), remap(&value.suppressed)))
+        .collect();
+
+    let plan = ReplayPlan {
+        program: entries.iter().map(|(command, _, _)| command.clone()).collect(),
+        origins: entries.iter().map(|(_, origin, _)| *origin).collect(),
+        suppressed: entries.iter().map(|(_, _, suppressed)| *suppressed).collect(),
+    };
+    d.checkpoint();
+    match d.replay_plan(plan) {
+        Ok(_report) => {
+            d.state.base_suppressed = base_suppressed;
+            for (config_name, suppressed) in config_suppressed {
+                if let Some(config) = d.state.configs.get_mut(&config_name) {
+                    config.suppressed = suppressed;
+                }
+            }
+            bind_missing_expectations(d);
+            let instances: Vec<_> = d
+                .state
+                .instances
+                .values()
+                .filter(|inst| inst.part == name)
+                .collect();
+            let instance_count = instances.len();
+            let new_members: BTreeSet<EntityId> = instances
+                .iter()
+                .flat_map(|inst| inst.members.iter().map(|m| m.entity))
+                .collect();
+            let added: Vec<EntityId> =
+                new_members.difference(&old_members).copied().collect();
+            let removed: Vec<EntityId> =
+                old_members.difference(&new_members).copied().collect();
+            Ok(CommandResult::PartRefreshed {
+                doc: d.id,
+                name: name.to_string(),
+                instances: instance_count,
+                members: new_members.len(),
+                added,
+                removed,
+                renumbered: Vec::new(),
+                source_renumbered,
+                source_map,
+            })
+        },
+        Err(e) => {
+            d.rollback();
+            Err(Error::Invalid(format!(
+                "cannot refresh part '{name}': {e} (hint: a member used by a later step was \
+                 removed or renamed by the source patch; keep that member, or update/remove \
+                 the dependent step first)"
+            )))
+        },
+    }
+}
+
 /// Read and check a `.wcad` file without opening it into the engine.
 pub(crate) fn read_snapshot(path: &str) -> Result<DocumentSnapshot> {
     let text = std::fs::read_to_string(path).map_err(|e| {

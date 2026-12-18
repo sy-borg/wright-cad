@@ -473,7 +473,7 @@ covered by an existing test.
 ## Remediation checklist
 
 - [x] **1:** Concave OBJ triangulation and vertex-adjacent overlap validation.
-- [ ] **2:** Assembly cache identity, refresh edit preservation, and stable member identity.
+- [x] **2:** Assembly cache identity, refresh edit preservation, and stable member identity.
 - [ ] **3:** Datum/suppression replay invariants and finite/representable export geometry.
 - [ ] **4:** Workspace write containment and safe session temporary files.
 - [ ] **5:** Expression, tessellation, 3MF, and TCP resource bounds.

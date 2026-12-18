@@ -604,19 +604,35 @@ pub fn thread_key(spec: &crate::thread::ThreadSpec) -> GeomKey {
     h.finish()
 }
 
-/// One member solid of a placed part. Pairs with `Command::AddInstance`: the
-/// part definition is embedded in the program and part names are unique per
-/// document, so the part name plus the source entity identifies the recipe and
-/// the resolved overrides decide the member's local geometry. Instance
+/// One member solid of a placed part. Pairs with `Command::AddInstance` and
+/// `Command::ReplacePart`: the part name, the source entity and the resolved
+/// overrides decide the member's local geometry, but so does the embedded part
+/// definition itself (program, parameters, configurations and datums). Hashing
+/// the definition content is what invalidates a member and every downstream
+/// consumer when `add_part`/`replace_part` embeds a changed snapshot. Instance
 /// placement is intentionally absent — the entity transform carries it.
 pub fn part_member_key(
     part: &str,
+    snapshot: &wright_protocol::DocumentSnapshot,
     source: wright_protocol::EntityId,
     overrides: &std::collections::BTreeMap<String, f64>,
 ) -> GeomKey {
     let mut h = start("part_member");
     h.str(part);
     h.u64(source);
+
+    // Hash the geometry-relevant recipe. The authoring source is provenance
+    // only and never replayed, and the document name is presentation; both
+    // stay out so editing them does not invalidate warm geometry. Normalize
+    // the embedded program to doc 1 just like a saved snapshot.
+    let mut identity = snapshot.clone();
+    identity.name.clear();
+    identity.source = None;
+    for command in &mut identity.program {
+        command.set_doc(1);
+    }
+    h.str(&serde_json::to_string(&identity).expect("part snapshot serializes"));
+
     h.u64(overrides.len() as u64);
     for (name, value) in overrides {
         h.str(name);

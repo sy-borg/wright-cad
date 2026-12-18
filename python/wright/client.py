@@ -1589,10 +1589,14 @@ class Wright:
         """Re-sync an embedded part from a newer source (M28).
 
         Give ``path`` to a ``.wcad`` file or ``from_doc`` for an open document.
-        Every existing instance of the part is rebuilt in place: member entity
-        ids are reused by source solid, instance placements, parameter
-        overrides, connectors and appearance overrides are kept. The assembly
-        stays self-contained.
+        Every existing instance of the part is rebuilt in place: the refresh
+        step runs before member-local assembly steps, so later transforms,
+        fillets and appearance edits replay on top of the refreshed member.
+        Member entity ids are reused by logical source-member identity (name,
+        not the numeric source id), and the result carries the ``source_map``
+        / ``source_renumbered`` mapping across source patches. Instance
+        placements, parameter overrides, connectors and appearance overrides
+        are kept; the assembly stays self-contained.
         """
         return self._request(
             "refresh_part", doc=doc, name=name, path=path, **{"from": from_doc}

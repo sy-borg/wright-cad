@@ -359,10 +359,13 @@ import_part{doc,path?|from?:doc_id,name?} (register a part for assembly: `path`
 add_part{doc,name,part} (register an already-embedded part snapshot — the
   program step import_part records; agents normally use import_part),
 refresh_part{doc,name,path?|from?:doc_id} (adopt a changed part: reads the new
-  source and records a replace_part step. Every instance rebuilds in place,
-  reusing member entity ids by source solid and keeping placement, parameter
-  overrides, connectors and appearance; the assembly stays self-contained),
-replace_part{doc,name,part} (low-level recorded refresh step),
+  source and records a replace_part step before member-local steps. Every
+  instance rebuilds in place, reusing member entity ids by logical source
+  identity (name, not numeric id), preserving later transform/fillet/color
+  edits, placement, parameter overrides, connectors and appearance, and
+  returning source_map/source_renumbered; the assembly stays self-contained),
+replace_part{doc,name,part} (low-level recorded refresh step; preserves local
+  placement/appearance, rejects conflicting local geometry edits),
 add_instance{doc,part,name,translation?,rotation_deg?,scale?=1,parameters?,
   color?,material?} (place a part; every printable solid becomes an entity named
   "<instance>.<member>" and returns its ids. parameters overrides the part's
