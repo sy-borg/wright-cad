@@ -21,6 +21,10 @@ Current version: `PROTOCOL_VERSION` in
 - One TCP process exposes **one document space**. Every connection sees the
   same documents, and one engine serializes commands (one at a time). Isolation
   between tenants is therefore a process boundary, not a parameter.
+- Each connection has a bounded outbound queue. Responses apply blocking
+  backpressure to that connection only; a connection whose queue fills with
+  notifications is disconnected, so a non-reading client cannot exhaust memory
+  or stall other connections.
 
 ## Requests and responses
 
@@ -84,6 +88,8 @@ except the caller:
   boolean. Treat "no response within timeout" as unhealthy, not as "dead".
 - `close_document` removes a document; `clear_document` empties it and keeps
   the id. Ids start at 1 and are never reused within a process.
+- Expressions, tessellation, and 3MF imports have hard resource bounds;
+  exceeding them returns `-32602` and leaves the engine serving.
 
 ## Adapter metadata
 

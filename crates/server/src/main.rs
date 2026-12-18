@@ -309,10 +309,44 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
 
 // --- notification fan-out ------------------------------------------------------
 
+/// Maximum number of outbound messages queued per TCP connection. The queue
+/// is bounded so a client that stops reading can neither make the server
+/// allocate without limit nor block other connections.
+const OUTBOUND_QUEUE_CAPACITY: usize = 8;
+
+/// One connection's bounded outbound queue plus a shutdown handle. Own
+/// responses use blocking `send` (controlled backpressure on that connection
+/// only); broadcasts use non-blocking `try_notify` and disconnect a lagging
+/// viewer instead of stalling the broadcaster.
+struct ConnectionSink {
+    tx: mpsc::SyncSender<String>,
+    stream: TcpStream,
+}
+
+impl ConnectionSink {
+    fn send_response(&self, line: String) -> bool {
+        self.tx.send(line).is_ok()
+    }
+
+    fn try_notify(&self, line: &str) -> bool {
+        match self.tx.try_send(line.to_string()) {
+            Ok(()) => true,
+            Err(mpsc::TrySendError::Full(_)) | Err(mpsc::TrySendError::Disconnected(_)) => {
+                self.close();
+                false
+            },
+        }
+    }
+
+    fn close(&self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 /// Fan-out for `scene_changed` notifications. Sinks are `Arc`'d so dead
 /// connections can be removed by identity.
 struct Broadcaster {
-    sinks: Mutex<Vec<Arc<mpsc::Sender<String>>>>,
+    sinks: Mutex<Vec<Arc<ConnectionSink>>>,
 }
 
 impl Broadcaster {
@@ -320,22 +354,18 @@ impl Broadcaster {
         Self { sinks: Mutex::new(Vec::new()) }
     }
 
-    fn add(&self, sink: Arc<mpsc::Sender<String>>) {
+    fn add(&self, sink: Arc<ConnectionSink>) {
         self.sinks.lock().unwrap().push(sink);
     }
 
-    fn remove(&self, sink: &Arc<mpsc::Sender<String>>) {
+    fn remove(&self, sink: &Arc<ConnectionSink>) {
         self.sinks.lock().unwrap().retain(|s| !Arc::ptr_eq(s, sink));
     }
 
-    fn send_except(&self, except: &Arc<mpsc::Sender<String>>, line: &str) {
-        for sink in self.sinks.lock().unwrap().iter() {
-            if !Arc::ptr_eq(sink, except) {
-                let _ = sink.send(line.to_string());
-            }
-        }
+    fn send_except(&self, except: &Arc<ConnectionSink>, line: &str) {
+        let mut sinks = self.sinks.lock().unwrap();
+        sinks.retain(|sink| Arc::ptr_eq(sink, except) || sink.try_notify(line));
     }
-
 }
 
 fn scene_changed(command: &Command, result: &CommandResult) -> String {
@@ -474,23 +504,31 @@ fn handle_connection(
     bus: Arc<Broadcaster>,
 ) -> Result<(), std::io::Error> {
     let writer = stream.try_clone()?;
-    let (tx, rx) = mpsc::channel::<String>();
-    let tx = Arc::new(tx);
-    bus.add(tx.clone());
+    let control = stream.try_clone()?;
+    let (tx, rx) = mpsc::sync_channel::<String>(OUTBOUND_QUEUE_CAPACITY);
+    let sink = Arc::new(ConnectionSink { tx, stream: control });
+    bus.add(sink.clone());
 
-    // Writer thread: serializes responses + notifications onto the socket,
-    // so the read loop never blocks on a slow client.
+    // Writer thread: serializes responses + notifications onto the socket.
     std::thread::spawn(move || {
         let mut writer = writer;
         for msg in rx {
             if writeln!(writer, "{msg}").is_err() {
+                let _ = writer.shutdown(std::net::Shutdown::Both);
                 break;
             }
         }
     });
 
+    let mut read_error = None;
     for line in BufReader::new(stream).lines() {
-        let line = line?;
+        let line = match line {
+            Ok(line) => line,
+            Err(err) => {
+                read_error = Some(err);
+                break;
+            },
+        };
         if line.trim().is_empty() {
             continue;
         }
@@ -498,14 +536,19 @@ fn handle_connection(
             // The caller gets its response; other connections get the
             // scene_changed notification. The caller already knows it
             // changed the scene — echoing it back would pollute its stream.
-            let _ = tx.send(response);
+            if !sink.send_response(response) {
+                break;
+            }
             if let Some(note) = notify {
-                bus.send_except(&tx, &note);
+                bus.send_except(&sink, &note);
             }
         }
     }
-    bus.remove(&tx);
-    Ok(())
+    bus.remove(&sink);
+    match read_error {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
 }
 
 // --- request handling ------------------------------------------------------------

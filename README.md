@@ -196,8 +196,11 @@ duplicate triangles dropped, inward winding flipped outward, and crease-aware
 normals derived (`smooth_angle_deg`, default 30). The cleaned triangles become
 an `add_mesh` program step, so a `.wcad` replays without the source file.
 Imported solids transform, boolean, fillet, validate and export like any other
-entity. A non-watertight file imports anyway — `validate` reports it and
-booleans reject it rather than guessing a repair. `repair_mesh{entity}` is the
+entity. 3MF archives are capped at 32 MiB per decompressed entry and 64 MiB
+total, and component expansion at 100,000 instances and 200,000 triangles, so
+size metadata, zip bombs and exponential component DAGs fail cleanly. A
+non-watertight file imports anyway — `validate` reports it and booleans reject
+it rather than guessing a repair. `repair_mesh{entity}` is the
 explicit repair: it welds, orients each connected shell outward, drops
 triangles that make an edge non-manifold, and fills closed boundary loops. The
 command is part of the program, so the repair replays and the entity keeps its
@@ -309,6 +312,13 @@ There is no assignment, no string syntax and no name lookup outside the
 parameter table, so expressions cannot inject anything. Errors are
 agent-shaped: a typo lists the valid parameter names and a bad function lists
 the available ones. Angles are degrees (`sin(30)` = 0.5, `sin(pi/2)` = 1).
+
+Resource bounds are part of the safety contract: expressions reject nesting
+deeper than 128, AST depth over 256, and more than 4096 syntax nodes, and every
+intermediate value must be finite and fit in a 32-bit float. Curved primitives
+accept at most 512 `segments`. Hostile inputs return ordinary
+invalid-parameters errors instead of overflowing the stack or exhausting
+memory.
 
 ```python
 cad.set_parameter(doc, "wall", 2.0, description="plate thickness [mm]")
@@ -1047,7 +1057,10 @@ front/top/right images and an STL reference with volume.
 The TCP server runs **one shared document space** for all connections and
 broadcasts a `scene_changed` notification after every mutating command. Every
 notification names the affected document, so a viewer can ignore unrelated
-documents and refresh only the one it shows.
+documents and refresh only the one it shows. Each connection has a small
+bounded outbound queue: a client that stops reading is backpressured or
+disconnected without blocking other connections or growing memory without
+limit.
 
 ```sh
 # shared engine + viewer, one command

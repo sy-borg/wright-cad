@@ -1,14 +1,25 @@
 //! `primitives` modeling commands.
 
 use crate::{
-    DEFAULT_SEGMENTS, Document, Entity, Error, Result, Shape, add_entity, mesh_import, rebuild,
-    recenter,
+    DEFAULT_SEGMENTS, Document, Entity, Error, MAX_SEGMENTS, Result, Shape, add_entity,
+    mesh_import, rebuild, recenter,
 };
 
 use wright_protocol::{
     Command, CommandResult,
 };
 
+
+fn bounded_segments(segments: Option<u32>, kind: &str) -> Result<u32> {
+    let segments = segments.unwrap_or(DEFAULT_SEGMENTS);
+    if segments > MAX_SEGMENTS {
+        return Err(Error::Invalid(format!(
+            "{kind} segments {segments} exceeds the limit of {MAX_SEGMENTS} (hint: reduce \
+             segments or use a coarser mesh)"
+        )));
+    }
+    Ok(segments.max(3))
+}
 
 pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
     match command {
@@ -27,7 +38,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             if radius <= 0.0 {
                 return Err(Error::Invalid("sphere radius must be > 0".into()));
             }
-            let segments = segments.unwrap_or(DEFAULT_SEGMENTS).max(3);
+            let segments = bounded_segments(*segments, "sphere")?;
             add_entity(
                 d,
                 *doc,
@@ -47,7 +58,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             if radius <= 0.0 || height <= 0.0 {
                 return Err(Error::Invalid("cylinder radius and height must be > 0".into()));
             }
-            let segments = segments.unwrap_or(DEFAULT_SEGMENTS).max(3);
+            let segments = bounded_segments(*segments, "cylinder")?;
             add_entity(
                 d,
                 *doc,

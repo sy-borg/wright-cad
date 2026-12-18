@@ -72,7 +72,7 @@ pub fn box_mesh(size: [f64; 3]) -> Mesh {
 /// fans — no degenerate quads, so the mesh is a closed solid that mesh
 /// booleans accept.
 pub fn sphere_mesh(radius: f64, segments: u32) -> Mesh {
-    let segs = segments.max(3);
+    let segs = segments.clamp(3, crate::MAX_SEGMENTS);
     let mut m = Mesh::default();
 
     // Top pole (+Y), then rings j = 1..=segs-1, then bottom pole (-Y).
@@ -138,7 +138,7 @@ pub fn sphere_mesh(radius: f64, segments: u32) -> Mesh {
 /// (Z-up, like every other primitive), caps included. Layout:
 /// `2 * segments` side vertices, then `1 + segments` per cap.
 pub fn cylinder_mesh(radius: f64, height: f64, segments: u32) -> Mesh {
-    let segs = segments.max(3);
+    let segs = segments.clamp(3, crate::MAX_SEGMENTS);
     let (r, h) = (radius as f32, height as f32 * 0.5);
     let mut m = Mesh::default();
 

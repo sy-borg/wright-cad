@@ -9174,3 +9174,49 @@ fn exports_reject_non_finite_empty_or_collapsed_geometry_without_files() {
         assert!(!path.exists(), "{suffix} wrote a file for collapsed geometry");
     }
 }
+
+#[test]
+fn hostile_expressions_and_tessellation_return_errors_without_poisoning_the_engine() {
+    let mut e = engine();
+    let nested = format!("{}1{}", "(".repeat(50_000), ")".repeat(50_000));
+    let flat = format!("{}1", "1+".repeat(50_000));
+    for expression in [nested, flat, "1e999".into()] {
+        let err = e
+            .execute(Command::AddBox {
+                doc: 1,
+                name: "bad".into(),
+                center: vec3(0.0),
+                size: [Scalar::Expression(expression), num(1.0), num(1.0)],
+                color: None,
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid parameters"), "{err}");
+    }
+    for (sphere, segments) in [(true, 100_000u32), (false, 100_000u32)] {
+        let command = if sphere {
+            Command::AddSphere {
+                doc: 1,
+                name: "big".into(),
+                center: vec3(0.0),
+                radius: num(5.0),
+                segments: Some(segments),
+                color: None,
+            }
+        } else {
+            Command::AddCylinder {
+                doc: 1,
+                name: "big".into(),
+                center: vec3(0.0),
+                radius: num(5.0),
+                height: num(10.0),
+                segments: Some(segments),
+                color: None,
+            }
+        };
+        let err = e.execute(command).unwrap_err().to_string();
+        assert!(err.contains("segments") && err.contains("limit"), "{err}");
+    }
+    // The document is still healthy and serves ordinary commands.
+    let id = add_box(&mut e, [0.0; 3], [10.0; 3]);
+    assert!(id > 0);
+}

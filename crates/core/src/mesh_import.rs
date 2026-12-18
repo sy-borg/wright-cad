@@ -32,6 +32,7 @@ pub const DEFAULT_SMOOTH_ANGLE_DEG: f64 = 30.0;
 
 /// A parsed file, before welding and clean-up. Coordinates are in the file's
 /// own units and `unit_scale` converts them to millimeters.
+#[derive(Debug)]
 struct Parsed {
     positions: Vec<[f64; 3]>,
     triangles: Vec<[u32; 3]>,
@@ -1131,6 +1132,7 @@ fn parse_3mf(bytes: &[u8]) -> Result<Parsed> {
     let mut positions = Vec::new();
     let mut triangles = Vec::new();
     let mut stack = Vec::new();
+    let mut instances = 0usize;
     for item in &items {
         resolve_object(
             item.object,
@@ -1139,6 +1141,7 @@ fn parse_3mf(bytes: &[u8]) -> Result<Parsed> {
             &mut positions,
             &mut triangles,
             &mut stack,
+            &mut instances,
         )?;
     }
     if triangles.is_empty() {
@@ -1169,6 +1172,11 @@ struct BuildItem {
     transform: Option<[f64; 12]>,
 }
 
+/// Hard cap on expanded component instances and triangles. A tiny component
+/// DAG can describe exponentially many copies; reject before allocating.
+const MAX_3MF_INSTANCES: usize = 100_000;
+const MAX_3MF_TRIANGLES: usize = 200_000;
+
 fn resolve_object(
     id: u32,
     parent: Option<[f64; 12]>,
@@ -1176,6 +1184,7 @@ fn resolve_object(
     positions: &mut Vec<[f64; 3]>,
     triangles: &mut Vec<[u32; 3]>,
     stack: &mut Vec<u32>,
+    instances: &mut usize,
 ) -> Result<()> {
     if stack.len() > 64 {
         return Err(Error::Document(
@@ -1187,13 +1196,45 @@ fn resolve_object(
             "3MF: component cycle through object {id}"
         )));
     }
+    *instances = instances.checked_add(1).ok_or_else(|| {
+        Error::Document("3MF: component expansion exceeds the instance limit".into())
+    })?;
+    if *instances > MAX_3MF_INSTANCES {
+        return Err(Error::Document(format!(
+            "3MF: component expansion exceeds the limit of {MAX_3MF_INSTANCES} instances \
+             (hint: reduce repeated component references)"
+        )));
+    }
     let obj = objects.get(&id).ok_or_else(|| {
         Error::Document(format!(
             "3MF: build references object {id}, which does not exist"
         ))
     })?;
+    let expanded_triangles = triangles.len().checked_add(obj.triangles.len()).ok_or_else(|| {
+        Error::Document("3MF: component expansion triangle count overflowed".into())
+    })?;
+    if expanded_triangles > MAX_3MF_TRIANGLES {
+        return Err(Error::Document(format!(
+            "3MF: component expansion exceeds the limit of {MAX_3MF_TRIANGLES} triangles \
+             (hint: reduce repeated component references)"
+        )));
+    }
+    let added_positions = obj.triangles.len().checked_mul(3).ok_or_else(|| {
+        Error::Document("3MF: component expansion vertex count overflowed".into())
+    })?;
+    let expanded_positions = positions.len().checked_add(added_positions).ok_or_else(|| {
+        Error::Document("3MF: component expansion vertex count overflowed".into())
+    })?;
+    if expanded_positions > MAX_3MF_TRIANGLES.saturating_mul(3) {
+        return Err(Error::Document(format!(
+            "3MF: component expansion exceeds the vertex limit for {MAX_3MF_TRIANGLES} \
+             triangles"
+        )));
+    }
     for tri in &obj.triangles {
-        let base = positions.len() as u32;
+        let base = u32::try_from(positions.len()).map_err(|_| {
+            Error::Document("3MF: component expansion exceeds the vertex index limit".into())
+        })?;
         for &vi in tri {
             let p = obj.positions[vi as usize];
             positions.push(match parent {
@@ -1212,7 +1253,7 @@ fn resolve_object(
             // Row-vector convention: p * component * item.
             (Some(p), Some(c)) => Some(mat_mul(c, &p)),
         };
-        resolve_object(*child, combined, objects, positions, triangles, stack)?;
+        resolve_object(*child, combined, objects, positions, triangles, stack, instances)?;
     }
     stack.pop();
     Ok(())
@@ -1416,6 +1457,12 @@ fn for_each_tag(
 
 // --- ZIP reader (store and deflate) -----------------------------------------
 
+/// Decompressed package limits. The central-directory size fields are
+/// attacker-controlled, and deflate streams can expand enormously, so neither
+/// reservation nor reading may trust them.
+const MAX_3MF_ENTRY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_3MF_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
 fn zip_entries(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     let eocd = find_eocd(bytes).ok_or_else(|| {
         Error::Document(
@@ -1431,6 +1478,7 @@ fn zip_entries(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     }
 
     let mut out = BTreeMap::new();
+    let mut total = 0usize;
     let mut p = cd_offset;
     for _ in 0..count {
         if read_u32(bytes, p)? != 0x0201_4b50 {
@@ -1453,19 +1501,48 @@ fn zip_entries(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
         if name.ends_with('/') {
             continue;
         }
+        if uncompressed > MAX_3MF_ENTRY_BYTES {
+            return Err(Error::Document(format!(
+                "3MF: ZIP entry `{name}` declares {uncompressed} uncompressed bytes, exceeding \
+                 the limit of {MAX_3MF_ENTRY_BYTES}"
+            )));
+        }
+        if compressed > MAX_3MF_ENTRY_BYTES {
+            return Err(Error::Document(format!(
+                "3MF: ZIP entry `{name}` is too large ({compressed} bytes, limit \
+                 {MAX_3MF_ENTRY_BYTES})"
+            )));
+        }
 
         if read_u32(bytes, local)? != 0x0403_4b50 {
             return Err(Error::Document("3MF: corrupt ZIP local header".into()));
         }
         let local_name = read_u16(bytes, local + 26)? as usize;
         let local_extra = read_u16(bytes, local + 28)? as usize;
-        let data_start = local + 30 + local_name + local_extra;
+        let data_start = local
+            .checked_add(30)
+            .and_then(|v| v.checked_add(local_name))
+            .and_then(|v| v.checked_add(local_extra))
+            .ok_or_else(|| Error::Document("3MF: corrupt ZIP local header".into()))?;
+        let data_end = data_start
+            .checked_add(compressed)
+            .ok_or_else(|| Error::Document("3MF: corrupt ZIP entry size".into()))?;
         let data = bytes
-            .get(data_start..data_start + compressed)
+            .get(data_start..data_end)
             .ok_or_else(|| Error::Document("3MF: truncated ZIP entry data".into()))?;
+        let remaining = MAX_3MF_TOTAL_BYTES.saturating_sub(total);
+        let entry_limit = MAX_3MF_ENTRY_BYTES.min(remaining);
         let data = match method {
-            0 => data.to_vec(),
-            8 => inflate(data, uncompressed)?,
+            0 => {
+                if data.len() > entry_limit {
+                    return Err(Error::Document(format!(
+                        "3MF: ZIP entry `{name}` exceeds the decompressed package limit of \
+                         {MAX_3MF_TOTAL_BYTES} bytes"
+                    )));
+                }
+                data.to_vec()
+            },
+            8 => inflate(data, uncompressed, entry_limit)?,
             other => {
                 return Err(Error::Document(format!(
                     "3MF: unsupported ZIP compression method {other} (hint: only store and \
@@ -1477,6 +1554,14 @@ fn zip_entries(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
             return Err(Error::Document(
                 "3MF: ZIP entry size does not match its central-directory record".into(),
             ));
+        }
+        total = total.checked_add(data.len()).ok_or_else(|| {
+            Error::Document("3MF: decompressed package size overflowed".into())
+        })?;
+        if total > MAX_3MF_TOTAL_BYTES {
+            return Err(Error::Document(format!(
+                "3MF: decompressed package exceeds the limit of {MAX_3MF_TOTAL_BYTES} bytes"
+            )));
         }
         out.insert(name, data);
     }
@@ -1493,11 +1578,29 @@ fn find_eocd(bytes: &[u8]) -> Option<usize> {
         .find(|&pos| bytes[pos..].starts_with(b"PK\x05\x06"))
 }
 
-fn inflate(data: &[u8], hint: usize) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(hint);
-    flate2::read::DeflateDecoder::new(data)
-        .read_to_end(&mut out)
-        .map_err(|e| Error::Document(format!("3MF: cannot inflate ZIP entry: {e}")))?;
+fn inflate(data: &[u8], hint: usize, limit: usize) -> Result<Vec<u8>> {
+    // The hint comes from the archive, so keep the upfront reservation small.
+    let mut out = Vec::with_capacity(hint.min(limit).min(64 * 1024));
+    let mut decoder = flate2::read::DeflateDecoder::new(data);
+    let mut buf = [0u8; 32 * 1024];
+    loop {
+        let n = decoder
+            .read(&mut buf)
+            .map_err(|e| Error::Document(format!("3MF: cannot inflate ZIP entry: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        let new_len = out
+            .len()
+            .checked_add(n)
+            .ok_or_else(|| Error::Document("3MF: inflated ZIP entry size overflowed".into()))?;
+        if new_len > limit {
+            return Err(Error::Document(format!(
+                "3MF: ZIP entry expands beyond the decompressed size limit ({limit} bytes)"
+            )));
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
     Ok(out)
 }
 
@@ -1815,6 +1918,53 @@ mod tests {
         let imported = import_file(path.to_str().unwrap(), Some(MeshFormat::ThreeMf), 1.0).unwrap();
         assert_eq!(imported.triangles, 1);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn three_mf_rejects_untrusted_zip_size_metadata_and_inflation_bombs() {
+        let xml = b"<model unit=\"millimeter\"><resources></resources></model>";
+        let mut bytes = zip_package(&[("3D/3dmodel.model", xml)], false);
+        let central = bytes
+            .windows(4)
+            .rposition(|w| w == [0x50, 0x4b, 0x01, 0x02])
+            .expect("central directory header");
+        bytes[central + 24..central + 28].copy_from_slice(&0x4000_0000u32.to_le_bytes());
+        let err = parse_3mf(&bytes).unwrap_err().to_string();
+        assert!(err.contains("limit") && err.contains("uncompressed"), "{err}");
+
+        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        let payload = vec![b'A'; 4096];
+        enc.write_all(&payload).unwrap();
+        let compressed = enc.finish().unwrap();
+        let err = inflate(&compressed, 0x4000_0000, 1024).unwrap_err().to_string();
+        assert!(err.contains("limit"), "{err}");
+        assert_eq!(inflate(&compressed, 64, 4096).unwrap(), payload);
+    }
+
+    #[test]
+    fn three_mf_rejects_exponential_component_dags() {
+        let mut xml = String::from("<model unit=\"millimeter\"><resources>");
+        xml.push_str(
+            "<object id=\"1\"><mesh><vertices>\
+             <vertex x=\"0\" y=\"0\" z=\"0\"/><vertex x=\"1\" y=\"0\" z=\"0\"/>\
+             <vertex x=\"0\" y=\"1\" z=\"0\"/></vertices><triangles>\
+             <triangle v1=\"0\" v2=\"1\" v3=\"2\"/></triangles></mesh></object>",
+        );
+        for id in 2..=21 {
+            xml.push_str(&format!(
+                "<object id=\"{id}\"><components>\
+                 <component objectid=\"{prev}\"/><component objectid=\"{prev}\"/>\
+                 </components></object>",
+                prev = id - 1
+            ));
+        }
+        xml.push_str("</resources><build><item objectid=\"21\"/></build></model>");
+        let bytes = zip_package(&[("3D/3dmodel.model", xml.as_bytes())], false);
+        let err = parse_3mf(&bytes).unwrap_err().to_string();
+        assert!(
+            err.contains("limit") || err.contains("exceeds"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]

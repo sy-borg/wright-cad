@@ -40,13 +40,20 @@ use std::collections::BTreeSet;
 
 use crate::Param;
 
+/// Hard limits so a hostile or pathological expression fails with an ordinary
+/// error instead of overflowing the parser/evaluator stack or burning
+/// unbounded time and memory.
+const MAX_EXPR_NESTING: usize = 128;
+const MAX_EXPR_NODES: usize = 4096;
+const MAX_EXPR_DEPTH: u32 = 256;
+
 /// Evaluate `src` against the parameter table.
 pub fn eval(src: &str, params: &BTreeMap<String, Param>) -> Result<f64, String> {
     let tokens = tokenize(src)?;
     if tokens.is_empty() {
         return Err(format!("empty expression"));
     }
-    let mut p = Parser { tokens: &tokens, pos: 0, src };
+    let mut p = Parser { tokens: &tokens, pos: 0, src, nodes: 0, nesting: 0 };
     let node = p.expr()?;
     if p.pos != p.tokens.len() {
         return Err(format!(
@@ -69,7 +76,7 @@ pub fn dependencies(src: &str) -> Result<BTreeSet<String>, String> {
     if tokens.is_empty() {
         return Err("empty expression".into());
     }
-    let mut p = Parser { tokens: &tokens, pos: 0, src };
+    let mut p = Parser { tokens: &tokens, pos: 0, src, nodes: 0, nesting: 0 };
     let node = p.expr()?;
     if p.pos != p.tokens.len() {
         return Err(format!(
@@ -312,7 +319,15 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
 }
 
 #[derive(Debug, Clone)]
-enum Node {
+struct Node {
+    kind: NodeKind,
+    /// Height of this AST subtree. Kept during parsing so a flat left-deep
+    /// operator chain (which has no syntactic nesting) is still bounded.
+    depth: u32,
+}
+
+#[derive(Debug, Clone)]
+enum NodeKind {
     Num(f64),
     Ident(String),
     Unary(UnOp, Box<Node>),
@@ -347,9 +362,38 @@ struct Parser<'a> {
     tokens: &'a [Tok],
     pos: usize,
     src: &'a str,
+    nodes: usize,
+    nesting: usize,
 }
 
 impl<'a> Parser<'a> {
+    fn make_node(&mut self, kind: NodeKind, depth: u32) -> Result<Node, String> {
+        self.nodes += 1;
+        if self.nodes > MAX_EXPR_NODES {
+            return Err(format!(
+                "expression '{}' is too complex (limit {} syntax nodes)",
+                self.src, MAX_EXPR_NODES
+            ));
+        }
+        if depth > MAX_EXPR_DEPTH {
+            return Err(format!(
+                "expression '{}' is too deeply chained (limit {} operations)",
+                self.src, MAX_EXPR_DEPTH
+            ));
+        }
+        Ok(Node { kind, depth })
+    }
+
+    fn make_unary(&mut self, op: UnOp, inner: Node) -> Result<Node, String> {
+        let depth = inner.depth + 1;
+        self.make_node(NodeKind::Unary(op, Box::new(inner)), depth)
+    }
+
+    fn make_binary(&mut self, op: BinOp, lhs: Node, rhs: Node) -> Result<Node, String> {
+        let depth = lhs.depth.max(rhs.depth) + 1;
+        self.make_node(NodeKind::Binary(op, Box::new(lhs), Box::new(rhs)), depth)
+    }
+
     fn peek(&self) -> Option<&Tok> {
         self.tokens.get(self.pos)
     }
@@ -371,7 +415,7 @@ impl<'a> Parser<'a> {
         while matches!(self.peek(), Some(Tok::OrOr)) {
             self.pos += 1;
             let rhs = self.and()?;
-            node = Node::Binary(BinOp::Or, Box::new(node), Box::new(rhs));
+            node = self.make_binary(BinOp::Or, node, rhs)?;
         }
         Ok(node)
     }
@@ -381,7 +425,7 @@ impl<'a> Parser<'a> {
         while matches!(self.peek(), Some(Tok::AndAnd)) {
             self.pos += 1;
             let rhs = self.cmp()?;
-            node = Node::Binary(BinOp::And, Box::new(node), Box::new(rhs));
+            node = self.make_binary(BinOp::And, node, rhs)?;
         }
         Ok(node)
     }
@@ -409,7 +453,7 @@ impl<'a> Parser<'a> {
                 self.src
             ));
         }
-        Ok(Node::Binary(op, Box::new(node), Box::new(rhs)))
+        self.make_binary(op, node, rhs)
     }
 
     fn add(&mut self) -> Result<Node, String> {
@@ -422,7 +466,7 @@ impl<'a> Parser<'a> {
             };
             self.pos += 1;
             let rhs = self.term()?;
-            node = Node::Binary(op, Box::new(node), Box::new(rhs));
+            node = self.make_binary(op, node, rhs)?;
         }
         Ok(node)
     }
@@ -438,16 +482,30 @@ impl<'a> Parser<'a> {
             };
             self.pos += 1;
             let rhs = self.unary()?;
-            node = Node::Binary(op, Box::new(node), Box::new(rhs));
+            node = self.make_binary(op, node, rhs)?;
         }
         Ok(node)
     }
 
     fn unary(&mut self) -> Result<Node, String> {
+        if self.nesting >= MAX_EXPR_NESTING {
+            return Err(format!(
+                "expression '{}' is nested too deeply (limit {})",
+                self.src, MAX_EXPR_NESTING
+            ));
+        }
+        self.nesting += 1;
+        let result = self.unary_inner();
+        self.nesting -= 1;
+        result
+    }
+
+    fn unary_inner(&mut self) -> Result<Node, String> {
         match self.peek() {
             Some(Tok::Minus) => {
                 self.pos += 1;
-                Ok(Node::Unary(UnOp::Neg, Box::new(self.unary()?)))
+                let inner = self.unary()?;
+                self.make_unary(UnOp::Neg, inner)
             },
             Some(Tok::Plus) => {
                 self.pos += 1;
@@ -455,7 +513,8 @@ impl<'a> Parser<'a> {
             },
             Some(Tok::Not) => {
                 self.pos += 1;
-                Ok(Node::Unary(UnOp::Not, Box::new(self.unary()?)))
+                let inner = self.unary()?;
+                self.make_unary(UnOp::Not, inner)
             },
             _ => self.primary(),
         }
@@ -463,14 +522,14 @@ impl<'a> Parser<'a> {
 
     fn primary(&mut self) -> Result<Node, String> {
         match self.bump().cloned() {
-            Some(Tok::Num(v)) => Ok(Node::Num(v)),
+            Some(Tok::Num(v)) => self.make_node(NodeKind::Num(v), 1),
             Some(Tok::Ident(name)) => {
                 if matches!(self.peek(), Some(Tok::LParen)) {
                     self.pos += 1;
                     let mut args = Vec::new();
                     if matches!(self.peek(), Some(Tok::RParen)) {
                         self.pos += 1;
-                        return Ok(Node::Call(name, args));
+                        return self.make_node(NodeKind::Call(name, args), 1);
                     }
                     loop {
                         args.push(self.expr()?);
@@ -486,9 +545,10 @@ impl<'a> Parser<'a> {
                             },
                         }
                     }
-                    Ok(Node::Call(name, args))
+                    let depth = args.iter().map(|a| a.depth).max().unwrap_or(0) + 1;
+                    self.make_node(NodeKind::Call(name, args), depth)
                 } else {
-                    Ok(Node::Ident(name))
+                    self.make_node(NodeKind::Ident(name), 1)
                 }
             },
             Some(Tok::LParen) => {
@@ -515,9 +575,9 @@ fn finite_value(value: f64, src: &str) -> Result<f64, String> {
 }
 
 fn eval_node(node: &Node, params: &BTreeMap<String, Param>, src: &str) -> Result<f64, String> {
-    match node {
-        Node::Num(v) => finite_value(*v, src),
-        Node::Ident(name) => match params.get(name) {
+    match &node.kind {
+        NodeKind::Num(v) => finite_value(*v, src),
+        NodeKind::Ident(name) => match params.get(name) {
             Some(p) => finite_value(p.value, src),
             None => match constant(name) {
                 Some(v) => Ok(v),
@@ -535,13 +595,13 @@ fn eval_node(node: &Node, params: &BTreeMap<String, Param>, src: &str) -> Result
                 },
             },
         },
-        Node::Unary(UnOp::Neg, inner) => {
+        NodeKind::Unary(UnOp::Neg, inner) => {
             finite_value(-eval_node(inner, params, src)?, src)
         },
-        Node::Unary(UnOp::Not, inner) => {
+        NodeKind::Unary(UnOp::Not, inner) => {
             Ok(if eval_node(inner, params, src)? == 0.0 { 1.0 } else { 0.0 })
         },
-        Node::Binary(op, a, b) => {
+        NodeKind::Binary(op, a, b) => {
             if matches!(op, BinOp::And) {
                 let left = eval_node(a, params, src)?;
                 if left == 0.0 {
@@ -584,7 +644,7 @@ fn eval_node(node: &Node, params: &BTreeMap<String, Param>, src: &str) -> Result
             };
             finite_value(v, src)
         },
-        Node::Call(name, args) => call(name, args, params, src),
+        NodeKind::Call(name, args) => call(name, args, params, src),
     }
 }
 
@@ -762,19 +822,19 @@ fn call(
 }
 
 fn collect_deps(node: &Node, out: &mut BTreeSet<String>) {
-    match node {
-        Node::Num(_) => {},
-        Node::Ident(name) => {
+    match &node.kind {
+        NodeKind::Num(_) => {},
+        NodeKind::Ident(name) => {
             if constant(name).is_none() {
                 out.insert(name.clone());
             }
         },
-        Node::Unary(_, inner) => collect_deps(inner, out),
-        Node::Binary(_, a, b) => {
+        NodeKind::Unary(_, inner) => collect_deps(inner, out),
+        NodeKind::Binary(_, a, b) => {
             collect_deps(a, out);
             collect_deps(b, out);
         },
-        Node::Call(_, args) => {
+        NodeKind::Call(_, args) => {
             for arg in args {
                 collect_deps(arg, out);
             }
@@ -885,6 +945,28 @@ mod tests {
         assert!(eval("clamp(1, 5, 0)", &params(&[])).is_err());
         assert!(eval("nope(1)", &params(&[])).unwrap_err().contains("unknown function"));
         assert!(eval("min()", &params(&[])).is_err());
+    }
+
+    #[test]
+    fn deeply_nested_and_flat_expressions_are_rejected_safely() {
+        let p = params(&[("x", 1.0)]);
+        let nested = format!("{}1{}", "(".repeat(50_000), ")".repeat(50_000));
+        let err = eval(&nested, &p).unwrap_err();
+        assert!(err.contains("nested too deeply"), "{err}");
+        assert!(dependencies(&nested).is_err());
+
+        let flat = format!("{}1", "1+".repeat(50_000));
+        let err = eval(&flat, &p).unwrap_err();
+        assert!(err.contains("deeply chained") || err.contains("too complex"), "{err}");
+        assert!(dependencies(&flat).is_err());
+
+        let huge_args = format!("min({})", vec!["1"; 5_000].join(","));
+        let err = eval(&huge_args, &p).unwrap_err();
+        assert!(err.contains("too complex"), "{err}");
+
+        // Ordinary expressions still work.
+        let ok = format!("{}1", "1+".repeat(100));
+        assert_eq!(eval(&ok, &p).unwrap(), 101.0);
     }
 
     #[test]

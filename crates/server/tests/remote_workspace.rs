@@ -373,3 +373,150 @@ fn a_hosted_engine_broadcasts_scene_changed_to_other_connections() {
     assert_eq!(note["method"], "scene_changed");
     assert_eq!(note["params"]["doc"], 1);
 }
+
+#[test]
+fn hostile_resource_inputs_return_errors_and_the_engine_keeps_serving() {
+    let engine = start("limits");
+    let mut client = Client::connect(&engine);
+    ok(&client.call("initialize", json!({})));
+    ok(&client.call("create_document", json!({"name": "limits"})));
+
+    let nested = format!("{}1{}", "(".repeat(50_000), ")".repeat(50_000));
+    let flat = format!("{}1", "1+".repeat(50_000));
+    for expression in [nested, flat, "1e999".to_string()] {
+        let response = client.call(
+            "add_box",
+            json!({
+                "doc": 1,
+                "name": "bad",
+                "center": [0, 0, 0],
+                "size": [expression, 1, 1],
+            }),
+        );
+        assert!(response.get("error").is_some(), "accepted hostile expression: {response}");
+    }
+
+    for (method, params) in [
+        (
+            "add_sphere",
+            json!({"doc": 1, "name": "big", "center": [0, 0, 0], "radius": 5, "segments": 100_000}),
+        ),
+        (
+            "add_cylinder",
+            json!({
+                "doc": 1,
+                "name": "big",
+                "center": [0, 0, 0],
+                "radius": 5,
+                "height": 10,
+                "segments": 100_000,
+            }),
+        ),
+    ] {
+        let response = client.call(method, params);
+        assert!(response.get("error").is_some(), "accepted huge tessellation: {response}");
+    }
+
+    std::fs::create_dir_all(&engine.dir).unwrap();
+    std::fs::write(engine.dir.join("bomb.3mf"), zip_with_huge_declared_entry()).unwrap();
+    let response = client.call("import_mesh", json!({"doc": 1, "path": "bomb.3mf"}));
+    let message = response["error"]["message"].as_str().unwrap_or("");
+    assert!(message.contains("limit") || message.contains("uncompressed"), "unexpected: {response}");
+
+    // The engine is still healthy after every hostile command.
+    ok(&client.call(
+        "add_box",
+        json!({"doc": 1, "name": "good", "center": [0, 0, 0], "size": [10, 10, 10]}),
+    ));
+    let scene = client.call("get_scene", json!({"doc": 1}));
+    let scene = ok(&scene);
+    assert_eq!(scene["scene"]["entities"].as_array().unwrap().len(), 1);
+}
+
+fn zip_with_huge_declared_entry() -> Vec<u8> {
+    let name = b"3D/3dmodel.model";
+    let data = b"<model/>";
+    let mut out = Vec::new();
+    out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+    out.extend_from_slice(&20u16.to_le_bytes());
+    out.extend_from_slice(&0x0800u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0x0021u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(name);
+    out.extend_from_slice(data);
+    let central_offset = out.len() as u32;
+
+    out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+    out.extend_from_slice(&20u16.to_le_bytes());
+    out.extend_from_slice(&20u16.to_le_bytes());
+    out.extend_from_slice(&0x0800u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0x0021u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&0x4000_0000u32.to_le_bytes());
+    out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(name);
+    let central_size = out.len() as u32 - central_offset;
+
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&central_size.to_le_bytes());
+    out.extend_from_slice(&central_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn a_non_reading_tcp_client_cannot_exhaust_or_block_the_engine() {
+    let engine = start("backpressure");
+    let mut client = Client::connect(&engine);
+    ok(&client.call("initialize", json!({})));
+    ok(&client.call("create_document", json!({"name": "slow"})));
+    ok(&client.call(
+        "add_sphere",
+        json!({"doc": 1, "name": "ball", "center": [0, 0, 0], "radius": 10, "segments": 150}),
+    ));
+
+    let mut slow = TcpStream::connect(("127.0.0.1", engine.port)).unwrap();
+    slow.set_nodelay(true).unwrap();
+    let request = r#"{"jsonrpc":"2.0","id":1,"method":"get_scene","params":{"doc":1}}"#;
+    let mut batch = String::new();
+    for _ in 0..100 {
+        batch.push_str(request);
+        batch.push('\n');
+    }
+    slow.write_all(batch.as_bytes()).unwrap();
+    slow.flush().unwrap();
+
+    // Let the server start writing responses into the stalled connection.
+    std::thread::sleep(Duration::from_millis(200));
+
+    // Another connection still gets prompt service (the bounded queue and
+    // blocking send only stall the non-reading connection).
+    let response = client.call(
+        "add_box",
+        json!({"doc": 1, "name": "ok", "center": [0, 0, 0], "size": [5, 5, 5]}),
+    );
+    assert!(response.get("error").is_none(), "engine blocked by slow client: {response}");
+    let scene = client.call("get_scene", json!({"doc": 1}));
+    let scene = ok(&scene);
+    assert_eq!(scene["scene"]["entities"].as_array().unwrap().len(), 2);
+    drop(slow);
+}

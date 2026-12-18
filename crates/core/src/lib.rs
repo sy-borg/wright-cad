@@ -91,6 +91,9 @@ use std::fmt;
 
 /// Default tessellation segments for curved primitives.
 const DEFAULT_SEGMENTS: u32 = 32;
+/// Hard upper bound on user-requested tessellation segments. Sphere vertex
+/// count grows quadratically, so this keeps both memory and work bounded.
+pub(crate) const MAX_SEGMENTS: u32 = 512;
 /// Undo history kept per document (full snapshots). Fine for v0; switch to
 /// a command-log design when documents grow large.
 const MAX_HISTORY: usize = 128;
