@@ -74,6 +74,7 @@ fn text_color(role: Role) -> &'static str {
 
 /// Serialize a drawing as SVG text.
 pub fn svg_bytes(drawing: &Drawing) -> Result<Vec<u8>, Error> {
+    drawing.validate()?;
     let (lo, hi) = drawing.bounds().ok_or_else(|| {
         Error::Invalid("nothing to export: the drawing contains no curves".into())
     })?;

@@ -54,7 +54,11 @@ pub fn eval(src: &str, params: &BTreeMap<String, Param>) -> Result<f64, String> 
             p.tokens[p.pos]
         ));
     }
-    eval_node(&node, params, src)
+    let value = eval_node(&node, params, src)?;
+    if !value.is_finite() {
+        return Err(format!("expression '{src}' produced a non-finite value"));
+    }
+    Ok(value)
 }
 
 /// The parameter names an expression reads (excluding functions and
@@ -247,6 +251,11 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
                 let mut value: f64 = num
                     .parse()
                     .map_err(|_| format!("invalid number '{num}' in expression '{src}'"))?;
+                if !value.is_finite() {
+                    return Err(format!(
+                        "number '{num}' in expression '{src}' is not finite"
+                    ));
+                }
                 // Unit suffix: allow spaces between the number and the unit,
                 // but never swallow the start of a longer identifier.
                 let mut after = end;
@@ -268,6 +277,11 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
                     .copied()
                 {
                     value *= scale;
+                    if !value.is_finite() {
+                        return Err(format!(
+                            "expression '{src}' produced a non-finite value"
+                        ));
+                    }
                     // Advance the iterator past the consumed unit.
                     while chars.peek().is_some_and(|(j, _)| *j < after + unit.len()) {
                         chars.next();
@@ -492,11 +506,19 @@ impl<'a> Parser<'a> {
     }
 }
 
+fn finite_value(value: f64, src: &str) -> Result<f64, String> {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(format!("expression '{src}' produced a non-finite value"))
+    }
+}
+
 fn eval_node(node: &Node, params: &BTreeMap<String, Param>, src: &str) -> Result<f64, String> {
     match node {
-        Node::Num(v) => Ok(*v),
+        Node::Num(v) => finite_value(*v, src),
         Node::Ident(name) => match params.get(name) {
-            Some(p) => Ok(p.value),
+            Some(p) => finite_value(p.value, src),
             None => match constant(name) {
                 Some(v) => Ok(v),
                 None => {
@@ -513,7 +535,9 @@ fn eval_node(node: &Node, params: &BTreeMap<String, Param>, src: &str) -> Result
                 },
             },
         },
-        Node::Unary(UnOp::Neg, inner) => Ok(-eval_node(inner, params, src)?),
+        Node::Unary(UnOp::Neg, inner) => {
+            finite_value(-eval_node(inner, params, src)?, src)
+        },
         Node::Unary(UnOp::Not, inner) => {
             Ok(if eval_node(inner, params, src)? == 0.0 { 1.0 } else { 0.0 })
         },
@@ -558,7 +582,7 @@ fn eval_node(node: &Node, params: &BTreeMap<String, Param>, src: &str) -> Result
                 BinOp::Ne => bool_num(left != right),
                 BinOp::And | BinOp::Or => unreachable!(),
             };
-            Ok(v)
+            finite_value(v, src)
         },
         Node::Call(name, args) => call(name, args, params, src),
     }

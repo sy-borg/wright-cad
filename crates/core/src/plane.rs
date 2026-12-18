@@ -59,18 +59,20 @@ pub fn custom_frame(origin: Vec3, normal: Vec3, x_axis: Option<Vec3>) -> Result<
     if !is_finite(origin) {
         return Err(Error::Invalid("sketch plane origin must be finite".into()));
     }
-    if !is_finite(normal) || dot(normal, normal) < 1e-12 {
+    let normal_len2 = dot(normal, normal);
+    if !is_finite(normal) || !normal_len2.is_finite() || normal_len2 < 1e-12 {
         return Err(Error::Invalid(
-            "sketch plane normal must be a non-zero vector (e.g. [0,0,1] for an upward-facing plane)"
+            "sketch plane normal must be a non-zero vector and finite (e.g. [0,0,1] for an upward-facing plane)"
                 .into(),
         ));
     }
     let normal = normalize(normal);
     let x_axis = match x_axis {
         Some(v) => {
-            if !is_finite(v) || dot(v, v) < 1e-12 {
+            let len2 = dot(v, v);
+            if !is_finite(v) || !len2.is_finite() || len2 < 1e-12 {
                 return Err(Error::Invalid(
-                    "sketch plane x_axis must be a non-zero vector when given".into(),
+                    "sketch plane x_axis must be a non-zero vector when given and finite".into(),
                 ));
             }
             let projected = sub(v, mul(normal, dot(v, normal)));
@@ -131,9 +133,10 @@ pub fn face_frame(
     }
     let want = match normal_filter {
         Some(v) => {
-            if !is_finite(v) || dot(v, v) < 1e-12 {
+            let len2 = dot(v, v);
+            if !is_finite(v) || !len2.is_finite() || len2 < 1e-12 {
                 return Err(Error::Invalid(
-                    "sketch plane face.normal must be a non-zero vector (e.g. [0,0,1])".into(),
+                    "sketch plane face.normal must be a non-zero vector and finite (e.g. [0,0,1])".into(),
                 ));
             }
             Some(normalize(v))

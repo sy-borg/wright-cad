@@ -39,6 +39,7 @@ fn dxf_text(text: &str) -> String {
 
 /// Serialize a drawing as DXF text.
 pub fn dxf_bytes(drawing: &Drawing) -> Result<Vec<u8>, Error> {
+    drawing.validate()?;
     let (lo, hi) = drawing.bounds().ok_or_else(|| {
         Error::Invalid("nothing to export: the drawing contains no curves".into())
     })?;

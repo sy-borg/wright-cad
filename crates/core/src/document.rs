@@ -509,10 +509,21 @@ impl Document {
     }
 
     pub(crate) fn resolve(&self, s: &Scalar) -> Result<f64> {
-        match s {
-            Scalar::Number(v) => Ok(*v),
-            Scalar::Expression(e) => expr::eval(e, &self.state.params).map_err(Error::Invalid),
+        let value = match s {
+            Scalar::Number(v) => *v,
+            Scalar::Expression(e) => expr::eval(e, &self.state.params).map_err(Error::Invalid)?,
+        };
+        if !value.is_finite() {
+            return Err(Error::Invalid(
+                "resolved parameter value is not finite".into(),
+            ));
         }
+        if !(value as f32).is_finite() {
+            return Err(Error::Invalid(format!(
+                "value {value} is not representable as a finite 32-bit float"
+            )));
+        }
+        Ok(value)
     }
 
     pub(crate) fn resolve3(&self, v: &SVec3) -> Result<Vec3> {
@@ -1074,11 +1085,11 @@ impl Document {
                 .collect(),
             active_config: self.state.active_config.clone(),
             base_parameters: has_configs.then(|| Self::saved_params(&self.state.base_params)),
-            base_suppressed: if has_configs {
-                self.state.base_suppressed.clone()
-            } else {
-                BTreeSet::new()
-            },
+            // Keep base suppression even without configurations: the base
+            // row is where suppression lives when no variant is active, and
+            // dropping it here makes a reopened document lose suppressed
+            // steps on the next parameter edit.
+            base_suppressed: self.state.base_suppressed.clone(),
             datums: self.state.datums.clone(),
             source: source.or_else(|| self.state.source.clone()),
         }
@@ -1134,8 +1145,18 @@ impl Document {
                 )));
             }
         }
+        let no_configs = d.state.configs.is_empty();
         d.state.active_config = active_config;
-        d.state.base_suppressed = base_suppressed;
+        // Snapshots written before base_suppressed was always serialized
+        // carry an empty base set alongside the effective suppressed set
+        // when no configurations exist. Recover the base set from the
+        // effective one so reopening those files does not lose suppression.
+        d.state.base_suppressed =
+            if no_configs && base_suppressed.is_empty() && !suppressed.is_empty() {
+                suppressed.clone()
+            } else {
+                base_suppressed
+            };
         d.state.datums = datums;
         d.state.source = source;
         d.state.program = program;

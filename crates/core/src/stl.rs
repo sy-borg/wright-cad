@@ -67,6 +67,12 @@ fn face_normal(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [u8; 12] {
 
 /// Write an STL file, returning `(path, triangles)`.
 pub fn write_stl(path: &str, entries: &[(Mesh, Mat4)]) -> Result<(String, usize), Error> {
+    if entries.is_empty() {
+        return Err(Error::Invalid("nothing to export: no solid geometry".into()));
+    }
+    for (mesh, transform) in entries {
+        crate::meshutil::validate_export_mesh(mesh, transform, "STL mesh")?;
+    }
     let (bytes, tris) = stl_bytes(entries);
     std::fs::write(path, &bytes)
         .map_err(|e| Error::Invalid(format!("cannot write STL to '{path}': {e} (hint: use an absolute path the server can write)")))?;

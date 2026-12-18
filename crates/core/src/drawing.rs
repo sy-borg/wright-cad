@@ -93,6 +93,52 @@ pub struct Drawing {
 }
 
 impl Drawing {
+    /// Reject curves with non-finite coordinates before any writer formats
+    /// them into a file.
+    pub(crate) fn validate(&self) -> Result<(), crate::Error> {
+        let finite2 = |p: [f64; 2]| p.iter().all(|v| v.is_finite());
+        let finite = |v: f64| v.is_finite();
+        let bad = |what: &str| {
+            crate::Error::Invalid(format!(
+                "drawing contains a non-finite {what} (hint: geometry coordinates must be finite)"
+            ))
+        };
+        for curve in &self.curves {
+            match &curve.kind {
+                CurveKind::Line { a, b } => {
+                    if !finite2(*a) || !finite2(*b) {
+                        return Err(bad("line coordinate"));
+                    }
+                },
+                CurveKind::Circle { center, radius } => {
+                    if !finite2(*center) || !finite(*radius) {
+                        return Err(bad("circle coordinate"));
+                    }
+                },
+                CurveKind::Arc { center, radius, start_deg, sweep_deg } => {
+                    if !finite2(*center)
+                        || !finite(*radius)
+                        || !finite(*start_deg)
+                        || !finite(*sweep_deg)
+                    {
+                        return Err(bad("arc coordinate"));
+                    }
+                },
+                CurveKind::Polyline { points, .. } => {
+                    if points.iter().any(|p| !finite2(*p)) {
+                        return Err(bad("polyline coordinate"));
+                    }
+                },
+                CurveKind::Text { at, height, .. } => {
+                    if !finite2(*at) || !finite(*height) {
+                        return Err(bad("text coordinate"));
+                    }
+                },
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(name: String) -> Self {
         Self {
             name,

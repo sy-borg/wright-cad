@@ -19,6 +19,21 @@ mod assembly;
 /// Execute one modeling command against a document. Session commands are not
 /// modeling commands and are rejected here.
 pub(crate) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
+    let result = exec_family(d, command)?;
+    // Every modeling path ends here: reject geometry that became non-finite
+    // or unrepresentable as f32 (overflowing transforms, huge kernel output,
+    // ...) before it is committed to the live scene or replay state.
+    for e in d.state.entities.values() {
+        crate::meshutil::validate_placed_mesh(
+            &e.mesh,
+            &e.transform(),
+            &format!("entity '{}'", e.name.trim()),
+        )?;
+    }
+    Ok(result)
+}
+
+fn exec_family(d: &mut Document, command: &Command) -> Result<CommandResult> {
     match command {
         Command::AddBox { .. }
         | Command::AddSphere { .. }

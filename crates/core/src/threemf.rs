@@ -64,6 +64,16 @@ pub fn write_3mf(
     parts: &[Part<'_>],
     title: &str,
 ) -> Result<(String, usize, usize, usize), Error> {
+    if parts.is_empty() {
+        return Err(Error::Invalid("nothing to export: no solid geometry".into()));
+    }
+    for part in parts {
+        crate::meshutil::validate_export_mesh(
+            part.mesh,
+            &part.transform,
+            &format!("export part '{}'", part.name.trim()),
+        )?;
+    }
     let (bytes, tris) = threemf_bytes(parts, title);
     std::fs::write(path, &bytes).map_err(|e| {
         Error::Invalid(format!(
@@ -197,9 +207,12 @@ fn color_key(c: Rgba) -> [u8; 4] {
 }
 
 /// Append an XML number. `f32`'s shortest round-trip form is valid in XML
-/// (`1e-7` included); normalize negative zero and guard non-finite values.
+/// (`1e-7` included); normalize negative zero. Non-finite coordinates are
+/// rejected by validation before this writer runs and are never replaced with
+/// zero.
 fn push_num(out: &mut String, v: f32) {
-    if !v.is_finite() || v == 0.0 {
+    debug_assert!(v.is_finite(), "3MF export received a non-finite coordinate");
+    if v == 0.0 {
         out.push('0');
     } else {
         write!(out, "{v}").unwrap();

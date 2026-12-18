@@ -9,9 +9,121 @@
 //! a zero box (not infinities), so a diagonal is `0.0` and a solid with no
 //! geometry reports no extent rather than a nonsensical one.
 
-use wright_protocol::{Bbox, Mesh, Vec3};
+use wright_protocol::{Bbox, Mat4, Mesh, Vec3};
 
+use crate::mat4;
 use crate::vecmath::{cross, dot, length, length2, normalize, sub};
+use crate::{Error, Result};
+
+/// Reject a mesh whose buffers contain non-finite coordinates/normals or
+/// out-of-range triangle indices. This is the mesh-boundary guard: geometry
+/// is stored as `f32`, so an `f64` argument that overflowed on cast must fail
+/// before it becomes an entity.
+pub(crate) fn validate_mesh_finite(mesh: &Mesh, label: &str) -> Result<()> {
+    if mesh.positions.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(Error::Invalid(format!(
+            "{label} contains a non-finite vertex (hint: geometry coordinates must be finite 32-bit floats)"
+        )));
+    }
+    if mesh.normals.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(Error::Invalid(format!(
+            "{label} contains a non-finite normal (hint: geometry coordinates must be finite 32-bit floats)"
+        )));
+    }
+    if mesh.indices.len() % 3 != 0 {
+        return Err(Error::Invalid(format!(
+            "{label} has an index count that is not a multiple of 3 (got {})",
+            mesh.indices.len()
+        )));
+    }
+    let len = mesh.positions.len();
+    if let Some(bad) = mesh.indices.iter().find(|&&i| i as usize >= len) {
+        return Err(Error::Invalid(format!(
+            "{label} references vertex {bad}, but the mesh has only {len} vertices"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_transform_matrix(m: &Mat4, label: &str) -> Result<()> {
+    if m.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(Error::Invalid(format!(
+            "{label} has a non-finite transform (hint: translation, rotation and scale must be finite 32-bit floats)"
+        )));
+    }
+    Ok(())
+}
+
+/// Check that every transformed vertex is finite, without requiring a
+/// printable solid. Used when storing geometry (sketches may be empty or
+/// flat); exports additionally require non-empty, non-collapsed triangles.
+pub(crate) fn validate_placed_mesh(
+    mesh: &Mesh,
+    transform: &Mat4,
+    label: &str,
+) -> Result<()> {
+    validate_mesh_finite(mesh, label)?;
+    validate_transform_matrix(transform, label)?;
+    for p in &mesh.positions {
+        let w = mat4::transform_point(transform, *p);
+        if w.iter().any(|v| !v.is_finite()) {
+            return Err(Error::Invalid(format!(
+                "{label} has a non-finite world-space coordinate after transform (hint: the placement overflows 32-bit floats)"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Validate a mesh as exportable geometry: finite local/world coordinates,
+/// structurally valid indices, at least one triangle, and at least one
+/// non-degenerate (positive-area) triangle. Empty or collapsed geometry is
+/// rejected before any writer can emit a corrupt or empty artifact.
+pub(crate) fn validate_export_mesh(
+    mesh: &Mesh,
+    transform: &Mat4,
+    label: &str,
+) -> Result<()> {
+    validate_transform_matrix(transform, label)?;
+    validate_mesh_finite(mesh, label)?;
+    if mesh.positions.is_empty() || mesh.indices.is_empty() {
+        return Err(Error::Invalid(format!(
+            "nothing to export: {label} has empty geometry"
+        )));
+    }
+    let mut any_area = false;
+    for tri in mesh.indices.chunks_exact(3) {
+        let p: [[f32; 3]; 3] = std::array::from_fn(|i| {
+            mat4::transform_point(transform, mesh.positions[tri[i] as usize])
+        });
+        if p.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(Error::Invalid(format!(
+                "{label} has a non-finite world-space coordinate after transform (hint: the placement overflows 32-bit floats)"
+            )));
+        }
+        let a = p[0].map(f64::from);
+        let b = p[1].map(f64::from);
+        let c = p[2].map(f64::from);
+        let e1 = sub(b, a);
+        let e2 = sub(c, a);
+        let n = cross(e1, e2);
+        let area2 = dot(n, n);
+        if !area2.is_finite() {
+            return Err(Error::Invalid(format!(
+                "{label} has a triangle whose area overflows 32-bit float coordinates"
+            )));
+        }
+        if area2 > 0.0 {
+            any_area = true;
+        }
+    }
+    if !any_area {
+        return Err(Error::Invalid(format!(
+            "{label} geometry is collapsed (every triangle has zero area)"
+        )));
+    }
+    Ok(())
+}
 
 /// Zero-length box, the bounds of an empty mesh.
 pub fn zero_bbox() -> Bbox {

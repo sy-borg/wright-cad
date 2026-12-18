@@ -286,6 +286,7 @@ pub fn pdf_bytes(drawings: &[Drawing]) -> Result<Vec<u8>, Error> {
     }
     let mut pages = Vec::with_capacity(drawings.len());
     for d in drawings {
+        d.validate()?;
         pages.push(page_from_drawing(d.clone())?);
     }
 

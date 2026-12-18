@@ -86,6 +86,11 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 color: color.unwrap_or([0.7, 0.72, 0.75, 1.0]),
                 geom_key: key,
             };
+            crate::meshutil::validate_placed_mesh(
+                &entity.mesh,
+                &entity.transform(),
+                &format!("entity '{}'", entity.name.trim()),
+            )?;
             let mesh = entity.mesh.clone();
             d.state.entities.insert(id, entity);
             Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None })

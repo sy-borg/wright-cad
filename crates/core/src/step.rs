@@ -148,7 +148,22 @@ pub fn step_bytes(parts: &[Part<'_>], title: &str) -> (Vec<u8>, Export) {
 
 /// Write a STEP file, returning `(resolved path, export)`.
 pub fn write_step(path: &str, parts: &[Part<'_>], title: &str) -> Result<(String, Export), Error> {
+    if parts.is_empty() {
+        return Err(Error::Invalid("nothing to export: no solid geometry".into()));
+    }
+    for part in parts {
+        crate::meshutil::validate_export_mesh(
+            part.mesh,
+            &part.transform,
+            &format!("export part '{}'", part.name.trim()),
+        )?;
+    }
     let (bytes, export) = step_bytes(parts, title);
+    if export.faces == 0 || export.solids + export.surfaces == 0 {
+        return Err(Error::Invalid(
+            "STEP export produced no faces (hint: geometry was empty or collapsed)".into(),
+        ));
+    }
     std::fs::write(path, &bytes).map_err(|e| {
         Error::Invalid(format!(
             "cannot write STEP to '{path}': {e} (hint: use an absolute path the server can write)"
@@ -494,7 +509,8 @@ fn quote(text: &str) -> String {
 /// keeps ordinary millimeter values short; very small/large magnitudes switch
 /// to the `1.E-7` spelling STEP parsers expect.
 fn real(v: f32) -> String {
-    if !v.is_finite() || v == 0.0 {
+    debug_assert!(v.is_finite(), "STEP export received a non-finite coordinate");
+    if v == 0.0 {
         return "0.".into();
     }
     let abs = v.abs();

@@ -15,7 +15,7 @@ use crate::document::{Config, Document, Param, Shape};
 use crate::{
     append_modeling, arrange_plans, assembly, assembly_solve, check_bounds,
     collect_drawing, compare, diff_documents, drawing_sheet, dxf, execute_modeling,
-    ensure_solid, expr, finish_curve_import, fmt_num, import2d, measure, mesh_import,
+    ensure_solid, expr, finish_curve_import, fmt_num, import2d, measure, mesh_import, meshutil,
     patch_program, pick, primitives, print, read_snapshot, reference_checks, refresh_part_program,
     refs, render, resolve_work_plane,
     selected_solids, sketch_validation, solid_validation, step, stl,
@@ -748,6 +748,14 @@ impl Engine {
                     d.rollback();
                     return Err(e);
                 }
+                // Named datums are geometry inputs for sketches, sections,
+                // mirrors and mates. Replay so dependents move with the
+                // updated definition and the live scene matches a reopened
+                // document; roll back the datum change if replay fails.
+                if let Err(e) = d.replay() {
+                    d.rollback();
+                    return Err(e);
+                }
                 Ok(CommandResult::DatumSet {
                     doc: *doc,
                     name: name.clone(),
@@ -766,6 +774,13 @@ impl Engine {
                 }
                 d.checkpoint();
                 d.state.datums.remove(name);
+                // Fail and restore the datum if any program step still needs
+                // it; otherwise replay so dependents update and the live
+                // scene matches a reopened document.
+                if let Err(e) = d.replay() {
+                    d.rollback();
+                    return Err(e);
+                }
                 Ok(CommandResult::DatumRemoved { doc: *doc, name: name.clone() })
             },
 
@@ -1447,16 +1462,20 @@ impl Engine {
                     None => d.state.entities.keys().copied().collect(),
                 };
                 // Sketches are drawings, not printable geometry — skip them.
-                let entries = ids
-                    .iter()
-                    .filter(|&&id| {
-                        d.state.entities.get(&id).map_or(false, |e| !matches!(e.shape, Shape::Sketch { .. }))
-                    })
-                    .map(|&id| {
-                        let e = d.state.entities.get(&id).ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
-                        Ok((e.mesh.clone(), e.transform()))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                let mut entries = Vec::new();
+                for id in ids {
+                    let e = d.state.entities.get(&id).ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
+                    if matches!(e.shape, Shape::Sketch { .. }) {
+                        continue;
+                    }
+                    let transform = e.transform();
+                    meshutil::validate_export_mesh(
+                        &e.mesh,
+                        &transform,
+                        &format!("entity '{}'", e.name.trim()),
+                    )?;
+                    entries.push((e.mesh.clone(), transform));
+                }
                 if entries.is_empty() {
                     return Err(Error::Invalid(
                         "nothing to export: no solid entities (hint: sketches are not meshes — extrude them into solids first)".into(),
@@ -1484,15 +1503,20 @@ impl Engine {
                         .state.entities
                         .get(&id)
                         .ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
-                    // Sketches are display-only, and empty solids would become
-                    // invalid 3MF objects — neither belongs in the build.
-                    if matches!(e.shape, Shape::Sketch { .. }) || e.mesh.indices.is_empty() {
+                    // Sketches are display-only, not 3MF build items.
+                    if matches!(e.shape, Shape::Sketch { .. }) {
                         continue;
                     }
+                    let transform = e.transform();
+                    meshutil::validate_export_mesh(
+                        &e.mesh,
+                        &transform,
+                        &format!("entity '{}'", e.name.trim()),
+                    )?;
                     parts.push(threemf::Part {
                         name: &e.name,
                         mesh: &e.mesh,
-                        transform: e.transform(),
+                        transform,
                         color: e.color,
                     });
                 }
@@ -1552,15 +1576,20 @@ impl Engine {
                         .state.entities
                         .get(&id)
                         .ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
-                    // Sketches are display-only; empty solids would produce
-                    // an empty shell.
-                    if matches!(e.shape, Shape::Sketch { .. }) || e.mesh.indices.is_empty() {
+                    // Sketches are display-only, not STEP topology.
+                    if matches!(e.shape, Shape::Sketch { .. }) {
                         continue;
                     }
+                    let transform = e.transform();
+                    meshutil::validate_export_mesh(
+                        &e.mesh,
+                        &transform,
+                        &format!("entity '{}'", e.name.trim()),
+                    )?;
                     parts.push(step::Part {
                         name: &e.name,
                         mesh: &e.mesh,
-                        transform: e.transform(),
+                        transform,
                     });
                 }
                 if parts.is_empty() {

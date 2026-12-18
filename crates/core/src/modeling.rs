@@ -25,11 +25,13 @@ pub(crate) fn adopt_world_mesh(
         .get(&entity)
         .ok_or(Error::UnknownEntity { doc, entity })?
         .transform();
+    crate::meshutil::validate_mesh_finite(world, "solid geometry")?;
     let inv = mat4::inverse(&transform)
         .ok_or_else(|| Error::Invalid(format!("entity {entity} has a singular transform")))?;
     let positions: Vec<[f32; 3]> =
         world.positions.iter().map(|&p| mat4::transform_point(&inv, p)).collect();
     let mesh = boolean::crease_mesh(&positions, &world.indices);
+    crate::meshutil::validate_mesh_finite(&mesh, "solid geometry")?;
     let volume = fillet::signed_volume(world);
     let tris = mesh.indices.len() / 3;
     let e = d.entity_mut(entity)?;
@@ -200,7 +202,9 @@ pub(crate) fn localize_world(transform: &Mat4, world: &Mesh) -> Result<Mesh> {
         .iter()
         .map(|&p| mat4::transform_point(&inv, p))
         .collect();
-    Ok(boolean::crease_mesh(&positions, &world.indices))
+    let mesh = boolean::crease_mesh(&positions, &world.indices);
+    crate::meshutil::validate_mesh_finite(&mesh, "solid geometry")?;
+    Ok(mesh)
 }
 
 pub(crate) fn shell_solid(
@@ -424,6 +428,12 @@ pub(crate) fn add_entity(
             unreachable!("derived solid shapes are not tessellated here")
         },
     };
+    let transform = mat4::compose(translation, rotation_deg, scale);
+    crate::meshutil::validate_export_mesh(
+        &mesh,
+        &transform,
+        &format!("entity '{}'", name.trim()),
+    )?;
     let entity = Entity {
         id,
         name,

@@ -8836,3 +8836,341 @@ fn workspace_engine_confines_file_commands() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn updating_or_removing_a_named_datum_replays_dependents() {
+    let mut e = engine();
+    let top_plane = |z: f64| wright_protocol::DatumKind::Plane {
+        origin: [num(0.0), num(0.0), num(z)],
+        normal: [num(0.0), num(0.0), num(1.0)],
+        x_axis: Some([num(1.0), num(0.0), num(0.0)]),
+    };
+    e.execute(Command::SetDatum {
+        doc: 1,
+        name: "top".into(),
+        description: None,
+        datum: top_plane(0.0),
+    })
+    .unwrap();
+    let s = add_sketch_on(&mut e, "on-top", SketchPlane::Named { name: "top".into() });
+    add_line(&mut e, s, [-5.0, -5.0], [5.0, -5.0]);
+    add_line(&mut e, s, [5.0, -5.0], [5.0, 5.0]);
+    add_line(&mut e, s, [5.0, 5.0], [-5.0, 5.0]);
+    add_line(&mut e, s, [-5.0, 5.0], [-5.0, -5.0]);
+    let solid = match e
+        .execute(Command::Extrude {
+            doc: 1,
+            sketch: s,
+            distance: num(2.0),
+            name: Some("tab".into()),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::SolidCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let bbox_z = |e: &mut Engine| match e.execute(Command::GetScene { doc: 1 }).unwrap() {
+        CommandResult::Scene { entities, .. } => {
+            let b = entities.iter().find(|x| x.id == solid).unwrap().world_bbox;
+            (b.min[2], b.max[2])
+        },
+        r => panic!("unexpected result {r:?}"),
+    };
+    let before = bbox_z(&mut e);
+    assert!((before.0 - 0.0).abs() < 1e-5 && (before.1 - 2.0).abs() < 1e-5, "{before:?}");
+
+    // A live datum update must move the sketch and everything built from it.
+    e.execute(Command::SetDatum {
+        doc: 1,
+        name: "top".into(),
+        description: None,
+        datum: top_plane(25.0),
+    })
+    .unwrap();
+    let moved = bbox_z(&mut e);
+    assert!((moved.0 - 25.0).abs() < 1e-5 && (moved.1 - 27.0).abs() < 1e-5, "{moved:?}");
+    let live_sig = scene_sig(&e);
+    let (_, wcad) = temp_file("wright_datum_update.wcad");
+    e.execute(Command::SaveDocument { doc: 1, path: wcad.clone(), source: None })
+        .unwrap();
+    let mut opened = Engine::new();
+    opened.execute(Command::OpenDocument { path: wcad, name: None }).unwrap();
+    let opened_sig = validate::scene_signature(opened.docs[&1].entities());
+    assert_eq!(live_sig, opened_sig, "live scene and reopened replay must agree");
+    let opened_z = bbox_z(&mut opened);
+    assert!((opened_z.0 - 25.0).abs() < 1e-5 && (opened_z.1 - 27.0).abs() < 1e-5, "{opened_z:?}");
+
+    // Removing a datum that dependent geometry still needs fails cleanly and
+    // leaves both the datum and the scene unchanged.
+    let err = e
+        .execute(Command::RemoveDatum { doc: 1, name: "top".into() })
+        .unwrap_err();
+    assert!(err.to_string().contains("no datum 'top'"), "{err}");
+    assert_eq!(scene_sig(&e), live_sig);
+    match e.execute(Command::GetDatums { doc: 1 }).unwrap() {
+        CommandResult::Datums { datums, .. } => assert!(datums.iter().any(|d| d.name == "top")),
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // An unreferenced datum can be removed, and removal replays cleanly.
+    e.execute(Command::SetDatum {
+        doc: 1,
+        name: "unused".into(),
+        description: None,
+        datum: wright_protocol::DatumKind::Point {
+            position: [num(1.0), num(2.0), num(3.0)],
+        },
+    })
+    .unwrap();
+    e.execute(Command::RemoveDatum { doc: 1, name: "unused".into() }).unwrap();
+    assert_eq!(scene_sig(&e), live_sig);
+}
+
+#[test]
+fn base_suppression_survives_save_open_without_configs_and_parameter_edit() {
+    let mut e = engine();
+    let id = add_box(&mut e, [0.0; 3], [10.0; 3]);
+    e.execute(Command::Fillet {
+        doc: 1,
+        entity: id,
+        radius: num(1.0),
+        radius_end: None,
+        extent: None,
+        edges: None,
+        min_angle_deg: None,
+    })
+    .unwrap();
+    match e
+        .execute(Command::Suppress { doc: 1, steps: vec![1], suppress: true })
+        .unwrap()
+    {
+        CommandResult::SuppressionChanged { suppressed, .. } => assert_eq!(suppressed, vec![1]),
+        r => panic!("unexpected result {r:?}"),
+    }
+    let volume = volume_of(&mut e, id);
+    let sig = scene_sig(&e);
+    let (_, wcad) = temp_file("wright_base_suppressed.wcad");
+    e.execute(Command::SaveDocument { doc: 1, path: wcad.clone(), source: None })
+        .unwrap();
+
+    let mut opened = Engine::new();
+    opened.execute(Command::OpenDocument { path: wcad.clone(), name: None }).unwrap();
+    assert_eq!(program_of(&mut opened).1, vec![1]);
+    assert_eq!(validate::scene_signature(opened.docs[&1].entities()), sig);
+    assert!((volume_of(&mut opened, id) - volume).abs() < 1e-6);
+
+    // An unrelated parameter edit triggers a replay; the suppressed fillet
+    // must stay suppressed instead of silently coming back.
+    opened
+        .execute(Command::SetParameter {
+            doc: 1,
+            name: "unused".into(),
+            value: num(42.0),
+            description: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            derived: false,
+        })
+        .unwrap();
+    assert_eq!(program_of(&mut opened).1, vec![1]);
+    assert!((volume_of(&mut opened, id) - volume).abs() < 1e-6);
+    assert_eq!(validate::scene_signature(opened.docs[&1].entities()), sig);
+
+    // The suppressed base set also persists through another save/open.
+    let (_, wcad2) = temp_file("wright_base_suppressed_again.wcad");
+    opened.execute(Command::SaveDocument { doc: 1, path: wcad2.clone(), source: None })
+        .unwrap();
+    let mut reopened = Engine::new();
+    reopened.execute(Command::OpenDocument { path: wcad2, name: None }).unwrap();
+    assert_eq!(program_of(&mut reopened).1, vec![1]);
+    assert!((volume_of(&mut reopened, id) - volume).abs() < 1e-6);
+}
+
+#[test]
+fn non_finite_scalars_and_expressions_are_rejected() {
+    let mut e = engine();
+    let err = e
+        .execute(Command::AddBox {
+            doc: 1,
+            name: "huge".into(),
+            center: vec3(0.0),
+            size: [num(1e308), num(1.0), num(1.0)],
+            color: None,
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("32-bit float"), "{err}");
+    match e.execute(Command::GetScene { doc: 1 }).unwrap() {
+        CommandResult::Scene { entities, .. } => assert!(entities.is_empty()),
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    let err = e
+        .execute(Command::AddBox {
+            doc: 1,
+            name: "overflow".into(),
+            center: vec3(0.0),
+            size: [Scalar::Expression("1e999".into()), num(1.0), num(1.0)],
+            color: None,
+        })
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("non-finite") || err.to_string().contains("not finite"),
+        "{err}"
+    );
+
+    let id = add_box(&mut e, [0.0; 3], [10.0; 3]);
+    // A binary arithmetic overflow/NaN must be rejected centrally too.
+    set_num(&mut e, "huge", 1e308);
+    for expr in ["huge*2", "huge+huge", "1e999-1e999"] {
+        let err = e
+            .execute(Command::Transform {
+                doc: 1,
+                entity: id,
+                translation: None,
+                rotation_deg: None,
+                scale: Some(vec3_expr(expr)),
+            })
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("non-finite") || err.to_string().contains("not finite"),
+            "{expr}: {err}"
+        );
+    }
+    match e.execute(Command::GetScene { doc: 1 }).unwrap() {
+        CommandResult::Scene { entities, .. } => {
+            let e = entities.iter().find(|x| x.id == id).unwrap();
+            assert_eq!(e.scale, [1.0, 1.0, 1.0], "failed transforms must not stick");
+            assert!(e.mesh.positions.iter().flatten().all(|v| v.is_finite()));
+            assert!(e.world_bbox.min.iter().chain(&e.world_bbox.max).all(|v| v.is_finite()));
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+fn vec3_expr(expr: &str) -> SVec3 {
+    [
+        Scalar::Expression(expr.into()),
+        Scalar::Expression(expr.into()),
+        Scalar::Expression(expr.into()),
+    ]
+}
+
+#[test]
+fn exports_reject_non_finite_empty_or_collapsed_geometry_without_files() {
+    // Non-finite geometry, even if it reaches an entity (e.g. from a crafted
+    // snapshot or a direct state mutation), must fail every 3D export before
+    // any output file is written.
+    let mut e = engine();
+    let id = add_box(&mut e, [0.0; 3], [10.0; 3]);
+    e.docs
+        .get_mut(&1)
+        .unwrap()
+        .state
+        .entities
+        .get_mut(&id)
+        .unwrap()
+        .mesh
+        .positions[0][0] = f32::INFINITY;
+    let stl_path = temp_file("wright_reject_inf.stl").0;
+    let three_path = temp_file("wright_reject_inf.3mf").0;
+    let step_path = temp_file("wright_reject_inf.step").0;
+    for p in [&stl_path, &three_path, &step_path] {
+        let _ = std::fs::remove_file(p);
+    }
+    assert!(e
+        .execute(Command::ExportStl {
+            doc: 1,
+            path: stl_path.to_string_lossy().into_owned(),
+            entities: None,
+            config: None,
+        })
+        .is_err());
+    assert!(e
+        .execute(Command::Export3mf {
+            doc: 1,
+            path: three_path.to_string_lossy().into_owned(),
+            entities: None,
+            config: None,
+        })
+        .is_err());
+    assert!(e
+        .execute(Command::ExportStep {
+            doc: 1,
+            path: step_path.to_string_lossy().into_owned(),
+            entities: None,
+            config: None,
+        })
+        .is_err());
+    assert!(!stl_path.exists() && !three_path.exists() && !step_path.exists());
+
+    // Empty geometry is rejected too.
+    let mut empty = engine();
+    let id = add_box(&mut empty, [0.0; 3], [10.0; 3]);
+    empty
+        .docs
+        .get_mut(&1)
+        .unwrap()
+        .state
+        .entities
+        .get_mut(&id)
+        .unwrap()
+        .mesh
+        .indices
+        .clear();
+    let path = temp_file("wright_reject_empty.stl").0;
+    let _ = std::fs::remove_file(&path);
+    assert!(empty
+        .execute(Command::ExportStl {
+            doc: 1,
+            path: path.to_string_lossy().into_owned(),
+            entities: None,
+            config: None,
+        })
+        .is_err());
+    assert!(!path.exists());
+
+    // Collapsed geometry (a zero-area triangle / zero scale) is rejected by
+    // STL, 3MF and STEP rather than succeeding with an empty/broken file.
+    let mut collapsed = engine();
+    collapsed
+        .execute(Command::AddMesh {
+            doc: 1,
+            name: "line".into(),
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            indices: vec![0, 1, 2],
+            smooth_angle_deg: None,
+            color: None,
+        })
+        .unwrap();
+    for suffix in ["stl", "3mf", "step"] {
+        let path = temp_file(&format!("wright_reject_collapsed.{suffix}")).0;
+        let _ = std::fs::remove_file(&path);
+        let path_s = path.to_string_lossy().into_owned();
+        let result = match suffix {
+            "stl" => collapsed.execute(Command::ExportStl {
+                doc: 1,
+                path: path_s,
+                entities: None,
+                config: None,
+            }),
+            "3mf" => collapsed.execute(Command::Export3mf {
+                doc: 1,
+                path: path_s,
+                entities: None,
+                config: None,
+            }),
+            _ => collapsed.execute(Command::ExportStep {
+                doc: 1,
+                path: path_s,
+                entities: None,
+                config: None,
+            }),
+        };
+        let err = result.expect_err(suffix);
+        assert!(err.to_string().contains("collapsed"), "{suffix}: {err}");
+        assert!(!path.exists(), "{suffix} wrote a file for collapsed geometry");
+    }
+}

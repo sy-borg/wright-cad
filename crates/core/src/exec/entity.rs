@@ -30,6 +30,12 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 // Solids built from the sketch follow its placement.
                 d.after_sketch_change(*doc, *entity)?;
             }
+            let e = d.entity_mut(*entity)?;
+            crate::meshutil::validate_placed_mesh(
+                &e.mesh,
+                &e.transform(),
+                &format!("entity '{}'", e.name.trim()),
+            )?;
             Ok(CommandResult::Transformed { doc: *doc, entity: *entity })
         },
 

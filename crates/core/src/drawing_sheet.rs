@@ -37,7 +37,7 @@ use crate::drawing::{self, Curve, CurveKind, Drawing, Role};
 use crate::mat4;
 use crate::primitives;
 use crate::vecmath::{cross, dot, normalize_finite as normalize};
-use crate::{assembly, Document, Error, Result};
+use crate::{assembly, meshutil, Document, Error, Result};
 
 /// Everything the sheet builder needs from an export command.
 pub struct SheetOptions<'a> {
@@ -247,13 +247,18 @@ fn build_topo(positions: &[Vec3], indices: &[u32]) -> Topo {
     }
 }
 
-fn collect_items(d: &Document) -> Vec<WorldItem> {
+fn collect_items(d: &Document) -> Result<Vec<WorldItem>> {
     let mut out = Vec::new();
     for e in d.entities().values() {
         if matches!(e.shape, crate::Shape::Sketch { .. }) || e.mesh.positions.is_empty() {
             continue;
         }
         let model: Mat4 = e.transform();
+        meshutil::validate_export_mesh(
+            &e.mesh,
+            &model,
+            &format!("entity '{}'", e.name.trim()),
+        )?;
         let positions: Vec<Vec3> = e
             .mesh
             .positions
@@ -279,7 +284,7 @@ fn collect_items(d: &Document) -> Vec<WorldItem> {
             topo,
         });
     }
-    out
+    Ok(out)
 }
 
 // --- hidden-line removal ------------------------------------------------------
@@ -1512,7 +1517,7 @@ fn sheet_bbox(d: &Drawing) -> Option<([f64; 2], [f64; 2])> {
 // --- public entry points ------------------------------------------------------
 
 pub fn build(d: &Document, opts: &SheetOptions<'_>) -> Result<(Drawing, usize)> {
-    let items = collect_items(d);
+    let items = collect_items(d)?;
     if items.is_empty() {
         return Err(Error::Invalid(
             "nothing to draw: the document has no printable solids (hint: extrude a sketch \
@@ -2168,7 +2173,7 @@ mod tests {
             e.execute(Command::Delete { doc, entity: id }).unwrap();
         }
         let d = e.doc_for_test(doc);
-        let items = collect_items(d);
+        let items = collect_items(d).unwrap();
         assert_eq!(items.len(), 1);
         let spec = DrawingViewSpec {
             view: ViewKind::Top,

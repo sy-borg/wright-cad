@@ -699,6 +699,7 @@ pub(crate) fn refresh_sketch(d: &mut Document, doc: DocId, sketch: EntityId) -> 
     };
     let report = sketch::solve(&mut elements, &constraints);
     let mesh = sketch::display_mesh(&elements);
+    crate::meshutil::validate_mesh_finite(&mesh, "sketch display geometry")?;
     let key = rebuild::sketch_key(&elements);
     let (se, sc, _, _, solved, residual, dof, over_constrained, diagnostics) =
         sketch_parts(d, sketch)?;
