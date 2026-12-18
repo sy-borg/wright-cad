@@ -11,6 +11,7 @@
 //! policy keeps a command from touching the rest of that container even when
 //! it was written against a local engine.
 
+use std::fs::OpenOptions;
 use std::path::{Component, Path, PathBuf};
 
 use crate::{Error, Result};
@@ -82,51 +83,160 @@ impl Workspace {
     /// Missing parent directories inside the workspace are created (hosted
     /// clients should not have to know the directory layout in advance). Each
     /// level is canonicalized before descending, so an existing symlink cannot
-    /// carry the write outside the root.
+    /// carry the write outside the root. A final-component symlink is rejected
+    /// whether or not its target exists, so a dangling link cannot redirect a
+    /// later write outside the workspace.
     pub fn write(&self, path: &str) -> Result<String> {
         let Some(root) = &self.root else {
             return Ok(path.to_string());
         };
-        let joined = join_relative(root, path)?;
-        let file = joined.file_name().ok_or_else(|| {
-            Error::Invalid(format!(
-                "path '{path}' names no file (hint: include a file name, e.g. exports/part.stl)"
-            ))
-        })?;
-        let parent = joined.parent().unwrap_or(root);
+        let target = resolve_rooted_write(root, path)?;
+        Ok(target.to_string_lossy().into_owned())
+    }
 
-        let rel = parent.strip_prefix(root).map_err(|_| {
-            Error::Invalid(format!(
-                "path '{path}' is outside the workspace (hint: paths are relative to the project root)"
-            ))
-        })?;
-        let mut dir = root.clone();
-        for component in rel.components() {
-            dir.push(component.as_os_str());
-            if !dir.exists() {
+    /// Write `bytes` to a path, applying the workspace policy and opening the
+    /// final component without following symlinks.
+    ///
+    /// This is the write path every command should use: `workspace.write`
+    /// alone only validates a name, while the no-follow open closes the
+    /// dangling-symlink and check-then-write gaps. Local (unrestricted)
+    /// engines keep the original pass-through behavior.
+    pub fn write_bytes(&self, path: &str, bytes: &[u8]) -> Result<String> {
+        let Some(root) = &self.root else {
+            std::fs::write(path, bytes).map_err(|e| {
+                Error::Invalid(format!(
+                    "cannot write '{path}': {e} (hint: use a path the server can write)"
+                ))
+            })?;
+            return Ok(std::fs::canonicalize(path)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| path.to_string()));
+        };
+
+        let target = resolve_rooted_write(root, path)?;
+        write_nofollow(&target, path, bytes)?;
+        Ok(std::fs::canonicalize(&target)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| target.to_string_lossy().into_owned()))
+    }
+}
+
+/// Resolve a write target under a rooted workspace, creating missing parent
+/// directories, checking every parent against the root, and rejecting a
+/// final-component symlink (including a dangling one).
+fn resolve_rooted_write(root: &Path, path: &str) -> Result<PathBuf> {
+    let joined = join_relative(root, path)?;
+    let file = joined.file_name().ok_or_else(|| {
+        Error::Invalid(format!(
+            "path '{path}' names no file (hint: include a file name, e.g. exports/part.stl)"
+        ))
+    })?;
+    let parent = joined.parent().unwrap_or(root);
+
+    let rel = parent.strip_prefix(root).map_err(|_| {
+        Error::Invalid(format!(
+            "path '{path}' is outside the workspace (hint: paths are relative to the project root)"
+        ))
+    })?;
+    let mut dir = root.to_path_buf();
+    for component in rel.components() {
+        dir.push(component.as_os_str());
+        match std::fs::symlink_metadata(&dir) {
+            Ok(_) => {},
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 std::fs::create_dir(&dir).map_err(|e| {
                     Error::Invalid(format!(
                         "cannot create workspace directory '{}': {e}",
                         dir.display()
                     ))
                 })?;
-            }
-            let canon = std::fs::canonicalize(&dir).map_err(|e| {
-                Error::Invalid(format!(
-                    "cannot resolve workspace directory '{}': {e}",
+            },
+            Err(e) => {
+                return Err(Error::Invalid(format!(
+                    "cannot inspect workspace directory '{}': {e}",
                     dir.display()
-                ))
-            })?;
-            ensure_inside(root, &canon, path)?;
+                )));
+            },
         }
-
-        let target = dir.join(file);
-        // Writing through an existing symlink must not escape either.
-        if let Ok(canon) = std::fs::canonicalize(&target) {
-            ensure_inside(root, &canon, path)?;
-        }
-        Ok(target.to_string_lossy().into_owned())
+        let canon = std::fs::canonicalize(&dir).map_err(|e| {
+            Error::Invalid(format!(
+                "cannot resolve workspace directory '{}': {e}",
+                dir.display()
+            ))
+        })?;
+        ensure_inside(root, &canon, path)?;
     }
+
+    let target = dir.join(file);
+    match std::fs::symlink_metadata(&target) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(Error::Invalid(format!(
+                    "path '{path}' is a symlink (hint: workspace writes may not follow symlinks; \
+                     remove it or choose another path)"
+                )));
+            }
+            if meta.is_dir() {
+                return Err(Error::Invalid(format!(
+                    "path '{path}' is a directory (hint: include a file name, e.g. exports/part.stl)"
+                )));
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+        Err(e) => {
+            return Err(Error::Invalid(format!(
+                "cannot inspect workspace target '{path}': {e}"
+            )));
+        },
+    }
+    Ok(target)
+}
+
+#[cfg(unix)]
+fn write_nofollow(target: &Path, requested: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut options = OpenOptions::new();
+    options
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .custom_flags(libc::O_NOFOLLOW);
+    let mut file = options.open(target).map_err(|e| {
+        if e.raw_os_error() == Some(libc::ELOOP) {
+            Error::Invalid(format!(
+                "path '{requested}' is a symlink (hint: workspace writes may not follow symlinks; \
+                 remove it or choose another path)"
+            ))
+        } else {
+            Error::Invalid(format!(
+                "cannot write '{requested}': {e} (hint: use a path the server can write)"
+            ))
+        }
+    })?;
+    file.write_all(bytes).map_err(|e| {
+        Error::Invalid(format!(
+            "cannot write '{requested}': {e} (hint: use a path the server can write)"
+        ))
+    })
+}
+
+#[cfg(not(unix))]
+fn write_nofollow(target: &Path, requested: &str, bytes: &[u8]) -> Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(target) {
+        if meta.file_type().is_symlink() {
+            return Err(Error::Invalid(format!(
+                "path '{requested}' is a symlink (hint: workspace writes may not follow symlinks; \
+                 remove it or choose another path)"
+            )));
+        }
+    }
+    std::fs::write(target, bytes).map_err(|e| {
+        Error::Invalid(format!(
+            "cannot write '{requested}': {e} (hint: use a path the server can write)"
+        ))
+    })
 }
 
 /// Join a client path under `root`, rejecting anything that could address a
@@ -247,9 +357,41 @@ mod tests {
 
         let ws = Workspace::rooted(&dir).unwrap();
         assert!(ws.read("alias.wcad").is_err());
+        assert!(ws.write("alias.wcad").is_err());
+        assert!(ws.write_bytes("alias.wcad", b"overwrite").is_err());
+        assert_eq!(std::fs::read_to_string(outside.join("secret.wcad")).unwrap(), "{}");
         assert!(ws.read("outdir/secret.wcad").is_err());
         assert!(ws.write("outdir/new.stl").is_err());
+        assert!(ws.write_bytes("outdir/new.stl", b"solid").is_err());
         assert!(!outside.join("new.stl").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rooted_rejects_dangling_final_symlinks_and_writes_without_following() {
+        let dir = scratch("dangling");
+        let outside = scratch("dangling-outside");
+        let link = dir.join("dangling.wcad");
+        let victim = outside.join("created-by-save.wcad");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+
+        let ws = Workspace::rooted(&dir).unwrap();
+        assert!(ws.write("dangling.wcad").is_err());
+        assert!(ws.write_bytes("dangling.wcad", b"{}").is_err());
+        assert!(!victim.exists(), "write followed the dangling symlink");
+
+        // Existing final-component symlinks to an outside file are refused
+        // too, and the target stays untouched.
+        let secret = outside.join("secret.wcad");
+        std::fs::write(&secret, b"original").unwrap();
+        std::os::unix::fs::symlink(&secret, dir.join("alias.wcad")).unwrap();
+        assert!(ws.write("alias.wcad").is_err());
+        assert!(ws.write_bytes("alias.wcad", b"overwrite").is_err());
+        assert_eq!(std::fs::read(&secret).unwrap(), b"original");
+
+        let resolved = ws.write_bytes("nested/out.wcad", b"inside").unwrap();
+        assert!(Path::new(&resolved).starts_with(ws.root().unwrap()));
+        assert_eq!(std::fs::read(resolved).unwrap(), b"inside");
     }
 
     #[test]

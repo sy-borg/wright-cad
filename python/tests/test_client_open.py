@@ -5,6 +5,7 @@ No server or real socket is needed: discovery is exercised with mocks, and
 """
 import json
 import os
+import stat
 import tempfile
 import unittest
 from unittest import mock
@@ -133,6 +134,62 @@ class OpenDiscoveryTest(unittest.TestCase):
         self.assertEqual(
             client_mod._session_key("/home/sa/src/wright-cad"), "ca9f27a9e426936c"
         )
+
+
+class SessionPublicationTest(unittest.TestCase):
+    def test_write_session_does_not_follow_predictable_temp_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sessions = os.path.join(tmp, "sessions")
+            os.makedirs(sessions, mode=0o700)
+            sentinel = os.path.join(tmp, "sentinel.txt")
+            with open(sentinel, "w", encoding="utf-8") as f:
+                f.write("original")
+            with mock.patch.dict(
+                os.environ, {client_mod._SESSION_ENV: sessions}, clear=False
+            ):
+                path = client_mod._session_path()
+                # Both the old predictable temporary name and the final
+                # descriptor path are pre-created as links to the victim.
+                os.symlink(sentinel, path.with_suffix(".tmp"))
+                os.symlink(sentinel, path)
+                client_mod._write_session("127.0.0.1", 9124)
+
+                with open(sentinel, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), "original")
+                self.assertFalse(path.is_symlink())
+                data = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(data["port"], 9124)
+                leftovers = [
+                    name
+                    for name in os.listdir(sessions)
+                    if name.endswith(".tmp")
+                    and not os.path.islink(os.path.join(sessions, name))
+                ]
+                self.assertEqual(leftovers, [])
+
+    def test_session_directory_is_private_and_rejects_directory_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sessions = os.path.join(tmp, "nested", "sessions")
+            with mock.patch.dict(
+                os.environ, {client_mod._SESSION_ENV: sessions}, clear=False
+            ):
+                client_mod._write_session("127.0.0.1", 8000)
+                self.assertTrue(client_mod._session_path().is_file())
+                st = os.lstat(sessions)
+                self.assertTrue(stat.S_ISDIR(st.st_mode))
+                self.assertEqual(stat.S_IMODE(st.st_mode) & 0o077, 0)
+                if hasattr(os, "geteuid"):
+                    self.assertEqual(st.st_uid, os.geteuid())
+
+            outside = os.path.join(tmp, "outside")
+            os.makedirs(outside)
+            link = os.path.join(tmp, "link-sessions")
+            os.symlink(outside, link)
+            with mock.patch.dict(
+                os.environ, {client_mod._SESSION_ENV: link}, clear=False
+            ):
+                client_mod._write_session("127.0.0.1", 8001)
+            self.assertEqual(os.listdir(outside), [])
 
 
 class DocumentHelperTest(unittest.TestCase):

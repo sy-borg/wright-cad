@@ -172,6 +172,189 @@ fn hosted_engine_confines_file_commands_to_its_workspace() {
     assert!(!Path::new("/tmp/wright-escape.wcad").exists());
 }
 
+#[cfg(unix)]
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "wright-remote-extra-{}-{}-{name}",
+        std::process::id(),
+        free_port()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[cfg(unix)]
+#[test]
+fn hosted_engine_refuses_symlink_write_targets() {
+    use std::os::unix::fs::symlink;
+
+    let engine = start("links");
+    std::fs::create_dir_all(&engine.dir).unwrap();
+    let outside = scratch("links-outside");
+    let mut client = Client::connect(&engine);
+    ok(&client.call("initialize", json!({})));
+    ok(&client.call("create_document", json!({"name": "links"})));
+    ok(&client.call(
+        "add_box",
+        json!({"doc": 1, "name": "box", "center": [0, 0, 0], "size": [10, 10, 10]}),
+    ));
+
+    let victim = outside.join("victim.wcad");
+    std::fs::write(&victim, b"original").unwrap();
+    let created = outside.join("created-by-save.wcad");
+    symlink(&created, engine.dir.join("dangling.wcad")).unwrap();
+    symlink(&victim, engine.dir.join("alias.wcad")).unwrap();
+    symlink(&outside, engine.dir.join("outdir")).unwrap();
+    let created_stl = outside.join("created.stl");
+    symlink(&created_stl, engine.dir.join("dangling.stl")).unwrap();
+
+    for path in ["dangling.wcad", "alias.wcad", "outdir/new.wcad"] {
+        let response = client.call("save_document", json!({"doc": 1, "path": path}));
+        let message = response["error"]["message"].as_str().unwrap_or("");
+        assert!(
+            message.contains("workspace") || message.contains("symlink"),
+            "unexpected error for '{path}': {response}"
+        );
+    }
+    let response = client.call("export_stl", json!({"doc": 1, "path": "dangling.stl"}));
+    assert!(response.get("error").is_some(), "export followed symlink: {response}");
+
+    assert!(!created.exists(), "write followed a dangling symlink outside the workspace");
+    assert!(!created_stl.exists(), "export followed a dangling symlink outside the workspace");
+    assert_eq!(std::fs::read(&victim).unwrap(), b"original");
+    assert!(!outside.join("new.wcad").exists());
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[cfg(unix)]
+#[test]
+fn hosted_engine_validates_all_derived_drawing_sheet_paths_before_writing() {
+    use std::os::unix::fs::symlink;
+
+    let engine = start("sheets");
+    std::fs::create_dir_all(&engine.dir).unwrap();
+    let outside = scratch("sheets-outside");
+    let mut client = Client::connect(&engine);
+    ok(&client.call("initialize", json!({})));
+    ok(&client.call("create_document", json!({"name": "sheets"})));
+    ok(&client.call(
+        "add_box",
+        json!({"doc": 1, "name": "box", "center": [0, 0, 0], "size": [10, 10, 10]}),
+    ));
+
+    let victim = outside.join("victim.svg");
+    std::fs::write(&victim, b"original").unwrap();
+    symlink(&victim, engine.dir.join("sheet-2.svg")).unwrap();
+    let response = client.call(
+        "export_drawing",
+        json!({
+            "doc": 1,
+            "path": "sheet.svg",
+            "format": "svg",
+            "sheets": [
+                {"title": "one", "views": [{"view": "front"}]},
+                {"title": "two", "views": [{"view": "top"}]}
+            ]
+        }),
+    );
+    assert!(response.get("error").is_some(), "derived link accepted: {response}");
+    assert_eq!(std::fs::read(&victim).unwrap(), b"original");
+    assert!(
+        !engine.dir.join("sheet-1.svg").exists(),
+        "sheet-1.svg was written before sheet-2.svg was validated"
+    );
+
+    // A dangling derived path is rejected before any output too (DXF).
+    let dangling = outside.join("created-2.dxf");
+    symlink(&dangling, engine.dir.join("sheet-2.dxf")).unwrap();
+    let response = client.call(
+        "export_drawing",
+        json!({
+            "doc": 1,
+            "path": "sheet.dxf",
+            "format": "dxf",
+            "sheets": [
+                {"title": "one", "views": [{"view": "front"}]},
+                {"title": "two", "views": [{"view": "top"}]}
+            ]
+        }),
+    );
+    assert!(response.get("error").is_some(), "derived dangling link accepted: {response}");
+    assert!(!dangling.exists());
+    assert!(!engine.dir.join("sheet-1.dxf").exists());
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[cfg(unix)]
+fn session_key(path: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in path.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+#[cfg(unix)]
+#[test]
+fn hosted_engine_does_not_follow_predictable_session_temp_symlinks() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = scratch("session");
+    let dir = base.join("project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let sessions = base.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let sentinel = base.join("sentinel.txt");
+    std::fs::write(&sentinel, b"original").unwrap();
+    let key = session_key(&dir.to_string_lossy());
+    let port = free_port();
+
+    // The shell keeps its PID across exec, so the pre-placed predictable
+    // `session-<hash>.tmp<PID>` link names the exact process that will run
+    // the engine.
+    let script = concat!(
+        "mkdir -p \"$WRIGHT_SESSION_DIR\" && chmod 700 \"$WRIGHT_SESSION_DIR\" && ",
+        "ln -s \"$SENTINEL\" \"$WRIGHT_SESSION_DIR/session-$KEY.tmp$$\" && ",
+        "exec \"$WRIGHT_BIN\" --tcp \"$PORT\" --workspace \"$WORKSPACE\""
+    );
+    let child = Process::new("sh")
+        .arg("-c")
+        .arg(script)
+        .env("WRIGHT_BIN", env!("CARGO_BIN_EXE_wright"))
+        .env("WRIGHT_SESSION_DIR", &sessions)
+        .env("SENTINEL", &sentinel)
+        .env("KEY", &key)
+        .env("PORT", port.to_string())
+        .env("WORKSPACE", &dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn wright via shell");
+    let engine = Engine { child, port, dir: dir.clone() };
+    let mut client = Client::connect(&engine);
+    ok(&client.call("initialize", json!({})));
+
+    assert_eq!(
+        std::fs::read(&sentinel).unwrap(),
+        b"original",
+        "session publication followed a predictable temp symlink"
+    );
+    let descriptor = sessions.join(format!("session-{key}.json"));
+    let meta = std::fs::symlink_metadata(&descriptor).expect("published descriptor");
+    assert!(!meta.file_type().is_symlink());
+    let value: Value =
+        serde_json::from_str(&std::fs::read_to_string(&descriptor).unwrap()).unwrap();
+    assert_eq!(value["port"], port);
+    let dir_mode = std::fs::symlink_metadata(&sessions).unwrap().permissions().mode() & 0o077;
+    assert_eq!(dir_mode, 0, "session directory is not private");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn a_hosted_engine_broadcasts_scene_changed_to_other_connections() {
     let engine = start("notify");

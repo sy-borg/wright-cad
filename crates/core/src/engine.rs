@@ -863,11 +863,11 @@ impl Engine {
                 config,
             } => {
                 let d = self.doc_for_export(*doc, config)?;
-                let path = self.workspace.write(path)?;
                 drawing_sheet::export(
+                    &self.workspace,
                     &d,
                     *doc,
-                    &path,
+                    path,
                     *format,
                     drawing_sheet::SheetOptions {
                         title: title.as_deref(),
@@ -1481,8 +1481,7 @@ impl Engine {
                         "nothing to export: no solid entities (hint: sketches are not meshes — extrude them into solids first)".into(),
                     ));
                 }
-                let path = self.workspace.write(path)?;
-                let (resolved, tris) = stl::write_stl(&path, &entries)?;
+                let (resolved, tris) = stl::write_stl_in(&self.workspace, path, &entries)?;
                 Ok(CommandResult::StlExported {
                     doc: *doc,
                     path: resolved,
@@ -1525,8 +1524,8 @@ impl Engine {
                         "nothing to export: no solid entities (hint: sketches are not meshes — extrude them into solids first)".into(),
                     ));
                 }
-                let path = self.workspace.write(path)?;
-                let (resolved, objects, tris, bytes) = threemf::write_3mf(&path, &parts, &d.name)?;
+                let (resolved, objects, tris, bytes) =
+                    threemf::write_3mf_in(&self.workspace, path, &parts, &d.name)?;
                 Ok(CommandResult::ThreeMfExported {
                     doc: *doc,
                     path: resolved,
@@ -1539,8 +1538,7 @@ impl Engine {
             Command::ExportDxf { doc, path, entities, curves } => {
                 let d = self.doc(*doc)?;
                 let (drawing, sources) = collect_drawing(*doc, d, entities.as_deref(), *curves)?;
-                let path = self.workspace.write(path)?;
-                let (resolved, bytes) = dxf::write_dxf(&path, &drawing)?;
+                let (resolved, bytes) = dxf::write_dxf_in(&self.workspace, path, &drawing)?;
                 Ok(CommandResult::DxfExported {
                     doc: *doc,
                     path: resolved,
@@ -1553,8 +1551,7 @@ impl Engine {
             Command::ExportSvg { doc, path, entities, curves } => {
                 let d = self.doc(*doc)?;
                 let (drawing, sources) = collect_drawing(*doc, d, entities.as_deref(), *curves)?;
-                let path = self.workspace.write(path)?;
-                let (resolved, bytes) = svg::write_svg(&path, &drawing)?;
+                let (resolved, bytes) = svg::write_svg_in(&self.workspace, path, &drawing)?;
                 Ok(CommandResult::SvgExported {
                     doc: *doc,
                     path: resolved,
@@ -1598,8 +1595,8 @@ impl Engine {
                     ));
                 }
                 let sources = parts.len();
-                let path = self.workspace.write(path)?;
-                let (resolved, export) = step::write_step(&path, &parts, &d.name)?;
+                let (resolved, export) =
+                    step::write_step_in(&self.workspace, path, &parts, &d.name)?;
                 Ok(CommandResult::StepExported {
                     doc: *doc,
                     path: resolved,
@@ -1612,7 +1609,7 @@ impl Engine {
             },
 
             Command::SaveDocument { doc, path, source } => {
-                let path = self.workspace.write(path)?;
+                self.workspace.write(path)?;
                 let d = self.doc_mut(*doc)?;
                 // Remember the recipe so `get_program` reflects what a
                 // reopen would recover. This is metadata, not model state.
@@ -1626,15 +1623,7 @@ impl Engine {
                     Error::Document(format!("cannot serialize document {doc}: {e}"))
                 })?;
                 let json = format!("{json}\n");
-                std::fs::write(&path, json.as_bytes()).map_err(|e| {
-                    Error::Document(format!(
-                        "cannot write document to '{path}': {e} \
-                         (hint: use a path the server can write)"
-                    ))
-                })?;
-                let resolved = std::fs::canonicalize(&path)
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| path.clone());
+                let resolved = self.workspace.write_bytes(path, json.as_bytes())?;
                 Ok(CommandResult::DocumentSaved {
                     doc: *doc,
                     path: resolved,
@@ -1885,17 +1874,7 @@ impl Engine {
 
                 let (png, width, height) = render::render_png(&items, camera, w, h, bg)?;
                 let resolved = match path {
-                    Some(p) => {
-                        let p = self.workspace.write(p)?;
-                        std::fs::write(&p, &png).map_err(|e| {
-                            Error::Invalid(format!("cannot write PNG to '{p}': {e} (hint: use a path the server can write)"))
-                        })?;
-                        Some(
-                            std::fs::canonicalize(&p)
-                                .map(|q| q.to_string_lossy().into_owned())
-                                .unwrap_or_else(|_| p.clone()),
-                        )
-                    },
+                    Some(p) => Some(self.workspace.write_bytes(p, &png)?),
                     None => None,
                 };
                 Ok(CommandResult::Rendered {

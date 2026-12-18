@@ -1081,8 +1081,10 @@ deployment does per project:
 
 Inside a workspace every path a command reads or writes is **relative to the
 project root** (`save_document("models/part.wcad")`,
-`export_stl("exports/part.stl")`). Absolute paths and `..` are rejected, and
-missing subdirectories are created on write. `--bind 0.0.0.0` lets a container
+`export_stl("exports/part.stl")`). Absolute paths, `..`, and symlinked write
+targets (including dangling links) are rejected, derived outputs such as
+multi-sheet drawing files are all validated before writing, and missing
+subdirectories are created on write. `--bind 0.0.0.0` lets a container
 listen on its private network; the engine has no authentication, so that port
 must stay behind a gateway. `wright --version` prints the engine and wire
 protocol versions.
@@ -1128,7 +1130,9 @@ The session descriptor lives under the OS temp directory, keyed by the project
 directory (with parent-directory lookup), so custom ports work without
 hardcoding them. The TCP server writes it on startup; explicit TCP clients
 refresh it. `WRIGHT_SESSION_DIR` overrides the location on both sides, and the
-path key is normalized the same way on Unix and Windows. It is a convenience,
+path key is normalized the same way on Unix and Windows. Publication requires
+a private, owned session directory and uses random, exclusively created
+no-follow temporary files. It is a convenience,
 not a daemon: a stale descriptor is dropped on the next failed attach.
 `Wright.spawn()` remains the explicit isolation mode and is never published.
 

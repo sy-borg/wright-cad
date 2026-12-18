@@ -364,15 +364,17 @@ pub fn pdf_bytes(drawings: &[Drawing]) -> Result<Vec<u8>, Error> {
 
 /// Write a multi-page PDF and return `(resolved path, bytes)`.
 pub fn write_pdf(path: &str, drawings: &[Drawing]) -> Result<(String, usize), Error> {
+    write_pdf_in(&crate::Workspace::unrestricted(), path, drawings)
+}
+
+/// Workspace-aware PDF writer used by the engine.
+pub fn write_pdf_in(
+    workspace: &crate::Workspace,
+    path: &str,
+    drawings: &[Drawing],
+) -> Result<(String, usize), Error> {
     let bytes = pdf_bytes(drawings)?;
-    std::fs::write(path, &bytes).map_err(|e| {
-        Error::Invalid(format!(
-            "cannot write PDF to '{path}': {e} (hint: use an absolute path the server can write)"
-        ))
-    })?;
-    let resolved = std::fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string());
+    let resolved = workspace.write_bytes(path, &bytes)?;
     Ok((resolved, bytes.len()))
 }
 

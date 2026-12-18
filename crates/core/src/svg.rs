@@ -207,14 +207,16 @@ pub fn svg_bytes(drawing: &Drawing) -> Result<Vec<u8>, Error> {
 
 /// Write an SVG file, returning `(resolved path, bytes)`.
 pub fn write_svg(path: &str, drawing: &Drawing) -> Result<(String, usize), Error> {
+    write_svg_in(&crate::Workspace::unrestricted(), path, drawing)
+}
+
+/// Workspace-aware SVG writer used by the engine.
+pub fn write_svg_in(
+    workspace: &crate::Workspace,
+    path: &str,
+    drawing: &Drawing,
+) -> Result<(String, usize), Error> {
     let bytes = svg_bytes(drawing)?;
-    std::fs::write(path, &bytes).map_err(|e| {
-        Error::Invalid(format!(
-            "cannot write SVG to '{path}': {e} (hint: use an absolute path the server can write)"
-        ))
-    })?;
-    let resolved = std::fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string());
+    let resolved = workspace.write_bytes(path, &bytes)?;
     Ok((resolved, bytes.len()))
 }

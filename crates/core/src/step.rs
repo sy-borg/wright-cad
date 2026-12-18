@@ -148,6 +148,16 @@ pub fn step_bytes(parts: &[Part<'_>], title: &str) -> (Vec<u8>, Export) {
 
 /// Write a STEP file, returning `(resolved path, export)`.
 pub fn write_step(path: &str, parts: &[Part<'_>], title: &str) -> Result<(String, Export), Error> {
+    write_step_in(&crate::Workspace::unrestricted(), path, parts, title)
+}
+
+/// Workspace-aware STEP writer used by the engine.
+pub fn write_step_in(
+    workspace: &crate::Workspace,
+    path: &str,
+    parts: &[Part<'_>],
+    title: &str,
+) -> Result<(String, Export), Error> {
     if parts.is_empty() {
         return Err(Error::Invalid("nothing to export: no solid geometry".into()));
     }
@@ -164,14 +174,7 @@ pub fn write_step(path: &str, parts: &[Part<'_>], title: &str) -> Result<(String
             "STEP export produced no faces (hint: geometry was empty or collapsed)".into(),
         ));
     }
-    std::fs::write(path, &bytes).map_err(|e| {
-        Error::Invalid(format!(
-            "cannot write STEP to '{path}': {e} (hint: use an absolute path the server can write)"
-        ))
-    })?;
-    let resolved = std::fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string());
+    let resolved = workspace.write_bytes(path, &bytes)?;
     Ok((resolved, export))
 }
 

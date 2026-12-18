@@ -119,7 +119,10 @@ started with `--workspace DIR`:
   exports, `render_offscreen`, reference images, `diff_scene` baselines) is
   resolved **relative to `DIR`**.
 - Absolute paths and any `..` component are rejected with `-32602`.
-- Symlinks that resolve outside `DIR` are rejected.
+- Symlinks that resolve outside `DIR` are rejected. Writes are opened without
+  following a final-component symlink (dangling links included), and every
+  derived output path (such as numbered multi-sheet drawing exports) is
+  validated before any output is written.
 - Missing parent directories inside `DIR` are created for writes.
 - Results report the resolved absolute path, which is inside `DIR`.
 

@@ -210,14 +210,16 @@ pub fn dxf_bytes(drawing: &Drawing) -> Result<Vec<u8>, Error> {
 
 /// Write a DXF file, returning `(resolved path, bytes)`.
 pub fn write_dxf(path: &str, drawing: &Drawing) -> Result<(String, usize), Error> {
+    write_dxf_in(&crate::Workspace::unrestricted(), path, drawing)
+}
+
+/// Workspace-aware DXF writer used by the engine.
+pub fn write_dxf_in(
+    workspace: &crate::Workspace,
+    path: &str,
+    drawing: &Drawing,
+) -> Result<(String, usize), Error> {
     let bytes = dxf_bytes(drawing)?;
-    std::fs::write(path, &bytes).map_err(|e| {
-        Error::Invalid(format!(
-            "cannot write DXF to '{path}': {e} (hint: use an absolute path the server can write)"
-        ))
-    })?;
-    let resolved = std::fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string());
+    let resolved = workspace.write_bytes(path, &bytes)?;
     Ok((resolved, bytes.len()))
 }

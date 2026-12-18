@@ -1929,6 +1929,7 @@ fn sheet_path(path: &str, index: usize, count: usize) -> String {
 }
 
 pub fn export(
+    workspace: &crate::Workspace,
     d: &Document,
     doc: DocId,
     path: &str,
@@ -1944,6 +1945,20 @@ pub fn export(
         ));
     }
     if let Some(sheets) = sheets {
+        // Validate every actual output path (including derived sheet paths)
+        // before building or writing any of them.
+        match format {
+            DrawingFormat::Pdf => {
+                workspace.write(path)?;
+            },
+            DrawingFormat::Svg | DrawingFormat::Dxf => {
+                let count = sheets.len();
+                for i in 0..count {
+                    let p = sheet_path(path, i, count);
+                    workspace.write(&p)?;
+                }
+            },
+        }
         let mut drawings = Vec::with_capacity(sheets.len());
         let mut views_total = 0usize;
         for sheet in sheets {
@@ -1966,7 +1981,7 @@ pub fn export(
         let content_total: usize = drawings.iter().map(|d| d.curves.len()).sum();
         let (paths, bytes) = match format {
             DrawingFormat::Pdf => {
-                let (resolved, bytes) = crate::pdf::write_pdf(path, &drawings)?;
+                let (resolved, bytes) = crate::pdf::write_pdf_in(workspace, path, &drawings)?;
                 (vec![resolved], bytes)
             }
             DrawingFormat::Svg | DrawingFormat::Dxf => {
@@ -1975,8 +1990,8 @@ pub fn export(
                 for (i, drawing) in drawings.iter().enumerate() {
                     let p = sheet_path(path, i, count);
                     let (resolved, n) = match format {
-                        DrawingFormat::Svg => crate::svg::write_svg(&p, drawing)?,
-                        DrawingFormat::Dxf => crate::dxf::write_dxf(&p, drawing)?,
+                        DrawingFormat::Svg => crate::svg::write_svg_in(workspace, &p, drawing)?,
+                        DrawingFormat::Dxf => crate::dxf::write_dxf_in(workspace, &p, drawing)?,
                         DrawingFormat::Pdf => unreachable!(),
                     };
                     paths.push(resolved);
@@ -1997,12 +2012,15 @@ pub fn export(
         });
     }
 
+    workspace.write(path)?;
     let (drawing, views) = build(d, &opts)?;
     let curves = drawing.curves.len();
     let (resolved, bytes) = match format {
-        DrawingFormat::Svg => crate::svg::write_svg(path, &drawing)?,
-        DrawingFormat::Dxf => crate::dxf::write_dxf(path, &drawing)?,
-        DrawingFormat::Pdf => crate::pdf::write_pdf(path, std::slice::from_ref(&drawing))?,
+        DrawingFormat::Svg => crate::svg::write_svg_in(workspace, path, &drawing)?,
+        DrawingFormat::Dxf => crate::dxf::write_dxf_in(workspace, path, &drawing)?,
+        DrawingFormat::Pdf => {
+            crate::pdf::write_pdf_in(workspace, path, std::slice::from_ref(&drawing))?
+        },
     };
     Ok(CommandResult::DrawingExported {
         doc,

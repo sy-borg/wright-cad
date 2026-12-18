@@ -18,7 +18,9 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import secrets
 import shutil
+import stat
 import subprocess
 import socket
 import tempfile
@@ -414,6 +416,37 @@ def _session_path(cwd: str | None = None) -> Path:
     return root / f"session-{_session_key(here)}.json"
 
 
+def _secure_session_dir(parent: Path) -> bool:
+    """Ensure ``parent`` is a private directory owned by the current user."""
+    try:
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        st = os.lstat(parent)
+        if not stat.S_ISDIR(st.st_mode):
+            return False
+        if hasattr(os, "geteuid"):
+            if st.st_uid != os.geteuid():
+                return False
+            if stat.S_IMODE(st.st_mode) & 0o077:
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def _create_session_temp(parent: Path, key: str) -> tuple[int, Path]:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    for _ in range(32):
+        tmp = parent / f".session-{key}.{os.getpid()}.{secrets.token_hex(16)}.tmp"
+        try:
+            fd = os.open(tmp, flags, 0o600)
+            return fd, tmp
+        except FileExistsError:
+            continue
+    raise OSError("could not create a private session temporary file")
+
+
 def _write_session(host: str, port: int) -> None:
     """Best-effort publication of a reachable TCP endpoint for this project.
 
@@ -423,20 +456,39 @@ def _write_session(host: str, port: int) -> None:
     """
     try:
         path = _session_path()
+        parent = path.parent
+        if not _secure_session_dir(parent):
+            return
         payload = {
             "host": host,
             "port": port,
             "pid": os.getpid(),
             "cwd": os.getcwd(),
         }
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-        os.replace(tmp, path)
+        text = json.dumps(payload, sort_keys=True)
+        key = path.stem.removeprefix("session-")
+        fd, tmp = _create_session_temp(parent, key)
         try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    stream.write(text)
+            except BaseException:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                raise
+            os.replace(tmp, path)
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
     except OSError:
         # Discovery is a convenience; a read-only temp dir must not break an
         # otherwise working session.

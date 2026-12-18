@@ -2611,6 +2611,7 @@ version = "1.1.0"
 dependencies = [
  "clipper2-rust",
  "flate2",
+ "libc",
  "manifold-rust",
  "png",
  "serde_json",
@@ -2629,6 +2630,8 @@ dependencies = [
 name = "wright-server"
 version = "1.1.0"
 dependencies = [
+ "getrandom 0.4.3",
+ "libc",
  "serde",
  "serde_json",
  "wright-core",

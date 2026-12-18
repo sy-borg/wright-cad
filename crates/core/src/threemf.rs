@@ -64,6 +64,16 @@ pub fn write_3mf(
     parts: &[Part<'_>],
     title: &str,
 ) -> Result<(String, usize, usize, usize), Error> {
+    write_3mf_in(&crate::Workspace::unrestricted(), path, parts, title)
+}
+
+/// Workspace-aware 3MF writer used by the engine.
+pub fn write_3mf_in(
+    workspace: &crate::Workspace,
+    path: &str,
+    parts: &[Part<'_>],
+    title: &str,
+) -> Result<(String, usize, usize, usize), Error> {
     if parts.is_empty() {
         return Err(Error::Invalid("nothing to export: no solid geometry".into()));
     }
@@ -75,14 +85,7 @@ pub fn write_3mf(
         )?;
     }
     let (bytes, tris) = threemf_bytes(parts, title);
-    std::fs::write(path, &bytes).map_err(|e| {
-        Error::Invalid(format!(
-            "cannot write 3MF to '{path}': {e} (hint: use an absolute path the server can write)"
-        ))
-    })?;
-    let resolved = std::fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string());
+    let resolved = workspace.write_bytes(path, &bytes)?;
     Ok((resolved, parts.len(), tris, bytes.len()))
 }
 
