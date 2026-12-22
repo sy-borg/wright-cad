@@ -18,10 +18,6 @@ committed example artifacts.
       Decide whether that is intentional. If not, introduce
       `DEFAULT_SOLID_COLOR` / `DEFAULT_SKETCH_COLOR` constants and regenerate
       committed renders/drawings affected by the change.
-- [ ] **Docs consistency test.** Every bus command currently appears in the
-      README and in `mcp_server.EXECUTE_DESCRIPTION`, but nothing enforces it.
-      Add a test (next to `python/tests/test_help.py`) that parses
-      `Command::meta()` and checks both documents.
 
 ## Larger / optional
 
