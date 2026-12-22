@@ -1,8 +1,8 @@
 //! Sketch and profile helpers shared by the modeling command families.
 
 use crate::{
-    Document, Engine, Entity, Error, Result, Shape, boolean, drawing, fillet, import2d, mat4,
-    plane, rebuild, refs, sketch, solid, transform_mesh,
+    Document, Engine, Error, Result, Shape, boolean, drawing, fillet, import2d, insert_entity,
+    mat4, plane, rebuild, refs, sketch, solid, transform_mesh,
 };
 
 use crate::sketch::SketchEdit;
@@ -88,7 +88,6 @@ pub(crate) fn new_sketch_entity(
     translation: Vec3,
     rotation_deg: Vec3,
 ) -> EntityId {
-    let id = d.next_entity();
     let shape = Shape::Sketch {
         elements: Vec::new(),
         constraints: Vec::new(),
@@ -100,19 +99,15 @@ pub(crate) fn new_sketch_entity(
         over_constrained: false,
         diagnostics: Vec::new(),
     };
-    let entity = Entity {
-        id,
-        name,
+    insert_entity(
+        d,
         shape,
-        mesh: sketch::display_mesh(&[]),
-        translation,
-        rotation_deg,
-        scale: [1.0; 3],
-        color: [0.15, 0.55, 0.85, 1.0],
-        geom_key: rebuild::sketch_key(&[]),
-    };
-    d.state.entities.insert(id, entity);
-    id
+        name,
+        [0.15, 0.55, 0.85, 1.0],
+        (translation, rotation_deg, [1.0; 3]),
+        sketch::display_mesh(&[]),
+        rebuild::sketch_key(&[]),
+    )
 }
 
 /// Load a complete element/constraint set into a sketch, solve, and report.

@@ -8,11 +8,6 @@ committed example artifacts.
 
 ## Medium refactors
 
-- [ ] **Remove the remaining entity-creation boilerplate.** The “unwrap cached
-      volume, count triangles, allocate id, insert `Entity`” block appears
-      about 15 times in `crates/core/src/exec/`. A helper taking the shape,
-      cached geometry, placement and color would remove roughly 100 lines and
-      keep default color/name behaviour consistent.
 - [ ] **Make `exec` exhaustive or self-checking.** `Command::meta()` is
       exhaustive, but `crates/core/src/exec.rs` has a `_ => "not a modeling
       command"` catch-all. A new modeling command compiles and then fails at

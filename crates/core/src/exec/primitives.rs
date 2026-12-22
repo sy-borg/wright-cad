@@ -1,8 +1,8 @@
 //! `primitives` modeling commands.
 
 use crate::{
-    DEFAULT_SEGMENTS, Document, Entity, Error, MAX_SEGMENTS, Result, Shape, add_entity,
-    mesh_import, rebuild, recenter,
+    DEFAULT_SEGMENTS, Document, Error, MAX_SEGMENTS, Result, Shape, add_entity, insert_entity,
+    mat4, mesh_import, placement_at, rebuild, recenter,
 };
 
 use wright_protocol::{
@@ -85,25 +85,22 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     ..Default::default()
                 })
             })?;
-            let id = d.next_entity();
-            let entity = Entity {
-                id,
-                name: name.clone(),
-                shape: Shape::Mesh,
-                mesh: cached.mesh,
-                translation: cached.center.unwrap_or([0.0; 3]),
-                rotation_deg: [0.0; 3],
-                scale: [1.0; 3],
-                color: color.unwrap_or([0.7, 0.72, 0.75, 1.0]),
-                geom_key: key,
-            };
+            let placement = placement_at(cached.center.unwrap_or([0.0; 3]));
             crate::meshutil::validate_placed_mesh(
-                &entity.mesh,
-                &entity.transform(),
-                &format!("entity '{}'", entity.name.trim()),
+                &cached.mesh,
+                &mat4::compose(placement.0, placement.1, placement.2),
+                &format!("entity '{}'", name.trim()),
             )?;
-            let mesh = entity.mesh.clone();
-            d.state.entities.insert(id, entity);
+            let id = insert_entity(
+                d,
+                Shape::Mesh,
+                name.clone(),
+                color.unwrap_or([0.7, 0.72, 0.75, 1.0]),
+                placement,
+                cached.mesh,
+                key,
+            );
+            let mesh = d.state.entities[&id].mesh.clone();
             Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None })
         },
 

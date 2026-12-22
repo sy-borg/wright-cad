@@ -1,8 +1,8 @@
 //! `sketch` modeling commands.
 
 use crate::{
-    Document, Entity, Error, Result, Shape, SketchOutcome, bind_face_expect, edited_result,
-    ensure_solid, fill_sketch, import2d, mat4, nc_ref_remap, new_sketch_entity, plane, rebuild,
+    Document, Error, Result, Shape, SketchOutcome, bind_face_expect, edited_result, ensure_solid,
+    fill_sketch, import2d, insert_entity, mat4, nc_ref_remap, new_sketch_entity, plane, rebuild,
     refresh_sketch, resolve_sketch_plane, resolve_work_plane, section, sketch, sketch_parts,
     sketch_profile, sketch_result, solid, transform_mesh, validate_count,
 };
@@ -435,7 +435,6 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             let loops = sketch::boolean_loops(*op, &operands).map_err(Error::Invalid)?;
             let (translation, rotation_deg, scale) =
                 first_placement.unwrap_or(([0.0; 3], [0.0; 3], [1.0; 3]));
-            let id = d.next_entity();
             let mut new_elements = Vec::new();
             let mut next = 1u64;
             for lp in &loops {
@@ -449,10 +448,10 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     next += 1;
                 }
             }
-            let entity = Entity {
-                id,
-                name: name.clone().unwrap_or_else(|| "sketch_boolean".into()),
-                shape: Shape::Sketch {
+            let name = name.clone().unwrap_or_else(|| "sketch_boolean".into());
+            let id = insert_entity(
+                d,
+                Shape::Sketch {
                     elements: new_elements.clone(),
                     constraints: Vec::new(),
                     next_element: next,
@@ -463,18 +462,16 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     over_constrained: false,
                     diagnostics: Vec::new(),
                 },
-                mesh: sketch::display_mesh(&new_elements),
-                translation,
-                rotation_deg,
-                scale,
-                color: [0.15, 0.55, 0.85, 1.0],
-                geom_key: rebuild::sketch_key(&new_elements),
-            };
-            d.state.entities.insert(id, entity);
+                name.clone(),
+                [0.15, 0.55, 0.85, 1.0],
+                (translation, rotation_deg, scale),
+                sketch::display_mesh(&new_elements),
+                rebuild::sketch_key(&new_elements),
+            );
             Ok(CommandResult::SketchBuilt {
                 doc: *doc,
                 sketch: id,
-                name: name.clone().unwrap_or_else(|| "sketch_boolean".into()),
+                name,
                 elements: new_elements.len(),
                 constraints: 0,
                 closed_loops: loops.len(),

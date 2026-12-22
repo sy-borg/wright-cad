@@ -1,8 +1,9 @@
 //! `features` modeling commands.
 
 use crate::{
-    Document, Entity, Error, Result, Shape, create_copy, ensure_solid, pattern, pattern_result,
-    rebuild, refs, resolve_mirror_plane, sketch_profile, solid, validate_count, vecmath,
+    Document, Error, Result, Shape, create_copy, ensure_solid, insert_cached_entity, pattern,
+    pattern_result, rebuild, refs, resolve_mirror_plane, sketch_profile, solid, validate_count,
+    vecmath,
 };
 
 use wright_protocol::{
@@ -31,22 +32,14 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     center: None,
                 })
             })?;
-            let volume = cached.volume.unwrap_or(0.0);
-            let tris = cached.mesh.indices.len() / 3;
-            let id = d.next_entity();
-            d.state.entities.insert(
-                id,
-                Entity {
-                    id,
-                    name: name.clone().unwrap_or_else(|| "extrude".into()),
-                    shape: Shape::Extrude { sketch: *sketch, distance },
-                    mesh: cached.mesh,
-                    translation,
-                    rotation_deg,
-                    scale,
-                    color: color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
-                    geom_key: key,
-                },
+            let (id, volume, tris) = insert_cached_entity(
+                d,
+                Shape::Extrude { sketch: *sketch, distance },
+                name.clone().unwrap_or_else(|| "extrude".into()),
+                color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
+                (translation, rotation_deg, scale),
+                key,
+                cached,
             );
             Ok(CommandResult::SolidCreated { doc: *doc, entity: id, sketch: *sketch, volume, tris })
         },
@@ -74,22 +67,14 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     center: None,
                 })
             })?;
-            let volume = cached.volume.unwrap_or(0.0);
-            let tris = cached.mesh.indices.len() / 3;
-            let id = d.next_entity();
-            d.state.entities.insert(
-                id,
-                Entity {
-                    id,
-                    name: name.clone().unwrap_or_else(|| "revolve".into()),
-                    shape: Shape::Revolve { sketch: *sketch, angle_deg: angle, axis, segments },
-                    mesh: cached.mesh,
-                    translation,
-                    rotation_deg,
-                    scale,
-                    color: color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
-                    geom_key: key,
-                },
+            let (id, volume, tris) = insert_cached_entity(
+                d,
+                Shape::Revolve { sketch: *sketch, angle_deg: angle, axis, segments },
+                name.clone().unwrap_or_else(|| "revolve".into()),
+                color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
+                (translation, rotation_deg, scale),
+                key,
+                cached,
             );
             Ok(CommandResult::SolidCreated { doc: *doc, entity: id, sketch: *sketch, volume, tris })
         },

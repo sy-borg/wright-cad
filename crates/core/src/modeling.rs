@@ -9,6 +9,59 @@ use wright_protocol::{
     Command, CommandResult, DocId, EntityId, Mat4, Mesh, MirrorPlane, ReferenceReport, Rgba, Vec3,
 };
 
+/// Entity placement tuple: translation, rotation (degrees) and scale.
+pub(crate) type Placement = (Vec3, Vec3, Vec3);
+
+/// An unrotated, unscaled placement at `translation`.
+pub(crate) fn placement_at(translation: Vec3) -> Placement {
+    (translation, [0.0; 3], [1.0; 3])
+}
+
+/// Insert a fully built entity and allocate its id.
+pub(crate) fn insert_entity(
+    d: &mut Document,
+    shape: Shape,
+    name: String,
+    color: Rgba,
+    placement: Placement,
+    mesh: Mesh,
+    geom_key: rebuild::GeomKey,
+) -> EntityId {
+    let id = d.next_entity();
+    let (translation, rotation_deg, scale) = placement;
+    d.state.entities.insert(
+        id,
+        Entity {
+            id,
+            name,
+            shape,
+            mesh,
+            translation,
+            rotation_deg,
+            scale,
+            color,
+            geom_key,
+        },
+    );
+    id
+}
+
+/// Insert an entity from a cached geometry result, returning its id along
+/// with the cached volume and triangle count that commands report.
+pub(crate) fn insert_cached_entity(
+    d: &mut Document,
+    shape: Shape,
+    name: String,
+    color: Rgba,
+    placement: Placement,
+    key: rebuild::GeomKey,
+    cached: rebuild::CachedGeometry,
+) -> (EntityId, f64, usize) {
+    let volume = cached.volume.unwrap_or(0.0);
+    let tris = cached.mesh.indices.len() / 3;
+    let id = insert_entity(d, shape, name, color, placement, cached.mesh, key);
+    (id, volume, tris)
+}
 
 /// Replace an entity's local mesh with a world-space result, mapping through
 /// the inverse placement and re-deriving crease normals.
@@ -170,20 +223,14 @@ pub(crate) fn create_copy(
         None if label > 0 => format!("{source_name} {label}"),
         None => format!("{source_name} {}", kind.label()),
     };
-    let id = d.next_entity();
-    d.state.entities.insert(
-        id,
-        Entity {
-            id,
-            name,
-            shape: Shape::Copy { source, kind },
-            mesh: geometry.mesh,
-            translation: geometry.translation,
-            rotation_deg: geometry.rotation_deg,
-            scale: geometry.scale,
-            color: color.unwrap_or(source_color),
-            geom_key: key,
-        },
+    let id = insert_entity(
+        d,
+        Shape::Copy { source, kind },
+        name,
+        color.unwrap_or(source_color),
+        (geometry.translation, geometry.rotation_deg, geometry.scale),
+        geometry.mesh,
+        key,
     );
     Ok(id)
 }
@@ -375,7 +422,6 @@ pub(crate) fn add_entity(
     scale: Vec3,
     color: Option<Rgba>,
 ) -> Result<CommandResult> {
-    let id = d.next_entity();
     let (mesh, geom_key) = match &shape {
         Shape::Box { size } => {
             let key = rebuild::box_key(*size);
@@ -434,18 +480,15 @@ pub(crate) fn add_entity(
         &transform,
         &format!("entity '{}'", name.trim()),
     )?;
-    let entity = Entity {
-        id,
-        name,
+    let id = insert_entity(
+        d,
         shape,
+        name,
+        color.unwrap_or([0.7, 0.72, 0.75, 1.0]),
+        (translation, rotation_deg, scale),
         mesh,
-        translation,
-        rotation_deg,
-        scale,
-        color: color.unwrap_or([0.7, 0.72, 0.75, 1.0]),
         geom_key,
-    };
-    let mesh = entity.mesh.clone();
-    d.state.entities.insert(id, entity);
+    );
+    let mesh = d.state.entities[&id].mesh.clone();
     Ok(CommandResult::EntityCreated { doc, entity: id, mesh, reference: None })
 }

@@ -1,10 +1,10 @@
 //! `solid` modeling commands.
 
 use crate::{
-    Document, Entity, Error, Result, Shape, adopt_world_mesh, boolean, fillet, hole, hole_solid,
-    loft, mat4, mesh_import, poly_signed_area, print, rebuild, recenter, repair, reshape,
-    resolve_work_plane, ring_area, shell_solid, sketch, sketch_profile, solid, sweep, thread,
-    transform_mesh, vecmath,
+    Document, Error, Result, Shape, adopt_world_mesh, boolean, fillet, hole, hole_solid,
+    insert_cached_entity, insert_entity, loft, mat4, mesh_import, placement_at, poly_signed_area,
+    print, rebuild, recenter, repair, reshape, resolve_work_plane, ring_area, shell_solid, sketch,
+    sketch_profile, solid, sweep, thread, transform_mesh, vecmath,
 };
 
 use wright_protocol::{
@@ -65,21 +65,17 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 })
             })?;
 
-            let center = cached.center.unwrap_or([0.0; 3]);
-            let id = d.next_entity();
-            let entity = Entity {
-                id,
-                name: name.clone().unwrap_or_else(|| op.as_str().to_string()),
-                shape: Shape::Boolean { op: *op, entities: entities.clone() },
-                mesh: cached.mesh,
-                translation: center,
-                rotation_deg: [0.0; 3],
-                scale: [1.0; 3],
-                color: color.unwrap_or(source_color.unwrap_or([0.7, 0.72, 0.75, 1.0])),
-                geom_key: key,
-            };
-            let mesh = entity.mesh.clone();
-            d.state.entities.insert(id, entity);
+            let placement = placement_at(cached.center.unwrap_or([0.0; 3]));
+            let (id, _, _) = insert_cached_entity(
+                d,
+                Shape::Boolean { op: *op, entities: entities.clone() },
+                name.clone().unwrap_or_else(|| op.as_str().to_string()),
+                color.unwrap_or(source_color.unwrap_or([0.7, 0.72, 0.75, 1.0])),
+                placement,
+                key,
+                cached,
+            );
+            let mesh = d.state.entities[&id].mesh.clone();
             Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None })
         },
 
@@ -144,22 +140,16 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 .unwrap_or_else(|| {
                     d.state.entities.get(entity).map(|e| format!("{}-", e.name)).unwrap_or_else(|| "split".into())
                 });
-            let id = d.next_entity();
-            d.state.entities.insert(
-                id,
-                Entity {
-                    id,
-                    name: new_name,
-                    shape: Shape::Mesh,
-                    mesh,
-                    translation: center,
-                    rotation_deg: [0.0; 3],
-                    scale: [1.0; 3],
-                    color: color.unwrap_or_else(|| {
-                        d.state.entities.get(entity).map(|e| e.color).unwrap_or([0.72, 0.74, 0.78, 1.0])
-                    }),
-                    geom_key: key,
-                },
+            let id = insert_entity(
+                d,
+                Shape::Mesh,
+                new_name,
+                color.unwrap_or_else(|| {
+                    d.state.entities.get(entity).map(|e| e.color).unwrap_or([0.72, 0.74, 0.78, 1.0])
+                }),
+                placement_at(center),
+                mesh,
+                key,
             );
             Ok(CommandResult::SolidSplit {
                 doc: *doc,
@@ -239,22 +229,14 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     center: None,
                 })
             })?;
-            let volume = cached.volume.unwrap_or(0.0);
-            let tris = cached.mesh.indices.len() / 3;
-            let id = d.next_entity();
-            d.state.entities.insert(
-                id,
-                Entity {
-                    id,
-                    name: name.clone().unwrap_or_else(|| "thicken".into()),
-                    shape: Shape::Thicken { sketch: *sketch, thickness },
-                    mesh: cached.mesh,
-                    translation,
-                    rotation_deg,
-                    scale,
-                    color: color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
-                    geom_key: key,
-                },
+            let (id, volume, tris) = insert_cached_entity(
+                d,
+                Shape::Thicken { sketch: *sketch, thickness },
+                name.clone().unwrap_or_else(|| "thicken".into()),
+                color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
+                (translation, rotation_deg, scale),
+                key,
+                cached,
             );
             Ok(CommandResult::SolidBuilt { doc: *doc, entity: id, kind: "thicken".into(), volume, tris })
         },
@@ -319,20 +301,14 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             let (mesh, center) = recenter(&world);
             let volume = fillet::signed_volume(&world);
             let tris = mesh.indices.len() / 3;
-            let id = d.next_entity();
-            d.state.entities.insert(
-                id,
-                Entity {
-                    id,
-                    name: name.clone().unwrap_or_else(|| "rib".into()),
-                    shape: Shape::Mesh,
-                    mesh,
-                    translation: center,
-                    rotation_deg: [0.0; 3],
-                    scale: [1.0; 3],
-                    color: color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
-                    geom_key: key,
-                },
+            let id = insert_entity(
+                d,
+                Shape::Mesh,
+                name.clone().unwrap_or_else(|| "rib".into()),
+                color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
+                placement_at(center),
+                mesh,
+                key,
             );
             Ok(CommandResult::SolidBuilt { doc: *doc, entity: id, kind: "rib".into(), volume, tris })
         },
@@ -476,25 +452,20 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 })
             })?;
 
-            let center = cached.center.unwrap_or([0.0; 3]);
+            let placement = placement_at(cached.center.unwrap_or([0.0; 3]));
             let shells = print::shell_count(&cached.mesh);
             let volume = fillet::signed_volume(&cached.mesh);
-            let tris = cached.mesh.indices.len() / 3;
-            let id = d.next_entity();
             let fused_name = name.clone().unwrap_or_else(|| "fused".to_string());
-            let entity = Entity {
-                id,
-                name: fused_name.clone(),
-                shape: Shape::Boolean { op: BooleanOp::Union, entities: entities.clone() },
-                mesh: cached.mesh.clone(),
-                translation: center,
-                rotation_deg: [0.0; 3],
-                scale: [1.0; 3],
-                color: color.unwrap_or(source_color.unwrap_or([0.7, 0.72, 0.75, 1.0])),
-                geom_key: key,
-            };
-            let mesh = entity.mesh.clone();
-            d.state.entities.insert(id, entity);
+            let (id, _, tris) = insert_cached_entity(
+                d,
+                Shape::Boolean { op: BooleanOp::Union, entities: entities.clone() },
+                fused_name.clone(),
+                color.unwrap_or(source_color.unwrap_or([0.7, 0.72, 0.75, 1.0])),
+                placement,
+                key,
+                cached,
+            );
+            let mesh = d.state.entities[&id].mesh.clone();
             Ok(CommandResult::MeshFused {
                 doc: *doc,
                 entity: id,
@@ -590,23 +561,15 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     center: Some(center),
                 })
             })?;
-            let center = cached.center.unwrap_or([0.0; 3]);
-            let volume = cached.volume.unwrap_or(0.0);
-            let tris = cached.mesh.indices.len() / 3;
-            let id = d.next_entity();
-            d.state.entities.insert(
-                id,
-                Entity {
-                    id,
-                    name: name.clone().unwrap_or_else(|| "sweep".into()),
-                    shape: Shape::Sweep { sketch: *sketch },
-                    mesh: cached.mesh,
-                    translation: center,
-                    rotation_deg: [0.0; 3],
-                    scale: [1.0; 3],
-                    color: color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
-                    geom_key: key,
-                },
+            let placement = placement_at(cached.center.unwrap_or([0.0; 3]));
+            let (id, volume, tris) = insert_cached_entity(
+                d,
+                Shape::Sweep { sketch: *sketch },
+                name.clone().unwrap_or_else(|| "sweep".into()),
+                color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
+                placement,
+                key,
+                cached,
             );
             Ok(CommandResult::SolidBuilt {
                 doc: *doc,
@@ -765,23 +728,15 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 })?;
                 (key, cached)
             };
-            let center = cached.center.unwrap_or([0.0; 3]);
-            let volume = cached.volume.unwrap_or(0.0);
-            let tris = cached.mesh.indices.len() / 3;
-            let id = d.next_entity();
-            d.state.entities.insert(
-                id,
-                Entity {
-                    id,
-                    name: name.clone().unwrap_or_else(|| "loft".into()),
-                    shape: Shape::Loft { sketches: sketches.clone() },
-                    mesh: cached.mesh,
-                    translation: center,
-                    rotation_deg: [0.0; 3],
-                    scale: [1.0; 3],
-                    color: color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
-                    geom_key: key,
-                },
+            let placement = placement_at(cached.center.unwrap_or([0.0; 3]));
+            let (id, volume, tris) = insert_cached_entity(
+                d,
+                Shape::Loft { sketches: sketches.clone() },
+                name.clone().unwrap_or_else(|| "loft".into()),
+                color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
+                placement,
+                key,
+                cached,
             );
             Ok(CommandResult::SolidBuilt {
                 doc: *doc,
@@ -838,23 +793,15 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     center: Some(center),
                 })
             })?;
-            let center = cached.center.unwrap_or([0.0; 3]);
-            let volume = cached.volume.unwrap_or(0.0);
-            let tris = cached.mesh.indices.len() / 3;
-            let id = d.next_entity();
-            d.state.entities.insert(
-                id,
-                Entity {
-                    id,
-                    name: name.clone().unwrap_or_else(|| "thread".into()),
-                    shape: Shape::Thread,
-                    mesh: cached.mesh,
-                    translation: center,
-                    rotation_deg: [0.0; 3],
-                    scale: [1.0; 3],
-                    color: color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
-                    geom_key: key,
-                },
+            let placement = placement_at(cached.center.unwrap_or([0.0; 3]));
+            let (id, volume, tris) = insert_cached_entity(
+                d,
+                Shape::Thread,
+                name.clone().unwrap_or_else(|| "thread".into()),
+                color.unwrap_or([0.72, 0.74, 0.78, 1.0]),
+                placement,
+                key,
+                cached,
             );
             Ok(CommandResult::SolidBuilt {
                 doc: *doc,
