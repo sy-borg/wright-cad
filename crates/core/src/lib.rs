@@ -91,6 +91,10 @@ use std::fmt;
 
 /// Default tessellation segments for curved primitives.
 const DEFAULT_SEGMENTS: u32 = 32;
+/// Default display color for solids created without an explicit `color`.
+pub(crate) const DEFAULT_SOLID_COLOR: wright_protocol::Rgba = [0.7, 0.72, 0.75, 1.0];
+/// Default display color for sketches created without an explicit `color`.
+pub(crate) const DEFAULT_SKETCH_COLOR: wright_protocol::Rgba = [0.15, 0.55, 0.85, 1.0];
 /// Hard upper bound on user-requested tessellation segments. Sphere vertex
 /// count grows quadratically, so this keeps both memory and work bounded.
 pub(crate) const MAX_SEGMENTS: u32 = 512;

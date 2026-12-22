@@ -103,7 +103,7 @@ pub(crate) fn new_sketch_entity(
         d,
         shape,
         name,
-        [0.15, 0.55, 0.85, 1.0],
+        crate::DEFAULT_SKETCH_COLOR,
         (translation, rotation_deg, [1.0; 3]),
         sketch::display_mesh(&[]),
         rebuild::sketch_key(&[]),

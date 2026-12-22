@@ -463,7 +463,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     diagnostics: Vec::new(),
                 },
                 name.clone(),
-                [0.15, 0.55, 0.85, 1.0],
+                crate::DEFAULT_SKETCH_COLOR,
                 (translation, rotation_deg, scale),
                 sketch::display_mesh(&new_elements),
                 rebuild::sketch_key(&new_elements),

@@ -95,7 +95,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 d,
                 Shape::Mesh,
                 name.clone(),
-                color.unwrap_or([0.7, 0.72, 0.75, 1.0]),
+                color.unwrap_or(crate::DEFAULT_SOLID_COLOR),
                 placement,
                 cached.mesh,
                 key,

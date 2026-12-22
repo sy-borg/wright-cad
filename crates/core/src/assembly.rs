@@ -599,7 +599,7 @@ fn apply_instance_appearance(d: &mut Document, inst: &Instance, base: &Document)
             .entities()
             .get(&member.source)
             .map(|e| e.color)
-            .unwrap_or([0.7, 0.72, 0.75, 1.0]);
+            .unwrap_or(crate::DEFAULT_SOLID_COLOR);
         let base_material = base.materials().get(&member.source).cloned();
         if let Some(e) = d.entities_mut().get_mut(&member.entity) {
             e.color = inst.color.unwrap_or(base_color);
@@ -958,7 +958,7 @@ pub fn replace_part(
                         let expected_color = inst.color.unwrap_or(
                             old_source_entity
                                 .map(|e| e.color)
-                                .unwrap_or([0.7, 0.72, 0.75, 1.0]),
+                                .unwrap_or(crate::DEFAULT_SOLID_COLOR),
                         );
                         if current.color != expected_color {
                             preserved_color = Some(current.color);

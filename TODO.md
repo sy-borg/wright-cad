@@ -13,11 +13,6 @@ committed example artifacts.
       command"` catch-all. A new modeling command compiles and then fails at
       runtime. Add a test that every `CommandClass::Modeling` tag is handled,
       or restructure the dispatch so omission is a compile error.
-- [ ] **Default solid color is inconsistent.** Primitives/boolean paths use
-      `[0.7, 0.72, 0.75, 1.0]`; extrude/features use `[0.72, 0.74, 0.78, 1.0]`.
-      Decide whether that is intentional. If not, introduce
-      `DEFAULT_SOLID_COLOR` / `DEFAULT_SKETCH_COLOR` constants and regenerate
-      committed renders/drawings affected by the change.
 
 ## Larger / optional
 

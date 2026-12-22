@@ -9220,3 +9220,63 @@ fn hostile_expressions_and_tessellation_return_errors_without_poisoning_the_engi
     let id = add_box(&mut e, [0.0; 3], [10.0; 3]);
     assert!(id > 0);
 }
+
+#[test]
+fn default_solid_and_sketch_colors_are_consistent_across_paths() {
+    let mut e = engine();
+    let primitive = add_box(&mut e, [0.0; 3], [10.0; 3]);
+    let sketch = add_sketch(&mut e, "disc");
+    e.execute(Command::AddSketchCircle {
+        doc: 1,
+        sketch,
+        center: [num(0.0), num(0.0)],
+        radius: num(5.0),
+        construction: false,
+    })
+    .unwrap();
+    let extruded = match e
+        .execute(Command::Extrude {
+            doc: 1,
+            sketch,
+            distance: num(4.0),
+            name: Some("cylinder".into()),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::SolidCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let imported = match e
+        .execute(Command::AddMesh {
+            doc: 1,
+            name: "tetra".into(),
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            indices: vec![0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2],
+            smooth_angle_deg: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+
+    match e.execute(Command::GetScene { doc: 1 }).unwrap() {
+        CommandResult::Scene { entities, .. } => {
+            let color_of = |id: EntityId| {
+                entities.iter().find(|x| x.id == id).expect("entity in scene").color
+            };
+            assert_eq!(color_of(primitive), DEFAULT_SOLID_COLOR);
+            assert_eq!(color_of(extruded), DEFAULT_SOLID_COLOR);
+            assert_eq!(color_of(imported), DEFAULT_SOLID_COLOR);
+            assert_eq!(color_of(sketch), DEFAULT_SKETCH_COLOR);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+}

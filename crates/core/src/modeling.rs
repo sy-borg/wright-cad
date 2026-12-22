@@ -484,7 +484,7 @@ pub(crate) fn add_entity(
         d,
         shape,
         name,
-        color.unwrap_or([0.7, 0.72, 0.75, 1.0]),
+        color.unwrap_or(crate::DEFAULT_SOLID_COLOR),
         (translation, rotation_deg, scale),
         mesh,
         geom_key,
