@@ -1306,6 +1306,7 @@ impl Engine {
                                 ]),
                                 rotation_deg: None,
                                 scale: None,
+                                compose: false,
                             },
                         )?;
                     }

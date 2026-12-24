@@ -332,6 +332,7 @@ fn transform_composes_correctly() {
         translation: Some([num(1.0), num(2.0), num(3.0)]),
         rotation_deg: Some([num(0.0), num(0.0), num(90.0)]),
         scale: Some(vec3(2.0)),
+        compose: false,
     })
     .unwrap();
     match e.execute(Command::GetScene { doc: 1 }).unwrap() {
@@ -342,6 +343,126 @@ fn transform_composes_correctly() {
             assert!((x[0] - 0.0).abs() < 1e-5 && (x[1] - 2.0).abs() < 1e-5, "got {x:?}");
         },
         r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
+fn transform_reports_before_after_and_compose_accumulates() {
+    let mut e = engine();
+    let id = match e
+        .execute(Command::AddBox {
+            doc: 1,
+            name: "box".into(),
+            center: vec3(0.0),
+            size: vec3(10.0),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+
+    let result = e
+        .execute(Command::Transform {
+            doc: 1,
+            entity: id,
+            translation: Some([num(10.0), num(0.0), num(0.0)]),
+            rotation_deg: Some([num(0.0), num(0.0), num(45.0)]),
+            scale: Some([num(2.0), num(1.0), num(1.0)]),
+            compose: false,
+        })
+        .unwrap();
+    match result {
+        CommandResult::Transformed { before: Some(before), after: Some(after), .. } => {
+            assert_eq!(before.translation, [0.0, 0.0, 0.0]);
+            assert_eq!(before.rotation_deg, [0.0, 0.0, 0.0]);
+            assert_eq!(before.scale, [1.0, 1.0, 1.0]);
+            assert!((before.world_bbox.min[2] + 5.0).abs() < 1e-4);
+            assert_eq!(after.translation, [10.0, 0.0, 0.0]);
+            assert!((after.rotation_deg[2] - 45.0).abs() < 1e-4);
+            assert_eq!(after.scale, [2.0, 1.0, 1.0]);
+            assert!((after.world_bbox.min[2] + 5.0).abs() < 1e-4);
+            assert!((after.world_bbox.min[0] - (10.0 - 7.5 * 2.0f64.sqrt())).abs() < 1e-3);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // compose:true applies a delta instead of replacing the pose.
+    let result = e
+        .execute(Command::Transform {
+            doc: 1,
+            entity: id,
+            translation: Some([num(0.0), num(5.0), num(0.0)]),
+            rotation_deg: Some([num(0.0), num(0.0), num(45.0)]),
+            scale: Some([num(1.0), num(2.0), num(1.0)]),
+            compose: true,
+        })
+        .unwrap();
+    match result {
+        CommandResult::Transformed { before: Some(before), after: Some(after), .. } => {
+            assert_eq!(before.translation, [10.0, 0.0, 0.0]);
+            assert_eq!(after.translation, [10.0, 5.0, 0.0]);
+            assert!((after.rotation_deg[2] - 90.0).abs() < 1e-4);
+            assert_eq!(after.scale, [2.0, 2.0, 1.0]);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // A plain transform still replaces only the provided components.
+    let result = e
+        .execute(Command::Transform {
+            doc: 1,
+            entity: id,
+            translation: Some([num(1.0), num(2.0), num(3.0)]),
+            rotation_deg: None,
+            scale: None,
+            compose: false,
+        })
+        .unwrap();
+    match result {
+        CommandResult::Transformed { after: Some(after), .. } => {
+            assert_eq!(after.translation, [1.0, 2.0, 3.0]);
+            assert!((after.rotation_deg[2] - 90.0).abs() < 1e-4);
+            assert_eq!(after.scale, [2.0, 2.0, 1.0]);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // Compose rotation pre-multiplies in world axes.
+    let id2 = add_box(&mut e, [0.0; 3], [10.0; 3]);
+    e.execute(Command::Transform {
+        doc: 1,
+        entity: id2,
+        translation: None,
+        rotation_deg: Some([num(90.0), num(0.0), num(0.0)]),
+        scale: None,
+        compose: false,
+    })
+    .unwrap();
+    e.execute(Command::Transform {
+        doc: 1,
+        entity: id2,
+        translation: None,
+        rotation_deg: Some([num(0.0), num(0.0), num(90.0)]),
+        scale: None,
+        compose: true,
+    })
+    .unwrap();
+    let expected = mat4::mul(
+        &mat4::rotation_xyz_deg([0.0, 0.0, 90.0]),
+        &mat4::rotation_xyz_deg([90.0, 0.0, 0.0]),
+    );
+    let snap = entity_snapshot(&mut e, id2);
+    for col in 0..4 {
+        for row in 0..4 {
+            assert!(
+                (snap.transform[col][row] - expected[col][row]).abs() < 1e-5,
+                "col {col} row {row}: {:?} vs {:?}",
+                snap.transform,
+                expected
+            );
+        }
     }
 }
 
@@ -1015,6 +1136,7 @@ fn stl_export_writes_valid_binary() {
     e.execute(Command::Transform {
         doc: 1, entity: id, translation: Some([num(100.0), num(0.0), num(0.0)]),
         rotation_deg: None, scale: None,
+        compose: false,
     }).unwrap();
 
     let path = std::env::temp_dir().join("wright_test_export.stl");
@@ -1062,6 +1184,7 @@ fn threemf_export_writes_a_multi_object_package() {
         translation: Some([num(100.0), num(0.0), num(0.0)]),
         rotation_deg: None,
         scale: None,
+        compose: false,
     })
     .unwrap();
     e.execute(Command::AddBox {
@@ -1610,6 +1733,7 @@ fn step_export_writes_a_world_space_faceted_brep() {
         translation: Some([num(100.0), num(0.0), num(0.0)]),
         rotation_deg: None,
         scale: None,
+        compose: false,
     })
     .unwrap();
 
@@ -2482,6 +2606,7 @@ fn transforming_a_sketch_moves_its_solids() {
         translation: Some([num(0.0), num(0.0), num(10.0)]),
         rotation_deg: None,
         scale: None,
+        compose: false,
     })
     .unwrap();
     let snap = entity_snapshot(&mut e, id);
@@ -2743,6 +2868,7 @@ fn a_face_sketch_uses_the_world_aligned_frame_of_a_rotated_entity() {
         translation: None,
         rotation_deg: Some([num(90.0), num(0.0), num(0.0)]),
         scale: None,
+        compose: false,
     })
     .unwrap();
     let side = add_sketch_on(&mut e, "side", face_plane(base, [0.0, -1.0, 0.0]));
@@ -3370,6 +3496,7 @@ fn scene_reports_a_world_space_bbox() {
     e.execute(Command::Transform {
         doc: 1, entity: id, translation: None,
         rotation_deg: Some([num(90.0), num(0.0), num(0.0)]), scale: None,
+        compose: false,
     })
     .unwrap();
     let snap = entity_snapshot(&mut e, id);
@@ -3424,6 +3551,7 @@ fn fillet_rounds_edges_in_place_and_keeps_the_placement() {
         translation: None,
         rotation_deg: Some([num(0.0), num(0.0), num(45.0)]),
         scale: None,
+        compose: false,
     })
     .unwrap();
     let before = entity_snapshot(&mut e, id);
@@ -3933,6 +4061,7 @@ fn orientation_prefers_the_largest_face_and_applies_with_transform() {
             num(best.rotation_deg[2]),
         ]),
         scale: None,
+        compose: false,
     })
     .unwrap();
     let snap = entity_snapshot(&mut e, id);
@@ -6109,6 +6238,7 @@ fn imported_mesh_participates_in_booleans_and_transforms() {
         translation: Some([num(5.0), num(0.0), num(0.0)]),
         rotation_deg: Some([num(0.0), num(0.0), num(45.0)]),
         scale: None,
+        compose: false,
     })
     .unwrap();
     let _ = std::fs::remove_file(stl_path);
@@ -9032,6 +9162,7 @@ fn non_finite_scalars_and_expressions_are_rejected() {
                 translation: None,
                 rotation_deg: None,
                 scale: Some(vec3_expr(expr)),
+                compose: false,
             })
             .unwrap_err();
         assert!(

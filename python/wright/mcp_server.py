@@ -222,7 +222,12 @@ repair_mesh{doc,entity,fill_holes?,fix_winding?,remove_non_manifold?,
   smooth_angle_deg?} (IN PLACE: weld, orient each shell outward, drop
   non-manifold fins and fill closed boundary loops; returns holes_filled,
   flipped/removed counts and final watertightness; modeling step, replays),
-transform{doc,entity,translation?,rotation_deg?,scale?} (only provided parts change),
+transform{doc,entity,translation?,rotation_deg?,scale?,compose?} (default
+  SETS the pose: each provided component replaces that field and omitted fields
+  stay, so repeated calls do not accumulate. Pass compose:true for a delta:
+  translation adds in world space, rotation composes in world axes about the
+  entity origin, scale multiplies. Rotation is extrinsic XYZ. Result reports
+  before/after pose and world_bbox),
 boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],name?,color?}
   (world-space set op; creates a NEW entity, sources are kept — delete them if
   you only want the fused result; boolean entities replay parametrically),
@@ -494,8 +499,9 @@ validate{doc,entities?,min_wall_mm?,overhang_angle_deg?,layer_height_mm?,
 suggest_orientation{doc,entities?,overhang_angle_deg?,layer_height_mm?,
   bed_width_mm?,bed_height_mm?,limit?} (score stable orientations: machine axes
   + planar faces; each candidate carries absolute rotation_deg and translation
-  for transform, height, footprint, contact/overhang area, bridge span and a
-  lower-is-better score; session query),
+  that REPLACE the current pose (use transform without compose), height,
+  footprint, contact/overhang area, bridge span and a lower-is-better score;
+  session query),
 arrange{doc,entities?,bed_width_mm?,bed_height_mm?,spacing_mm?,center?} (lay
   solids on the bed with their lowest point at z=0, shelf-packed with spacing and
   centered; records ordinary transform steps, so it undoes as one action),

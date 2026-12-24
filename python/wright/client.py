@@ -1353,11 +1353,21 @@ class Wright:
         translation: tuple[float | str, float | str, float | str] | None = None,
         rotation_deg: tuple[float | str, float | str, float | str] | None = None,
         scale: tuple[float | str, float | str, float | str] | None = None,
+        compose: bool = False,
     ) -> dict[str, Any]:
-        """Set any subset of the placement; omitted parts are kept."""
+        """Set or compose an entity's placement.
+
+        By default this is an absolute update: each provided component
+        replaces that component and omitted fields are kept, so repeated calls
+        do not accumulate. Pass ``compose=True`` to apply a delta instead:
+        translation adds in world space, rotation rotates in place about the
+        entity's own origin in world axes, and scale multiplies component-wise.
+        The result includes ``before``/``after`` pose and ``world_bbox``.
+        """
         return self._request(
             "transform", doc=doc, entity=entity,
             translation=translation, rotation_deg=rotation_deg, scale=scale,
+            compose=compose,
         )
 
     def set_color(self, doc: int, entity: int, color: tuple[float, float, float, float]) -> dict[str, Any]:
@@ -2557,9 +2567,10 @@ class Wright:
 
         Candidates are the six machine axes plus each solid's planar faces.
         Each candidate carries an absolute ``rotation_deg`` and
-        ``translation`` — pass both straight to :meth:`transform` to apply
-        it — plus support/overhang area, height, footprint, contact area,
-        bridge span and a lower-is-better ``score``.
+        ``translation`` that replace the current pose — pass both straight to
+        :meth:`transform` (without ``compose=True``) to apply it — plus
+        support/overhang area, height, footprint, contact area, bridge span
+        and a lower-is-better ``score``.
         """
         return self._request(
             "suggest_orientation", doc=doc, entities=entities,

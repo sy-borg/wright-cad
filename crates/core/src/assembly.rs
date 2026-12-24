@@ -2006,6 +2006,7 @@ mod tests {
             translation: Some(vec3([50.0, 0.0, 0.0])),
             rotation_deg: None,
             scale: None,
+            compose: false,
         })
         .unwrap();
         match e
@@ -2837,6 +2838,7 @@ mod tests {
             translation: Some(vec3([100.0, 0.0, 0.0])),
             rotation_deg: None,
             scale: None,
+            compose: false,
         })
         .unwrap();
         e.execute(Command::Fillet {
@@ -2915,6 +2917,7 @@ mod tests {
             translation: Some(vec3([20.0, 0.0, 50.0])),
             rotation_deg: None,
             scale: None,
+            compose: false,
         })
         .unwrap();
 
@@ -3000,6 +3003,7 @@ mod tests {
             translation: Some(vec3([20.0, 0.0, 50.0])),
             rotation_deg: None,
             scale: None,
+            compose: false,
         })
         .unwrap();
 

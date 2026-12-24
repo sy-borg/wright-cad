@@ -148,6 +148,16 @@ suppressed step indexes, the named configurations, the named datums and any
 embedded authoring source — the complete handoff for the script-as-source
 workflow.
 
+`transform{doc,entity,translation?,rotation_deg?,scale?,compose?}` **sets** an
+entity's pose by default: each provided component replaces that field and
+omitted fields stay, so repeated calls do not accumulate. Pass `compose:true`
+to apply a delta instead — translation adds in world space, rotation composes
+in world axes about the entity's own origin, and scale multiplies
+component-wise. Every `transform` result reports `before`/`after` pose
+(translation, rotation_deg, scale, transform) and `world_bbox`. The pose
+returned by `suggest_orientation` is absolute and replaces the current pose
+(apply it with a plain `transform`, not `compose:true`).
+
 `fillet{entity,radius,radius_end?,extent?,edges?}` and
 `chamfer{entity,distance,distance2?,edges?}` reshape a
 solid **in place** (same id, name, color, transform) and replay with the

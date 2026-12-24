@@ -224,8 +224,13 @@ name?,color?}. It creates a NEW entity; the sources are kept, so delete them
 when you only want the fused result. For difference the first entity is the
 base.
 
-Place and adjust: transform{doc,entity,translation?,rotation_deg?,scale?}.
-Only the fields you pass change.
+Place and adjust: transform{doc,entity,translation?,rotation_deg?,scale?,
+compose?}. By default this SETS the pose: each field you pass replaces that
+component and omitted fields stay, so a later transform with translation or
+rotation_deg discards the earlier value for that field. Pass compose:true to
+apply a delta: translation adds in world space, rotation composes in world
+axes about the entity's own origin, scale multiplies component-wise. Rotation
+is extrinsic XYZ. The result reports before/after pose and world_bbox.
 
 Edges: fillet{doc,entity,radius,edges?} and chamfer{doc,entity,distance,
 edges?} reshape IN PLACE (same id/name/color) and replay with the program.
@@ -323,7 +328,8 @@ overhang_angle_deg, layer_height_mm, min_feature_mm, bridge_angle_deg.
 Preflight actions:
   suggest_orientation{doc,entities?,overhang_angle_deg?,layer_height_mm?,
     bed_width_mm?,bed_height_mm?}   scores stable orientations; each carries
-                                    rotation_deg + translation for transform
+                                    absolute rotation_deg + translation that
+                                    REPLACE the pose (transform without compose)
   arrange{doc,entities?,bed_width_mm?,bed_height_mm?,spacing_mm?,center?}
                                     shelf-pack onto the bed, one undo step
   fit{doc,class:"free"|"sliding"|"snug"|"press",nominal_mm?|hole_mm?,

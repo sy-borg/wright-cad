@@ -533,9 +533,22 @@ pub enum Command {
         color: Option<Rgba>,
     },
 
-    /// Replaces only the components that are provided (`None` keeps the
-    /// current value). Rotation is extrinsic XYZ, applied X, then Y, then Z,
-    /// around the entity's own origin.
+    /// Set or compose an entity's placement.
+    ///
+    /// By default this is an **absolute** pose update: each provided
+    /// component replaces that component of the entity's placement and
+    /// omitted components keep their current value. It does not accumulate
+    /// with earlier `transform` steps.
+    ///
+    /// With `compose: true` the provided values are applied as a delta to the
+    /// current pose instead: `translation` is added in world space,
+    /// `rotation_deg` rotates the entity in place about its own origin using
+    /// world axes (pre-multiplied), and `scale` multiplies component-wise.
+    /// Omitted components are still kept.
+    ///
+    /// Rotation is extrinsic XYZ, applied X, then Y, then Z, around the
+    /// entity's own origin. The result reports the `before` and `after` pose
+    /// (translation, rotation_deg, scale, transform) and world bbox.
     Transform {
         doc: DocId,
         entity: EntityId,
@@ -545,6 +558,10 @@ pub enum Command {
         rotation_deg: Option<SVec3>,
         #[serde(default)]
         scale: Option<SVec3>,
+        /// Apply the provided values relative to the current pose instead of
+        /// replacing those components (default `false`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        compose: bool,
     },
     SetColor { doc: DocId, entity: EntityId, color: Rgba },
 
@@ -1276,8 +1293,11 @@ pub enum Command {
     /// Score stable build orientations for one or more solids. Candidate
     /// down directions are the six machine axes plus each solid's planar
     /// faces; every candidate is rotated so that face lies on the bed, then
-    /// scored by support area (overhangs), height and bed footprint. A
-    /// session command: it changes no state.
+    /// scored by support area (overhangs), height and bed footprint. Each
+    /// candidate's `rotation_deg`/`translation` is an absolute pose that
+    /// replaces the entity's current transform (apply with a plain
+    /// `transform`, not `compose:true`). A session command: it changes no
+    /// state.
     SuggestOrientation {
         doc: DocId,
         /// Solids to evaluate. Omit for every solid in the document.
@@ -3125,10 +3145,12 @@ pub struct OrientationCandidate {
     pub rank: usize,
     /// `"machine -Z"`, `"machine +X"` or `"face #3"`.
     pub label: String,
-    /// Absolute extrinsic XYZ rotation to apply to the entity.
+    /// Absolute extrinsic XYZ rotation to apply to the entity. These replace
+    /// the current rotation; they do not compose with it.
     pub rotation_deg: Vec3,
     /// Absolute translation that centers the oriented solid on the bed with
-    /// its lowest point at z=0.
+    /// its lowest point at z=0. This replaces the current translation; it is
+    /// not a delta.
     pub translation: Vec3,
     /// Lower is better: overhang percentage + height + footprint/1000, with
     /// penalties for no stable contact and not fitting the bed.
@@ -4532,7 +4554,16 @@ pub enum CommandResult {
         volume: f64,
         tris: usize,
     },
-    Transformed { doc: DocId, entity: EntityId },
+    Transformed {
+        doc: DocId,
+        entity: EntityId,
+        /// Placement and world bounds before the command (`transform` only).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<EntityPose>,
+        /// Placement and world bounds after the command (`transform` only).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<EntityPose>,
+    },
     Deleted { doc: DocId, entity: EntityId },
     ParameterSet {
         doc: DocId,
@@ -5595,6 +5626,18 @@ pub struct Bbox {
     pub max: Vec3,
 }
 
+/// An entity's placement and world bounds, reported before/after a
+/// `transform` so an unintended replacement is immediately visible.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntityPose {
+    pub translation: Vec3,
+    pub rotation_deg: Vec3,
+    pub scale: Vec3,
+    /// Model matrix `T * Rz * Ry * Rx * S`, column-major.
+    pub transform: Mat4,
+    pub world_bbox: Bbox,
+}
+
 /// Everything a renderer needs to draw one entity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntitySnapshot {
@@ -5664,6 +5707,7 @@ mod tests {
                 translation: None,
                 rotation_deg: None,
                 scale: None,
+                compose: false,
             },
             Command::Extrude {
                 doc: 6,
@@ -5856,6 +5900,27 @@ mod tests {
                 .as_str()
                 .is_some_and(|text| text.starts_with("WRIGHT: START HERE"))
         );
+    }
+
+    #[test]
+    fn transform_defaults_to_replace_and_omits_compose_when_false() {
+        let old: Command =
+            serde_json::from_str(r#"{"method":"transform","doc":1,"entity":2,"translation":[1,2,3]}"#)
+                .expect("legacy transform parses");
+        match &old {
+            Command::Transform { compose, .. } => assert!(!*compose),
+            other => panic!("unexpected command {other:?}"),
+        }
+        let value = serde_json::to_value(&old).expect("serializes");
+        assert!(value.get("compose").is_none(), "{value}");
+        let composed: Command = serde_json::from_str(
+            r#"{"method":"transform","doc":1,"entity":2,"rotation_deg":[0,0,90],"compose":true}"#,
+        )
+        .expect("compose parses");
+        match composed {
+            Command::Transform { compose, .. } => assert!(compose),
+            other => panic!("unexpected command {other:?}"),
+        }
     }
 
     #[test]
