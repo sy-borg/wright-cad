@@ -166,7 +166,12 @@ program. `edges` is a geometric filter rather than an index — an AND of
 normal = all its edges, two = the edge between them) and `convex` — so "the
 vertical corners" or "the top rim" keeps its meaning when a parameter moves
 the geometry. Omit it to treat every sharp edge; `min_angle_deg` (default 30)
-separates real edges from tessellation seams.
+separates real edges from tessellation seams. Because broad selects can mix
+fragile boolean seams, a non-empty filter matching more than one logical edge
+group returns a `warnings` entry with the matched group/segment counts; one
+matching more than 16 groups or 256 sharp segments is refused **before**
+geometry changes unless the filter carries `edges.allow_broad:true`. Narrow
+selectors never need the opt-in.
 
 `faces{entity}` and `edges{entity}` make that resolution inspectable. Faces are
 maximal planar patches with a deterministic 1-based id, a readable descriptor
@@ -180,7 +185,9 @@ between faces #1 and #4" instead of guessing a `near` point.
 
 Every modeling command that takes a selector (`fillet`, `chamfer`,
 `add_sketch` face planes, `hole`, `mirror`, mates) reports `matched`,
-`ambiguous` and a `fingerprint`. On first use the engine stores the binding in
+`ambiguous`, `fingerprint` and (when the selector already carried a stored
+binding) `expected_matched`, so the immediate result shows whether the selector
+still addresses the same number of logical groups. On first use the engine stores the binding in
 the program step; a later replay compares against it. `validate` re-checks the
 stored references (`ok`, `moved`, `ambiguous`, `missing`, `drift`, `unbound`)
 and `diff_scene` names any selector whose binding changed — so a parametric

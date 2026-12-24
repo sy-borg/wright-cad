@@ -1316,9 +1316,13 @@ class Wright:
         Returns the new local mesh, the number of edges touched and the
         world-space volume. The result also carries ``reference``: how many
         *logical* edges the filter matched (a 32-segment rim is one), whether
-        that was ambiguous, and a fingerprint. On first use the engine stores
-        that binding in the program; later replays report drift instead of
-        silently re-filleting a different edge.
+        that was ambiguous, a fingerprint, and ``expected_matched`` when a
+        stored binding was compared. A non-empty filter matching multiple
+        groups adds a ``warnings`` entry; more than 16 groups or 256 sharp
+        segments is rejected before changing geometry unless the filter has
+        ``allow_broad: true``. On first use the engine stores that binding in
+        the program; later replays report drift instead of silently
+        re-filleting a different edge.
         """
         return self._request(
             "fillet", doc=doc, entity=entity, radius=radius, edges=edges,

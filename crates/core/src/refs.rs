@@ -260,6 +260,7 @@ pub fn match_edges(topology: &Topology, filter: &EdgeFilter) -> ReferenceReport 
         descriptors: descriptors_of(groups.iter().map(|g| g.descriptor.as_str())),
         drift: None,
         moved: false,
+        expected_matched: None,
     };
     apply_expect(filter.expect.as_ref(), &mut report);
     report
@@ -328,6 +329,7 @@ pub fn match_faces(
         descriptors: descriptors_of(ordered.into_iter().map(|f| f.descriptor.as_str())),
         drift: None,
         moved: false,
+        expected_matched: None,
     };
     apply_expect(expect, &mut report);
     report
@@ -372,12 +374,14 @@ pub fn match_entry_face(
         descriptors: descriptors_of(candidates.iter().map(|f| f.descriptor.as_str())),
         drift: None,
         moved: false,
+        expected_matched: None,
     }
 }
 
 /// Check a selector's stored expectation against the live report.
 fn apply_expect(expect: Option<&RefExpect>, report: &mut ReferenceReport) {
     let Some(expect) = expect else { return };
+    report.expected_matched = Some(expect.matched);
     match (&report.fingerprint, &report.geometry) {
         (Some(actual), Some(geometry)) => {
             if actual != &expect.fingerprint {

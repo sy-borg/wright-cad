@@ -457,6 +457,80 @@ pub(crate) fn sketch_profile(
     }
 }
 
+/// A non-empty edge filter matching more logical groups or sharp segments
+/// than this is treated as a risky broad selection: it is refused unless the
+/// filter carries `allow_broad: true`. Ordinary selectors ("the four vertical
+/// corners", "the top rim") stay far below these limits.
+const BROAD_FILTER_GROUPS: usize = 16;
+const BROAD_FILTER_ELEMENTS: usize = 256;
+
+/// Build advisory diagnostics for a resolved edge selector, and reject a
+/// dangerously broad multi-group selection before any geometry is touched.
+fn edge_filter_findings(
+    kind: fillet::Kind,
+    filter: &EdgeFilter,
+    report: &ReferenceReport,
+) -> Result<Vec<String>> {
+    let mut warnings = Vec::new();
+    let first = report
+        .descriptors
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "no matching geometry".into());
+    let expected = report.expected_matched;
+    if let Some(drift) = &report.drift {
+        warnings.push(format!(
+            "{} edge selector drifted from its stored binding: expected {} group(s) '{}', \
+             now matches {} group(s), first '{}' (hint: re-author from `edges`)",
+            kind.name(),
+            drift_expected_count(expected),
+            drift.expected_descriptor,
+            report.matched,
+            drift.actual_descriptor
+        ));
+    } else if let Some(expected) = expected {
+        if expected != report.matched {
+            warnings.push(format!(
+                "{} edge selector expected {expected} logical edge group(s) but matched {} \
+                 (first: '{first}')",
+                kind.name(),
+                report.matched
+            ));
+        }
+    }
+    if report.ambiguous && report.matched > 1 {
+        let too_broad = report.matched > BROAD_FILTER_GROUPS
+            || report.elements > BROAD_FILTER_ELEMENTS;
+        if too_broad && !filter.allow_broad {
+            return Err(Error::Invalid(format!(
+                "{} edge filter is too broad to apply safely: it matched {} logical edge groups \
+                 ({} sharp segments), above the safe limit of {} groups / {} segments (first: \
+                 '{first}'; hint: narrow with a ready-made selector from `edges{{doc,entity}}` or \
+                 add near/near_radius; pass edges.allow_broad=true to confirm a deliberate \
+                 broad selection)",
+                kind.name(),
+                report.matched,
+                report.elements,
+                BROAD_FILTER_GROUPS,
+                BROAD_FILTER_ELEMENTS
+            )));
+        }
+        let confirmed = if filter.allow_broad && too_broad { " (confirmed with allow_broad)" } else { "" };
+        warnings.push(format!(
+            "{} matched {} logical edge groups ({} sharp segments){confirmed}; the first is \
+             '{first}' (hint: use a selector from `edges{{doc,entity}}` if you meant one edge)",
+            kind.name(),
+            report.matched,
+            report.elements
+        ));
+    }
+    Ok(warnings)
+}
+
+fn drift_expected_count(expected: Option<usize>) -> String {
+    expected.map(|n| n.to_string()).unwrap_or_else(|| "?".into())
+}
+
 /// Reshape one solid in place (fillet/chamfer). The entity keeps its id,
 /// name, color, transform and local frame; only the mesh changes.
 ///
@@ -505,6 +579,10 @@ pub(crate) fn reshape(
         },
         None => None,
     };
+    let warnings = match &reference {
+        Some(report) => edge_filter_findings(kind, filter, report)?,
+        None => Vec::new(),
+    };
     if let Some(report) = &reference {
         d.record_reference(report);
     }
@@ -545,7 +623,7 @@ pub(crate) fn reshape(
     if let Some(report) = &reference {
         bind_edge_expect(d, report);
     }
-    Ok(CommandResult::EntityModified { doc, entity, edges, volume, mesh, reference })
+    Ok(CommandResult::EntityModified { doc, entity, edges, volume, mesh, reference, warnings })
 }
 
 /// Store what an edge selector resolved to in the program step that carries

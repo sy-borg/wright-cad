@@ -238,7 +238,10 @@ edges?} reshape IN PLACE (same id/name/color) and replay with the program.
 {normals:[[..]]} (one face normal = all its edges, two = the edge between
 them), {convex:true|false}. Omit it to take every sharp edge. Use
 faces{doc,entity} and edges{doc,entity} to list features and get ready-made
-selectors. Treat rims before vertical edges.
+selectors; prefer one-edge selectors over broad face-normal/convex filters.
+A multi-group filter returns a warning; more than 16 groups or 256 segments is
+refused before changing geometry unless edges.allow_broad=true. The reference
+reports matched vs expected_matched groups. Treat rims before vertical edges.
 
 Other shape tools: shell (hollow in place), hole (through/blind/counterbore/
 countersink), split, offset_solid, draft, emboss, thicken, rib.

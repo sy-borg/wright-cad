@@ -3537,6 +3537,40 @@ fn modified(result: CommandResult) -> (EntityId, u32, f64, Mesh) {
     }
 }
 
+/// A star-shaped prism with `points` spikes: 2×points vertical sharp edges.
+fn star_prism(e: &mut Engine, points: usize, height: f64) -> EntityId {
+    let n = points * 2;
+    let pts: Vec<[f64; 2]> = (0..n)
+        .map(|i| {
+            let angle = i as f64 * std::f64::consts::TAU / n as f64;
+            let radius = if i % 2 == 0 { 10.0 } else { 6.0 };
+            [radius * angle.cos(), radius * angle.sin()]
+        })
+        .collect();
+    let elements: Vec<SketchElement> = (0..n)
+        .map(|i| SketchElement::Line {
+            id: (i + 1) as u64,
+            p1: pts[i],
+            p2: pts[(i + 1) % n],
+            construction: false,
+        })
+        .collect();
+    let s = match e
+        .execute(Command::AddSketchCurves {
+            doc: 1,
+            name: "star".into(),
+            plane: None,
+            elements,
+            constraints: vec![],
+        })
+        .unwrap()
+    {
+        CommandResult::SketchBuilt { sketch, .. } => sketch,
+        r => panic!("unexpected result {r:?}"),
+    };
+    extrude(e, s, num(height)).0
+}
+
 fn volume_of(e: &mut Engine, id: EntityId) -> f64 {
     fillet::signed_volume(&entity_snapshot(e, id).mesh)
 }
@@ -3747,6 +3781,170 @@ fn fillet_rejects_sketches_and_bad_sizes() {
     let snap = entity_snapshot(&mut e, id);
     assert_eq!(snap.mesh.indices.len(), 36, "box is still a box");
     assert!(e.execute(Command::GetProgram { doc: 1 }).is_ok());
+}
+
+#[test]
+fn a_broad_multi_group_fillet_is_refused_unless_confirmed() {
+    let mut e = engine();
+    let id = star_prism(&mut e, 10, 5.0);
+    let before = entity_snapshot(&mut e, id).mesh;
+    let program_before = match e.execute(Command::GetProgram { doc: 1 }).unwrap() {
+        CommandResult::Program { program, .. } => program.len(),
+        r => panic!("unexpected result {r:?}"),
+    };
+    let broad = |allow_broad| EdgeFilter {
+        direction: Some([0.0, 0.0, 1.0]),
+        allow_broad,
+        ..Default::default()
+    };
+    let err = e
+        .execute(Command::Fillet {
+            doc: 1,
+            entity: id,
+            radius: num(0.4),
+            radius_end: None,
+            extent: None,
+            edges: Some(broad(false)),
+            min_angle_deg: None,
+        })
+        .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("too broad to apply safely"), "{msg}");
+    assert!(msg.contains("20 logical edge groups"), "{msg}");
+    assert!(msg.contains("allow_broad=true"), "{msg}");
+    // Refused before geometry or program state changed.
+    let after = entity_snapshot(&mut e, id).mesh;
+    assert_eq!(after.indices, before.indices, "mesh must be untouched");
+    assert_eq!(
+        match e.execute(Command::GetProgram { doc: 1 }).unwrap() {
+            CommandResult::Program { program, .. } => program.len(),
+            r => panic!("unexpected result {r:?}"),
+        },
+        program_before,
+        "a rejected fillet is not recorded"
+    );
+
+    // The explicit opt-in applies the fillet and still reports the breadth.
+    let result = e
+        .execute(Command::Fillet {
+            doc: 1,
+            entity: id,
+            radius: num(0.4),
+            radius_end: None,
+            extent: None,
+            edges: Some(broad(true)),
+            min_angle_deg: None,
+        })
+        .unwrap();
+    match result {
+        CommandResult::EntityModified { reference, warnings, edges, .. } => {
+            let report = reference.expect("broad fillet reports its reference");
+            assert_eq!(report.matched, 20);
+            assert!(report.ambiguous);
+            assert_eq!(report.expected_matched, None);
+            assert_eq!(edges, 20);
+            assert!(
+                warnings.iter().any(|w| w.contains("20 logical edge groups")
+                    && w.contains("confirmed with allow_broad")),
+                "{warnings:?}"
+            );
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
+fn fillet_reports_expected_vs_matched_group_count() {
+    let mut e = engine();
+    let a = add_box(&mut e, [0.0, 0.0, 5.0], [20.0, 20.0, 10.0]);
+    let vertical = EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() };
+    let first = e
+        .execute(Command::Fillet {
+            doc: 1,
+            entity: a,
+            radius: num(1.0),
+            radius_end: None,
+            extent: None,
+            edges: Some(vertical),
+            min_angle_deg: None,
+        })
+        .unwrap();
+    match first {
+        CommandResult::EntityModified { reference, warnings, .. } => {
+            let report = reference.expect("fillet reports its reference");
+            assert_eq!(report.matched, 4);
+            assert!(report.ambiguous);
+            assert_eq!(report.expected_matched, None);
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(warnings[0].contains("4 logical edge groups"), "{warnings:?}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // The stored binding now carries matched = 4; address another identical
+    // box with it and compare expected vs live groups.
+    let stored = match e.execute(Command::GetProgram { doc: 1 }).unwrap() {
+        CommandResult::Program { program, .. } => program
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Fillet { edges: Some(filter), .. } => Some(filter),
+                _ => None,
+            })
+            .expect("stored fillet filter"),
+        r => panic!("unexpected result {r:?}"),
+    };
+    assert_eq!(stored.expect.as_ref().unwrap().matched, 4);
+    let b = add_box(&mut e, [40.0, 0.0, 5.0], [20.0, 20.0, 10.0]);
+    match e
+        .execute(Command::Fillet {
+            doc: 1,
+            entity: b,
+            radius: num(1.0),
+            radius_end: None,
+            extent: None,
+            edges: Some(stored.clone()),
+            min_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityModified { reference, .. } => {
+            let report = reference.expect("fillet reports its reference");
+            assert_eq!(report.matched, 4);
+            assert_eq!(report.expected_matched, Some(4));
+            assert!(report.drift.is_none());
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // A stored expectation with a different group count is called out in the
+    // immediate result, even when the identity fingerprint still agrees.
+    let mut stale = stored;
+    stale.expect.as_mut().unwrap().matched = 1;
+    let c = add_box(&mut e, [80.0, 0.0, 5.0], [20.0, 20.0, 10.0]);
+    match e
+        .execute(Command::Fillet {
+            doc: 1,
+            entity: c,
+            radius: num(1.0),
+            radius_end: None,
+            extent: None,
+            edges: Some(stale),
+            min_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityModified { reference, warnings, .. } => {
+            let report = reference.expect("fillet reports its reference");
+            assert_eq!(report.matched, 4);
+            assert_eq!(report.expected_matched, Some(1));
+            assert!(
+                warnings.iter().any(|w| w.contains("expected 1 logical edge group")
+                    && w.contains("matched 4")),
+                "{warnings:?}"
+            );
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
 }
 
 #[test]
@@ -5125,6 +5323,7 @@ fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
         near_radius: Some(100.0),
         normals: Some(vec![[0.0, 0.0, 1.0]]),
         convex: Some(true),
+        allow_broad: false,
         expect: None,
     };
     cases.push((

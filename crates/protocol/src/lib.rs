@@ -2544,6 +2544,13 @@ pub struct EdgeFilter {
     pub normals: Option<Vec<[f64; 3]>>,
     /// Keep only convex (`true`) or concave (`false`) edges.
     pub convex: Option<bool>,
+    /// Confirm a deliberately broad multi-group selection. A non-empty
+    /// filter that matches more than the engine's safe limit of logical
+    /// edge groups / sharp segments (for example a face-normal filter on a
+    /// merged body matching 20+ groups) is rejected before geometry changes
+    /// unless this is `true`. Normal narrow selectors never need it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_broad: bool,
     /// What this filter bound to when it was authored. The engine fills this
     /// in on the first live run and compares against it on later replays, so
     /// a selector that starts choosing different geometry is reported as
@@ -2681,6 +2688,11 @@ pub struct ReferenceReport {
     /// moved it). This is expected for parametric edits and is not drift.
     #[serde(default)]
     pub moved: bool,
+    /// Number of logical groups the filter's stored expectation bound to,
+    /// when it carried one. Compare with `matched` in the immediate command
+    /// result to catch a selector that grew to address more geometry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_matched: Option<usize>,
 }
 
 impl ReferenceReport {
@@ -2699,6 +2711,7 @@ impl ReferenceReport {
             descriptors: vec![descriptor],
             drift: None,
             moved: false,
+            expected_matched: None,
         }
     }
 }
@@ -4501,6 +4514,10 @@ pub enum CommandResult {
         /// and the identity fingerprint (M20).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference: Option<ReferenceReport>,
+        /// Advisory diagnostics raised at command time (for example a broad
+        /// multi-group edge filter that was confirmed with `allow_broad`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
     },
     /// A solid was reshaped in place by an operation that keeps the entity id
     /// (offset, draft, emboss/engrave).

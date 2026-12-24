@@ -429,6 +429,9 @@ pub fn reshape_key(
         },
         None => h.str("convex:any"),
     }
+    // Not a selection condition, but part of the command's safety gate;
+    // folding it in keeps the cache key an honest function of the request.
+    h.str(if filter.allow_broad { "broad:allowed" } else { "broad:guarded" });
     h.finish()
 }
 
