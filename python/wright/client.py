@@ -2287,7 +2287,9 @@ class Wright:
         The entry-face reference prefers the planar face that contains
         ``center``; pass ``face`` (a ``{entity, normal, near}`` selector from
         ``faces``/``pick``, or the face-group entry itself) to choose
-        explicitly. Returns the new volume, triangle count and local mesh.
+        explicitly. An ambiguous entry face adds a ``warnings`` entry right in
+        the result (matching ``validate``'s reference check). Returns the new
+        volume, triangle count, local mesh and reference.
         """
         return self._request(
             "hole", doc=doc, entity=entity, center=center, normal=list(normal),
@@ -2524,7 +2526,13 @@ class Wright:
         return self._request("batch", commands=commands, atomic=atomic)
 
     def get_scene(self, doc: int, meshes: bool = True) -> dict[str, Any]:
-        """Scene snapshot: entities with transforms, colors and meshes."""
+        """Scene snapshot: entities with transforms, colors and meshes.
+
+        Each entity's ``mesh`` is entity-local (geometry is baked around the
+        entity origin; boolean/import results are recentered on their bbox
+        center, stored in ``translation``), while ``world_bbox`` is the final
+        world-space AABB after translation/rotation/scale.
+        """
         return self._request("get_scene", doc=doc)
 
     # -- stable references ---------------------------------------------------

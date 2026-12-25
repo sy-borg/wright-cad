@@ -287,7 +287,34 @@ pub(crate) fn shell_solid(
         e.mesh = mesh.clone();
         e.geom_key = key;
     }
-    Ok(CommandResult::EntityReshaped { doc, entity, volume, tris, mesh, reference: None })
+    Ok(CommandResult::EntityReshaped {
+        doc,
+        entity,
+        volume,
+        tris,
+        mesh,
+        reference: None,
+        warnings: Vec::new(),
+    })
+}
+
+/// Immediate counterpart of `validate`'s reference check for a hole: surface
+/// an ambiguous entry-face resolution right in the command result.
+fn hole_reference_warnings(report: &ReferenceReport) -> Vec<String> {
+    if !(report.ambiguous && report.matched > 1) {
+        return Vec::new();
+    }
+    let first = report
+        .descriptors
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "unknown".into());
+    vec![format!(
+        "hole entry face is ambiguous: matched {} face group(s); the first is '{}' \
+         (hint: pass an explicit `face` selector from `faces{{doc,entity}}` or move `center` \
+         onto the intended patch)",
+        report.matched, first
+    )]
 }
 
 pub(crate) fn hole_solid(
@@ -339,12 +366,24 @@ pub(crate) fn hole_solid(
     let volume = cached.volume.unwrap_or(0.0);
     let tris = cached.mesh.indices.len() / 3;
     let mesh = cached.mesh;
+    let warnings = reference
+        .as_ref()
+        .map(hole_reference_warnings)
+        .unwrap_or_default();
     {
         let e = d.entity_mut(entity)?;
         e.mesh = mesh.clone();
         e.geom_key = key;
     }
-    Ok(CommandResult::EntityReshaped { doc, entity, volume, tris, mesh, reference })
+    Ok(CommandResult::EntityReshaped {
+        doc,
+        entity,
+        volume,
+        tris,
+        mesh,
+        reference,
+        warnings,
+    })
 }
 
 /// Shared preflight for in-place world-space features.

@@ -104,7 +104,8 @@ Shape leverage: linear_pattern/circular_pattern repeat solids (count includes th
 original and may be an expression), mirror reflects them across a plane, shell
 hollows a solid in place
 (open faces listed by outward normal), hole cuts a through/blind/counterbore/
-countersink hole in place, sweep carries a profile along a polyline or helix,
+countersink hole in place (an ambiguous entry face warns immediately, matching
+validate), sweep carries a profile along a polyline or helix,
 loft morphs between two or more profiles, and thread builds a real screw thread
 (union it for a screw, subtract it for a threaded hole).
 Assemblies reuse whole parts: import_part (a .wcad file or an open document)
@@ -372,7 +373,8 @@ shell{doc,entity,thickness,open?,angle_tol_deg?} (hollow IN PLACE; `open` is a
   face?} (IN PLACE; center is on the entry surface, the hole runs along -normal;
   omit depth for through; give counterbore diameter+depth or a countersink
   included angle; the entry-face reference prefers the planar patch containing
-  center, and face:{entity,normal,near} selects one explicitly), sweep{doc,
+  center, face:{entity,normal,near} selects one explicitly, and an ambiguous
+  entry face adds a warnings entry immediately matching validate), sweep{doc,
   sketch,path,segments?,name?,color?} (path is
   {polyline:{points:[[x,y,z],...],closed?}} or {helix:{radius,pitch,turns,
   hand?:"right"|"left",origin?,axis?,segments_per_turn?}}; the profile plane is
@@ -451,7 +453,8 @@ export_drawing{doc,path,format?:"svg"|"dxf"|"pdf",views?,scale?,hidden_lines?,
   layout, feature + silhouette edges, hidden-line removal, per-feature
   dimensions and hole callouts in true model mm, part balloons, BOM table,
   title block. A view is "front"/"top"/"right"/"left"/"back"/"bottom"/"iso"
-  or {view,at:[x,y],dimensions?,scale?} in sheet mm. Derived views:
+  (plain name shorthand) or {view,at:[x,y],dimensions?,scale?} in sheet mm;
+  bad views report that accepted shape. Derived views:
   {view:"section",section:{origin,normal|datum,up?,hatch_angle_deg?,
   hatch_spacing_mm?,label?}} hatches the cut face;
   {view:"detail",detail:{view,center,radius,scale?,label?}} crops/enlarges;
@@ -613,8 +616,18 @@ SCENE_DESCRIPTION = """Inspect an wright document: parameters and entities with
 placement, a world-space bounding box per entity (meshes are entity-local;
 world_bbox already includes translation/rotation/scale), vertex/triangle
 counts, and for sketches a compact solver + resolved plane summary (origin,
-outward normal, in-plane X) — no raw meshes. Part members also carry their
+outward normal, in-plane X) — no raw meshes. For booleans/imports the local
+mesh is recentered on its own bbox center (so local_bbox is centered near the
+origin) and that world center is stored in translation; world_bbox is the
+final axis-aligned box after the full transform. Part members also carry their
 owning `instance` id and `part` name (their name is `<instance>.<member>`)."""
+
+SCENE_BBOX_NOTE = (
+    "world_bbox = axis-aligned box after translation/rotation_deg/scale; "
+    "local_bbox = mesh-local box before placement. Boolean/import results "
+    "recenter the local mesh on its own bbox center (stored in translation), "
+    "so local_bbox is centered near [0,0,0]."
+)
 
 RENDER_DESCRIPTION = """Render the document to a PNG image, returned inline as an
 image content block — so you can SEE the scene and compare it against what the
@@ -1140,7 +1153,12 @@ class McpServer:
                     "plane": sketch.get("plane"),
                 }
             entities.append(entry)
-        payload = {"doc": doc, "parameters": params["params"], "entities": entities}
+        payload = {
+            "doc": doc,
+            "parameters": params["params"],
+            "entities": entities,
+            "bbox_note": SCENE_BBOX_NOTE,
+        }
         workspace_root = self._workspace_root_note()
         if workspace_root is not None:
             payload["workspace_root"] = workspace_root

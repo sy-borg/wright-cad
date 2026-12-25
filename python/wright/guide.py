@@ -254,7 +254,8 @@ warnings, so narrow the selector (or confirm allow_broad) before applying.
 
 Other shape tools: shell (hollow in place), hole (through/blind/counterbore/
 countersink; the entry-face reference prefers the planar face containing
-center, and face:{entity,normal,near} selects one explicitly), split,
+center, and face:{entity,normal,near} selects one explicitly; an ambiguous
+entry face adds a warnings entry immediately, matching validate), split,
 offset_solid, draft, emboss, thicken, rib.
 Repeat: linear_pattern/circular_pattern (count INCLUDES the original), mirror.
 Carry a profile: sweep (polyline or helix); blend profiles: loft; cut threads:
@@ -424,8 +425,8 @@ check_interference{doc,
 instances?,entities?,tolerance?} (pairwise overlap with volume/bbox),
 export_drawing{doc,path,format?:"svg"|"dxf"|"pdf",views?,scale?,
 hidden_lines?,dimensions?,balloons?,bom?,title?,annotations?,revisions?,
-sheets?,config?} (engineering sheet). Views are front/top/right/left/back/
-bottom/iso plus:
+sheets?,config?} (engineering sheet). Views are "front"/"top"/"right"/"left"/
+"back"/"bottom"/"iso" (plain names or {view:"front",at?,...}) plus:
   section{view:"section",section:{origin,normal|datum,up?,hatch_angle_deg?,
     hatch_spacing_mm?,label?}} cuts at the plane and hatches the cut face;
   detail{view:"detail",detail:{view,center,radius,scale?,label?}} crops and
@@ -515,7 +516,11 @@ come from render_offscreen (ortho:true) or compare_render's `view`.
 
 wright_scene{doc} is the cheap text check: parameters plus each entity's id,
 name, placement, world_bbox and mesh stats (no raw meshes). Use it before
-referencing ids or positions.
+referencing ids or positions. world_bbox is the final world AABB after
+translation/rotation_deg/scale; local_bbox is the mesh-local box before
+placement. Boolean/import results recenter the local mesh on its own bbox
+center (stored in translation), so local_bbox is centered near [0,0,0] even
+when world_bbox is offset or rotated.
 
 compare_render{doc,reference?,view?,views?,size?,regions?,tolerance?,min_iou?,
 volumetric?} scores a render against a reference PNG or STL/OBJ/3MF by
@@ -566,7 +571,10 @@ Rules that save round trips:
 - Commands run in order and stop at the first error. The result names the
   failing step and a hint; fix it and send the remaining commands.
 - Mesh payloads are summarized (verts/tris/local_bbox). Use wright_scene's
-  world_bbox for placement; entity meshes are entity-local.
+  world_bbox for placement; entity meshes are entity-local. Boolean/import
+  results recenter local geometry on its bbox center (stored in translation),
+  so local_bbox can sit near [0,0,0] while world_bbox carries the offset and
+  rotation; wright_scene also includes a bbox_note saying this.
 - A hosted workspace reports `workspace_root` in tool results. Paths such as
   wright_render's path or export_stl's path are relative to that root, not the
   shell cwd; check it before writing files. Render previews are mirrored into
@@ -611,7 +619,9 @@ sketch profile is not closed
                          constrain/trim the gap.
 selector ambiguous / missing / drift
                          Re-list with faces{doc,entity} / edges{doc,entity} and
-                         pass a fresh selector; validate reports bindings.
+                         pass a fresh selector; immediate command results warn
+                         when a hole entry face or edge filter is ambiguous and
+                         validate reports all bindings.
 Empty or unparseable result
                          Send {"method":"initialize"} then
                          {"method":"list_documents"} to confirm the engine.

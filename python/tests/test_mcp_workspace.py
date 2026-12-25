@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from wright.mcp_server import McpServer
+from wright.mcp_server import McpServer, SCENE_BBOX_NOTE
 
 PNG_B64 = base64.b64encode(b"\x89PNG\r\n\x1a\npreview").decode("ascii")
 
@@ -175,6 +175,54 @@ class McpWorkspaceTest(unittest.TestCase):
         result = server._tool_scene({"doc": 1})
         payload = json.loads(result["content"][0]["text"])
         self.assertEqual(payload["workspace_root"], "/project")
+        self.assertIn("world_bbox", payload["bbox_note"])
+        self.assertIn("local_bbox", payload["bbox_note"])
+        self.assertIn("recenter", payload["bbox_note"])
+
+    def test_scene_explains_local_vs_world_bbox_for_recentered_results(self) -> None:
+        class _SceneCad:
+            shared = False
+            generation = 0
+
+            def call(self, method: str, params: dict | None = None) -> dict:
+                if method == "get_scene":
+                    return {
+                        "doc": 1,
+                        "entities": [
+                            {
+                                "id": 10,
+                                "name": "body",
+                                "translation": [110, 110, 57],
+                                "rotation_deg": [90, 0, 0],
+                                "scale": [1, 1, 1],
+                                "world_bbox": {
+                                    "min": [59.63, 28.98, 0],
+                                    "max": [160.37, 191.02, 114],
+                                },
+                                "color": [0.8, 0.8, 0.82, 1],
+                                "mesh": {
+                                    "positions": [
+                                        [-50.37, -57, -81.02],
+                                        [50.37, 57, 81.02],
+                                    ],
+                                    "indices": [0, 1, 0],
+                                },
+                            }
+                        ],
+                    }
+                if method == "get_parameters":
+                    return {"params": {}}
+                raise AssertionError(f"unexpected method {method}")
+
+        server = McpServer()
+        server._cad = _SceneCad()
+        result = server._tool_scene({"doc": 1})
+        payload = json.loads(result["content"][0]["text"])
+        entity = payload["entities"][0]
+        self.assertEqual(entity["translation"], [110, 110, 57])
+        self.assertEqual(entity["world_bbox"]["min"], [59.63, 28.98, 0])
+        self.assertAlmostEqual(entity["local_bbox"][0][0], -50.37)
+        self.assertEqual(payload["bbox_note"], SCENE_BBOX_NOTE)
 
     def test_local_engine_omits_workspace_root(self) -> None:
         server = McpServer()

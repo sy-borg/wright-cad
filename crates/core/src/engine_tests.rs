@@ -7732,6 +7732,84 @@ fn hole_entry_face_is_unambiguous_on_coplanar_union_faces() {
 }
 
 #[test]
+fn hole_ambiguous_entry_face_warns_immediately_like_validate() {
+    let mut e = engine();
+    let base = add_box(&mut e, [0.0; 3], [20.0, 10.0, 10.0]);
+    let ear_left = add_box(&mut e, [-6.0, 6.0, 0.0], [4.0, 2.0, 4.0]);
+    let ear_right = add_box(&mut e, [6.0, 6.0, 0.0], [4.0, 2.0, 4.0]);
+    let body = match e
+        .execute(Command::Boolean {
+            doc: 1,
+            op: BooleanOp::Union,
+            entities: vec![base, ear_left, ear_right],
+            name: Some("eared".into()),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    // Both ear +Y patches lie on y=7; this point is in the gap between them,
+    // so neither patch contains it and both remain candidates.
+    let result = e
+        .execute(Command::Hole {
+            doc: 1,
+            entity: body,
+            center: [num(0.0), num(7.0), num(0.0)],
+            normal: [0.0, 1.0, 0.0],
+            diameter: num(1.0),
+            depth: None,
+            counterbore_diameter: None,
+            counterbore_depth: None,
+            countersink_angle_deg: None,
+            segments: None,
+            face: None,
+        })
+        .unwrap();
+    let first_descriptor = match result {
+        CommandResult::EntityReshaped { reference, warnings, .. } => {
+            let report = reference.expect("hole reports its entry face");
+            assert_eq!(report.matched, 2, "{report:?}");
+            assert!(report.ambiguous, "{report:?}");
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            let warning = &warnings[0];
+            assert!(warning.contains("ambiguous"), "{warning}");
+            assert!(warning.contains("2 face group"), "{warning}");
+            assert!(
+                warning.contains(&report.descriptors[0]),
+                "warning should name the first matched face: {warning}"
+            );
+            report.descriptors[0].clone()
+        },
+        r => panic!("unexpected result {r:?}"),
+    };
+
+    let checks = match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: None,
+            min_wall_mm: None,
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { references, .. } => references,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let hole = checks
+        .iter()
+        .find(|c| c.method == "hole")
+        .expect("validate reports the hole reference");
+    assert_eq!(hole.status, "ambiguous", "{hole:?}");
+    assert_eq!(hole.matched, 2, "{hole:?}");
+    assert_eq!(hole.actual_descriptor.as_deref(), Some(first_descriptor.as_str()));
+}
+
+#[test]
 fn reference_bindings_survive_save_and_open() {
     let (p1, p1s) = temp_file("wright_refs_a.wcad");
     let (p2, p2s) = temp_file("wright_refs_b.wcad");

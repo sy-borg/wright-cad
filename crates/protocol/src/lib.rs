@@ -994,7 +994,9 @@ pub enum Command {
         #[serde(default)]
         format: DrawingFormat,
         /// Views and their sheet placement. Omit for front, top, right and
-        /// an isometric view, auto-laid-out in third-angle style.
+        /// an isometric view, auto-laid-out in third-angle style. A plain
+        /// view name like `"front"` is shorthand for `{"view":"front"}`;
+        /// derived views use the object form.
         #[serde(default)]
         views: Option<Vec<DrawingViewSpec>>,
         /// Drawing scale as drawn/model (default 1). Dimensions still show
@@ -3976,24 +3978,120 @@ impl std::fmt::Display for ViewKind {
 /// the projected geometry's bounding-box center; omit it for the automatic
 /// third-angle layout. `dimensions` overrides the sheet-wide default for
 /// this view and `scale` the sheet-wide scale (drawn/model).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Wire forms: a plain view name like `"front"` is shorthand for
+/// `{"view": "front"}`. Derived views are always objects, e.g.
+/// `{"view": "section", "section": {"origin": [0,0,0], "normal": [0,1,0]}}`.
+#[derive(Debug, Clone, Serialize)]
 pub struct DrawingViewSpec {
     pub view: ViewKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<[f64; 2]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub dimensions: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
     /// Cutting-plane definition for [`ViewKind::Section`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<SectionSpec>,
     /// Crop and enlargement for [`ViewKind::Detail`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<DetailSpec>,
     /// Viewing frame for [`ViewKind::Auxiliary`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub auxiliary: Option<AuxiliarySpec>,
+}
+
+const VIEW_NAMES: &str = "front, back, top, bottom, left, right, iso, section, detail, auxiliary";
+const DRAWING_VIEW_EXAMPLE: &str =
+    r#"expected a view name like "front" or an object like {"view":"front","at":[10,20],"dimensions":false}"#;
+const DRAWING_VIEW_DERIVED_EXAMPLE: &str =
+    r#"derived views are objects too: {"view":"section","section":{"origin":[0,0,0],"normal":[0,1,0]}}, {"view":"detail","detail":{"view":"top","center":[0,0,0],"radius":5}}, or {"view":"auxiliary","auxiliary":{"direction":[1,1,0]}}"#;
+
+fn view_kind_from_name(name: &str) -> Option<ViewKind> {
+    Some(match name {
+        "front" => ViewKind::Front,
+        "back" => ViewKind::Back,
+        "top" => ViewKind::Top,
+        "bottom" => ViewKind::Bottom,
+        "left" => ViewKind::Left,
+        "right" => ViewKind::Right,
+        "iso" => ViewKind::Iso,
+        "section" => ViewKind::Section,
+        "detail" => ViewKind::Detail,
+        "auxiliary" => ViewKind::Auxiliary,
+        _ => return None,
+    })
+}
+
+#[derive(Deserialize)]
+struct DrawingViewSpecObject {
+    #[serde(alias = "kind")]
+    view: ViewKind,
+    #[serde(default)]
+    at: Option<[f64; 2]>,
+    #[serde(default)]
+    dimensions: Option<bool>,
+    #[serde(default)]
+    scale: Option<f64>,
+    #[serde(default)]
+    section: Option<SectionSpec>,
+    #[serde(default)]
+    detail: Option<DetailSpec>,
+    #[serde(default)]
+    auxiliary: Option<AuxiliarySpec>,
+}
+
+impl<'de> Deserialize<'de> for DrawingViewSpec {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value {
+            serde_json::Value::String(name) => {
+                let Some(view) = view_kind_from_name(&name) else {
+                    return Err(D::Error::custom(format!(
+                        "unknown drawing view {name:?}: accepted views are {VIEW_NAMES} \
+                         ({DRAWING_VIEW_EXAMPLE}; {DRAWING_VIEW_DERIVED_EXAMPLE})"
+                    )));
+                };
+                Ok(DrawingViewSpec {
+                    view,
+                    at: None,
+                    dimensions: None,
+                    scale: None,
+                    section: None,
+                    detail: None,
+                    auxiliary: None,
+                })
+            },
+            serde_json::Value::Object(_) => {
+                let rendered = value.to_string();
+                let fields: DrawingViewSpecObject =
+                    serde_json::from_value(value).map_err(|err| {
+                        D::Error::custom(format!(
+                            "invalid drawing view {rendered}: {err} ({DRAWING_VIEW_EXAMPLE}; \
+                             {DRAWING_VIEW_DERIVED_EXAMPLE})"
+                        ))
+                    })?;
+                Ok(DrawingViewSpec {
+                    view: fields.view,
+                    at: fields.at,
+                    dimensions: fields.dimensions,
+                    scale: fields.scale,
+                    section: fields.section,
+                    detail: fields.detail,
+                    auxiliary: fields.auxiliary,
+                })
+            },
+            other => Err(D::Error::custom(format!(
+                "invalid drawing view {other}: {DRAWING_VIEW_EXAMPLE}; accepted views are \
+                 {VIEW_NAMES} ({DRAWING_VIEW_DERIVED_EXAMPLE})"
+            ))),
+        }
+    }
 }
 
 /// A section view cuts the model with a plane and draws what is left behind
@@ -4673,6 +4771,10 @@ pub enum CommandResult {
         /// How the entry face or opened faces resolved (hole/shell).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference: Option<ReferenceReport>,
+        /// Advisory diagnostics raised at command time (for example an
+        /// ambiguous hole entry face, matching `validate`'s reference check).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
     },
     /// A solid was built from profiles or a path (sweep, loft, thread).
     /// `kind` is `sweep`, `loft` or `thread`.
@@ -5741,8 +5843,9 @@ pub struct ParamInfo {
 }
 
 /// Triangle mesh in entity-local space (millimeters). Geometry is baked
-/// centered on the entity origin; world placement comes from the entity
-/// transform.
+/// centered on the entity origin (boolean/import results are recentered on
+/// their bbox center, which is stored in the entity's translation); world
+/// placement comes from the entity transform.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Mesh {
     pub positions: Vec<[f32; 3]>,
@@ -5781,6 +5884,9 @@ pub struct EntitySnapshot {
     pub transform: Mat4,
     /// Bounds of the mesh **after** `transform`, i.e. world space. The
     /// `mesh.positions` inside are local; trust this for placement and size.
+    /// Boolean/import results recenter the local mesh on its own bbox center
+    /// (stored in `translation`), so the local box is centered near the
+    /// origin while `world_bbox` already includes rotation and scale.
     pub world_bbox: Bbox,
     pub color: Rgba,
     pub mesh: Mesh,
@@ -5979,6 +6085,41 @@ mod tests {
                 value.get("method").and_then(|m| m.as_str()),
                 Some(command.tag()),
                 "{command:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn drawing_views_accept_names_and_show_the_accepted_shape_on_error() {
+        let command: Command = serde_json::from_str(
+            r#"{"method":"export_drawing","doc":1,"path":"/tmp/a.svg",
+                "views":["front",{"view":"top","dimensions":false},{"kind":"right"}]}"#,
+        )
+        .expect("plain view names parse");
+        let Command::ExportDrawing { views: Some(views), .. } = command else {
+            panic!("expected export_drawing");
+        };
+        assert_eq!(views.len(), 3);
+        assert_eq!(views[0].view, ViewKind::Front);
+        assert_eq!(views[1].view, ViewKind::Top);
+        assert_eq!(views[1].dimensions, Some(false));
+        assert_eq!(views[2].view, ViewKind::Right);
+
+        for bad in [
+            r#"{"method":"export_drawing","doc":1,"path":"/tmp/a.svg","views":["sideways"]}"#,
+            r#"{"method":"export_drawing","doc":1,"path":"/tmp/a.svg","views":[42]}"#,
+            r#"{"method":"export_drawing","doc":1,"path":"/tmp/a.svg","views":[{"view":"front","at":"oops"}]}"#,
+        ] {
+            let err = serde_json::from_str::<Command>(bad)
+                .expect_err("invalid view");
+            let message = err.to_string();
+            assert!(
+                message.contains(r#"{"view":"front""#),
+                "error should show the accepted object shape: {message}"
+            );
+            assert!(
+                message.contains("\"front\""),
+                "error should list accepted view names: {message}"
             );
         }
     }

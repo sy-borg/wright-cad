@@ -209,7 +209,10 @@ binding) `expected_matched`, so the immediate result shows whether the selector
 still addresses the same number of logical groups. A `hole` resolves its entry
 face by containment of `center` first (and accepts an explicit
 `face:{entity,normal,near}` selector), so two coplanar faces on a merged body
-do not turn the reference ambiguous. On first use the engine stores the binding in
+do not turn the reference ambiguous. If an entry face is still ambiguous, the
+`hole` result carries the same warning immediately in `warnings` (matched
+count and first descriptor) that `validate` reports later, just like a
+multi-group fillet/chamfer filter. On first use the engine stores the binding in
 the program step; a later replay compares against it. `validate` re-checks the
 stored references (`ok`, `moved`, `ambiguous`, `missing`, `drift`, `unbound`)
 and `diff_scene` names any selector whose binding changed — so a parametric
@@ -316,9 +319,14 @@ Conventions: millimeters, degrees, RGBA floats. Z is up — primitives are
 axis-aligned and `add_cylinder` extrudes along +Z. Document ids start at 1;
 `create_document` takes an optional explicit `doc`, so create + populate is one
 round trip. Geometry is baked centered on the entity origin; placement is
-`T · Rz · Ry · Rx · S` (extrinsic XYZ rotation). `get_scene` reports the local
-mesh plus a world-space `world_bbox` per entity; a placed part member also
-carries its owning `instance` id and `part` name.
+`T · Rz · Ry · Rx · S` (extrinsic XYZ rotation). Boolean and mesh-import
+results are recentered on their own bounding-box center: the local mesh is
+shifted to the origin (so its local bbox is centered near `[0,0,0]`) and the
+world center is stored in `translation`. `get_scene` reports the local mesh
+plus a world-space `world_bbox` per entity (the final axis-aligned box after
+translation, rotation and scale); `wright_scene` adds a `bbox_note` stating
+the same relationship. A placed part member also carries its owning
+`instance` id and `part` name.
 
 ## The program is the function; the script is the source of truth
 
@@ -829,6 +837,12 @@ cad.export_drawing(doc, "exports/housing.svg", views=[
     {"view": "auxiliary", "auxiliary": {"direction": [0.55, 1, 0]}},
 ])
 ```
+
+Plain view names like `"front"` are accepted directly on the bus as shorthand
+for `{"view": "front"}` (derived views are always object specs). An invalid
+view entry reports the accepted shape with a concrete example such as
+`{"view":"front","at":[10,20],"dimensions":false}` instead of only a struct
+name.
 
 A **section** cuts on a plane (or a named plane datum), removes everything
 before it and hatches the cut face with even-odd scanlines; hidden lines are off
