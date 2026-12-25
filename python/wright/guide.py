@@ -363,8 +363,10 @@ for other CAD), export_drawing{doc,path,format?,views?,dimensions?,balloons?,
 bom?,title?,revisions?,sheets?} (engineering sheet: SVG/DXF/PDF, orthographic,
 section, detail and auxiliary views). Paths are on the server: absolute locally,
 relative to `workspace_root` in a hosted workspace (which rejects absolute
-paths and `..`). Preferred for temporary previews: omit wright_render's path
-so the PNG comes back inline without writing a file.
+paths and `..`). wright_render also mirrors a relative path into the local
+shell workspace (`local_saved_to`) and accepts `local_path` for an explicit
+host-side copy, so previews stay visible to local image scripts. Preferred for
+temporary previews with no file: omit wright_render's path/local_path.
 """
 
 ASSEMBLY = """\
@@ -495,13 +497,17 @@ rebuild it as a parametric sketch instead of only booleaning onto it.
 RENDER = """\
 SEE AND VERIFY
 ==============
-wright_render{doc,width?,height?,eye?,target?,up?,fov_deg?,path?} returns a PNG
-inline; omit eye for an auto-framed 3/4 view. `path` is optional: omit it for
-temporary previews — the PNG is returned inline without writing a file. In a
-hosted workspace supplied paths are relative to `workspace_root` (reported in
-tool results and `initialize`), never the shell cwd; absolute paths and `..`
-are rejected. Orthographic views come from render_offscreen
-(ortho:true) or compare_render's `view`.
+wright_render{doc,width?,height?,eye?,target?,up?,fov_deg?,path?,local_path?}
+returns a PNG inline; omit eye for an auto-framed 3/4 view. `path` is optional:
+omit it for temporary previews — the PNG is returned inline without writing a
+file. In a hosted workspace engine paths are relative to `workspace_root`
+(reported in tool results and `initialize`), never the shell cwd; absolute
+paths and `..` are rejected. A relative engine path is also mirrored into the
+MCP host's shell workspace at the same relative path and reported as
+`local_saved_to`; pass `local_path` for an explicit host-side copy (absolute
+allowed, relative to the shell cwd or WRIGHT_PREVIEW_DIR; never sent to the
+engine). `render_offscreen` via wright_execute mirrors too. Orthographic views
+come from render_offscreen (ortho:true) or compare_render's `view`.
 
 wright_scene{doc} is the cheap text check: parameters plus each entity's id,
 name, placement, world_bbox and mesh stats (no raw meshes). Use it before
@@ -559,8 +565,10 @@ Rules that save round trips:
   world_bbox for placement; entity meshes are entity-local.
 - A hosted workspace reports `workspace_root` in tool results. Paths such as
   wright_render's path or export_stl's path are relative to that root, not the
-  shell cwd; check it before writing files. For temporary previews omit
-  wright_render's path (inline-only, no file).
+  shell cwd; check it before writing files. Render previews are mirrored into
+  the local shell workspace and reported as `local_saved_to`; pass
+  wright_render.local_path for an explicit host-side path. For temporary
+  previews omit render paths (inline-only, no file).
 - Results are engine state, so a server restart empties documents. A result
   carrying `reconnected` lists the documents that survived; if yours is gone,
   recreate it and replay the script.
@@ -585,7 +593,9 @@ path rejected / outside workspace
                          A hosted engine confines paths to its `workspace_root`
                          (reported in results and initialize). Use a relative
                          path like "renders/part.png"; the error names the
-                         effective root. Omit render paths for inline images.
+                         effective root. Render paths are mirrored locally as
+                         `local_saved_to`; wright_render.local_path writes a
+                         host-side path. Omit both for inline-only images.
 non-watertight / boolean rejected
                          validate{doc} names the defect; repair_mesh can weld,
                          orient, drop fins and fill closed loops. For several

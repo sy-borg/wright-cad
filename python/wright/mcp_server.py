@@ -16,8 +16,11 @@ Design rules:
 """
 from __future__ import annotations
 
+import base64
 import json
+import os
 import sys
+from pathlib import Path
 from typing import Any
 
 from .client import Wright, WrightError, __version__ as CLIENT_VERSION
@@ -48,9 +51,13 @@ Units: millimeters and degrees. Z is up. Colors are [r,g,b,a] floats 0..1.
 Paths: tool results include `workspace_root` when the engine is confined to a
 hosted project. In that mode every path is RELATIVE to `workspace_root`
 (for example "renders/part.png"), never the shell cwd, and absolute paths or
-`..` are rejected. For temporary previews omit render `path`: wright_render
-returns the PNG inline without writing a file. Local unrestricted engines
-accept paths as sent.
+`..` are rejected. Local unrestricted engines accept paths as sent. Render
+previews are mirrored locally too: a relative render path is also saved under
+the MCP host's shell cwd (reported as `local_saved_to`), and wright_render's
+`local_path` writes an explicit local copy (absolute allowed; not sent to the
+engine). `WRIGHT_PREVIEW_DIR` changes the local mirror root. For temporary
+previews omit render `path`: wright_render returns the PNG inline without
+writing a file.
 Cylinders extrude along +Z. Document ids start at 1; create_document takes an
 optional explicit `doc` id, so create-then-populate fits in one batch.
 Workflow: create_document -> set_parameter(...) -> add primitives with expression
@@ -587,8 +594,9 @@ export_step{doc,path,entities?,config?} (STEP ISO 10303-21 AP214, world space: a
 render_offscreen{doc,width?,height?,eye?,target?,up?,fov_deg?,ortho?,background?,path?}
   (headless PNG; prefer the wright_render tool, which returns the image inline.
   `path` is optional; omit it for an inline-only render, or pass a path relative
-  to workspace_root (hosted) / as sent (local). ortho:true gives a parallel
-  projection for front/top/side views).
+  to workspace_root (hosted) / as sent (local). wright_execute mirrors relative
+  saved paths into the local shell workspace (`local_saved_to`). ortho:true
+  gives a parallel projection for front/top/side views).
 compare_render{doc,reference?,view?,views?,size?,regions?,tolerance?,min_iou?,volumetric?}
   (score a render against a PNG or STL/OBJ/3MF: silhouette IoU, aspect delta,
   pixel bbox, per-region mismatch, optional volume; views=[{view,reference?}]
@@ -611,9 +619,12 @@ image content block — so you can SEE the scene and compare it against what the
 user asked for, then iterate. Args: doc, width? (default 800), height? (600),
 eye?/target?/up? as [x,y,z] camera vectors (omit eye for an auto-framed 3/4
 view of the whole scene), fov_deg? (default 40), path? to also save the PNG
-(relative to workspace_root when the engine reports one; omit `path` for an
-inline-only render — preferred for temporary previews). Headless software
-render, deterministic; changes no state."""
+on the engine (relative to workspace_root when the engine reports one; a
+relative path is mirrored into the local shell workspace and reported as
+`local_saved_to`), local_path? to write an explicit host-side copy (relative to
+the shell cwd or WRIGHT_PREVIEW_DIR, or absolute; not sent to the engine), or
+omit both for an inline-only render. Headless software render, deterministic;
+changes no state."""
 
 HELP_DESCRIPTION = """Start here. Wright's quickstart and topic guides, with no
 document or engine call needed. Omit `topic` for the index. Topics: start,
@@ -676,7 +687,9 @@ TOOLS = [
                 "up": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                 "fov_deg": {"type": "number", "description": "Vertical field of view, default 40"},
                 "path": {"type": "string",
-                         "description": "Also save the PNG at this path: relative to workspace_root in a hosted workspace, as sent locally. Omit for an inline-only render (preferred for temporary previews)."},
+                         "description": "Also save the PNG at this path on the engine: relative to workspace_root in a hosted workspace, as sent locally. A relative path is also mirrored into the local shell workspace and reported as local_saved_to. Omit for an inline-only render (preferred for temporary previews)."},
+                "local_path": {"type": "string",
+                               "description": "Also write a host-side copy to this path (relative to the shell cwd or WRIGHT_PREVIEW_DIR, or absolute). Not sent to the engine; use this for local image scripts when the engine workspace is remote."},
             },
             "required": ["doc"],
         },
@@ -721,6 +734,116 @@ def summarize(obj: Any) -> Any:
     if isinstance(obj, list):
         return [summarize(v) for v in obj]
     return obj
+
+
+# --- local preview mirroring --------------------------------------------------
+
+PREVIEW_DIR_ENV = "WRIGHT_PREVIEW_DIR"
+
+
+def _local_preview_root() -> Path:
+    override = os.environ.get(PREVIEW_DIR_ENV)
+    if override:
+        return Path(override).expanduser()
+    return Path.cwd()
+
+
+def _write_local_preview(
+    path: str, png_base64: str, *, allow_absolute: bool = False
+) -> tuple[str | None, str | None]:
+    """Write an inline render to the MCP host filesystem.
+
+    Relative paths stay inside the shell workspace root (cwd, or
+    ``$WRIGHT_PREVIEW_DIR``) and reject ``..`` / escaping symlinks. Absolute
+    paths are only accepted for an explicit ``local_path``; engine ``path``
+    mirroring is always relative to the engine workspace.
+    """
+    try:
+        target = Path(path).expanduser()
+        if target.is_absolute():
+            if not allow_absolute:
+                raise ValueError(
+                    f"local preview path '{path}' is absolute (hint: use a path relative to "
+                    f"the shell workspace, or pass wright_render.local_path for an explicit "
+                    f"host-side path)"
+                )
+        else:
+            root = _local_preview_root()
+            target = root / target
+            try:
+                target.resolve().relative_to(root.resolve())
+            except ValueError:
+                raise ValueError(
+                    f"local preview path '{path}' leaves '{root.resolve()}' (hint: use a "
+                    f"relative path inside the shell workspace, or set {PREVIEW_DIR_ENV})"
+                )
+        data = base64.b64decode(png_base64, validate=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        return str(target.resolve()), None
+    except Exception as e:  # noqa: BLE001 — a failed mirror must not hide the image
+        return None, f"{type(e).__name__}: {e}"
+
+
+def _attach_local_preview(
+    payload: dict,
+    *,
+    source_path: str | None = None,
+    explicit_local_path: str | None = None,
+    workspace_root: str | None = None,
+) -> dict:
+    """Attach local shell-visible preview metadata to a rendered result."""
+    png = payload.get("png_base64")
+    if not isinstance(png, str):
+        return payload
+
+    if explicit_local_path is not None:
+        saved, err = _write_local_preview(explicit_local_path, png, allow_absolute=True)
+    else:
+        rel: str | None = None
+        if isinstance(source_path, str) and not os.path.isabs(source_path):
+            rel = source_path
+        elif isinstance(payload.get("path"), str) and workspace_root:
+            try:
+                rel = str(
+                    Path(payload["path"]).resolve().relative_to(Path(workspace_root).resolve())
+                )
+            except Exception:  # noqa: BLE001
+                rel = None
+        if rel is None:
+            engine_saved = payload.get("path")
+            if isinstance(engine_saved, str) and os.path.isfile(engine_saved):
+                payload["local_saved_to"] = engine_saved
+            return payload
+
+        engine_saved = payload.get("path")
+        if isinstance(engine_saved, str):
+            try:
+                if Path(engine_saved).resolve() == (_local_preview_root() / rel).resolve():
+                    payload["local_saved_to"] = engine_saved
+                    return payload
+            except Exception:  # noqa: BLE001
+                pass
+        saved, err = _write_local_preview(rel, png, allow_absolute=False)
+    if saved is not None:
+        payload["local_saved_to"] = saved
+    if err is not None:
+        payload["local_save_error"] = err
+    return payload
+
+
+def _mirror_rendered_results(value: Any, workspace_root: str | None) -> Any:
+    """Walk a command result and mirror every saved render locally."""
+    if isinstance(value, dict):
+        if isinstance(value.get("png_base64"), str):
+            _attach_local_preview(value, workspace_root=workspace_root)
+        for key, item in value.items():
+            if key != "png_base64":
+                _mirror_rendered_results(item, workspace_root)
+    elif isinstance(value, list):
+        for item in value:
+            _mirror_rendered_results(item, workspace_root)
+    return value
 
 
 # --- the server ---------------------------------------------------------------
@@ -921,8 +1044,23 @@ class McpServer:
             params = cmd.get("params")
             if params is None:
                 params = {k: v for k, v in cmd.items() if k != "method"}
+            call_params = params
+            explicit_local = None
+            if method == "render_offscreen" and isinstance(params, dict) and "local_path" in params:
+                call_params = {k: v for k, v in params.items() if k != "local_path"}
+                explicit_local = params.get("local_path")
             try:
-                res = self.cad.call(method, params)
+                res = self.cad.call(method, call_params)
+                if method == "render_offscreen" and isinstance(res, dict):
+                    source_path = call_params.get("path") if isinstance(call_params, dict) else None
+                    _attach_local_preview(
+                        res,
+                        source_path=source_path if isinstance(source_path, str) else None,
+                        explicit_local_path=explicit_local if isinstance(explicit_local, str) else None,
+                        workspace_root=self._workspace_root_note(),
+                    )
+                elif method == "batch":
+                    _mirror_rendered_results(res, self._workspace_root_note())
                 results.append({"step": i, "method": method, "result": summarize(res)})
             except WrightError as e:
                 results.append({"step": i, "method": method, "error": str(e)})
@@ -1011,6 +1149,7 @@ class McpServer:
 
     def _tool_render(self, args: dict) -> dict:
         params = {k: v for k, v in args.items() if v is not None}
+        local_path = params.pop("local_path", None)
         try:
             r = self.cad.call("render_offscreen", params)
         except WrightError as e:
@@ -1019,6 +1158,16 @@ class McpServer:
         if "path" in r:
             meta["saved_to"] = r["path"]
         workspace_root = self._workspace_root_note()
+        _attach_local_preview(
+            r,
+            source_path=params.get("path") if isinstance(params.get("path"), str) else None,
+            explicit_local_path=local_path if isinstance(local_path, str) else None,
+            workspace_root=workspace_root,
+        )
+        if "local_saved_to" in r:
+            meta["local_saved_to"] = r["local_saved_to"]
+        if "local_save_error" in r:
+            meta["local_save_error"] = r["local_save_error"]
         if workspace_root is not None:
             meta["workspace_root"] = workspace_root
         note = self._reconnect_note()

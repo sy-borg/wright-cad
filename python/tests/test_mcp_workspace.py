@@ -1,13 +1,21 @@
-"""Hosted-workspace reporting in MCP tool results.
+"""Hosted-workspace reporting and local preview mirroring in MCP tool results.
 
 A hosted engine's project root can differ from the MCP process/shell cwd.
 Tool results must surface `workspace_root` so relative render/export paths
-are unambiguous before the agent writes files.
+are unambiguous before the agent writes files. Render previews must also land
+somewhere the shell workflow can open them, reported as `local_saved_to`.
 """
+import base64
 import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from wright.mcp_server import McpServer
+
+PNG_B64 = base64.b64encode(b"\x89PNG\r\n\x1a\npreview").decode("ascii")
 
 
 class _WorkspaceCad:
@@ -16,9 +24,12 @@ class _WorkspaceCad:
         self.generation = 0
         self.root = root
         self.calls: list[str] = []
+        self.requests: list[tuple[str, dict | None]] = []
+        self.render_without_path = False
 
     def call(self, method: str, params: dict | None = None) -> dict:
         self.calls.append(method)
+        self.requests.append((method, dict(params or {})))
         if method == "initialize":
             info = {"result": "initialized", "protocol_version": 1, "server": "wright"}
             if self.root is not None:
@@ -33,18 +44,34 @@ class _WorkspaceCad:
         if method == "get_parameters":
             return {"result": "parameters", "params": {}}
         if method == "render_offscreen":
-            return {
+            rendered = {
                 "result": "rendered",
                 "doc": 1,
                 "width": 4,
                 "height": 4,
-                "png_base64": "AAAA",
-                "path": f"{self.root}/renders/part.png",
+                "png_base64": PNG_B64,
+            }
+            if not self.render_without_path:
+                rendered["path"] = f"{self.root}/renders/part.png"
+            return rendered
+        if method == "batch":
+            return {
+                "result": "batch_executed",
+                "commands": 1,
+                "atomic": False,
+                "results": [self.call("render_offscreen", {"doc": 1, "path": "renders/part.png"})],
             }
         raise AssertionError(f"unexpected method {method}")
 
 
 class McpWorkspaceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.preview_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.preview_dir.cleanup)
+        self.env = mock.patch.dict(os.environ, {"WRIGHT_PREVIEW_DIR": self.preview_dir.name})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
     def test_execute_reports_workspace_root_once(self) -> None:
         server = McpServer()
         cad = _WorkspaceCad("/project")
@@ -56,13 +83,91 @@ class McpWorkspaceTest(unittest.TestCase):
         server._tool_execute({"commands": [{"method": "add_box", "doc": 1}]})
         self.assertEqual(cad.calls.count("initialize"), 1)
 
-    def test_render_metadata_reports_root_and_saved_path(self) -> None:
+    def test_render_metadata_reports_root_saved_path_and_local_mirror(self) -> None:
         server = McpServer()
         server._cad = _WorkspaceCad("/project")
         result = server._tool_render({"doc": 1, "path": "renders/part.png"})
         meta = json.loads(result["content"][1]["text"])
         self.assertEqual(meta["workspace_root"], "/project")
         self.assertEqual(meta["saved_to"], "/project/renders/part.png")
+        expected = Path(self.preview_dir.name) / "renders" / "part.png"
+        self.assertEqual(meta["local_saved_to"], str(expected.resolve()))
+        self.assertEqual(expected.read_bytes(), base64.b64decode(PNG_B64))
+
+    def test_render_local_path_writes_host_copy_without_sending_it(self) -> None:
+        server = McpServer()
+        cad = _WorkspaceCad("/project")
+        cad.render_without_path = True
+        server._cad = cad
+        local = Path(self.preview_dir.name) / "absolute" / "view.png"
+        result = server._tool_render({"doc": 1, "local_path": str(local)})
+        meta = json.loads(result["content"][1]["text"])
+        self.assertEqual(meta["local_saved_to"], str(local.resolve()))
+        self.assertEqual(local.read_bytes(), base64.b64decode(PNG_B64))
+        render_params = [p for m, p in cad.requests if m == "render_offscreen"][-1]
+        self.assertNotIn("local_path", render_params)
+        self.assertNotIn("path", render_params)
+
+    def test_local_mirror_rejects_parent_escape_but_still_returns_image(self) -> None:
+        server = McpServer()
+        server._cad = _WorkspaceCad("/project")
+        result = server._tool_render({"doc": 1, "path": "../escape.png"})
+        self.assertEqual(result["content"][0]["type"], "image")
+        meta = json.loads(result["content"][1]["text"])
+        self.assertNotIn("local_saved_to", meta)
+        self.assertIn("local_save_error", meta)
+        self.assertFalse(
+            (Path(self.preview_dir.name).parent / "escape.png").exists()
+        )
+
+    def test_execute_render_mirrors_saved_preview_locally(self) -> None:
+        server = McpServer()
+        server._cad = _WorkspaceCad("/project")
+        result = server._tool_execute(
+            {"commands": [{"method": "render_offscreen", "doc": 1, "path": "renders/part.png"}]}
+        )
+        payload = json.loads(result["content"][0]["text"])
+        rendered = payload["results"][0]["result"]
+        expected = Path(self.preview_dir.name) / "renders" / "part.png"
+        self.assertEqual(rendered["local_saved_to"], str(expected.resolve()))
+        self.assertEqual(expected.read_bytes(), base64.b64decode(PNG_B64))
+        self.assertIn("png_base64", rendered)  # summarized as a pointer, not data
+
+    def test_execute_nested_batch_render_mirrors_locally(self) -> None:
+        server = McpServer()
+        server._cad = _WorkspaceCad("/project")
+        result = server._tool_execute(
+            {
+                "commands": [
+                    {
+                        "method": "batch",
+                        "commands": [
+                            {"method": "render_offscreen", "doc": 1, "path": "renders/part.png"}
+                        ],
+                    }
+                ]
+            }
+        )
+        payload = json.loads(result["content"][0]["text"])
+
+        def find_local(value):
+            if isinstance(value, dict):
+                if "local_saved_to" in value:
+                    return value["local_saved_to"]
+                for item in value.values():
+                    found = find_local(item)
+                    if found is not None:
+                        return found
+            elif isinstance(value, list):
+                for item in value:
+                    found = find_local(item)
+                    if found is not None:
+                        return found
+            return None
+
+        expected = Path(self.preview_dir.name) / "renders" / "part.png"
+        self.assertEqual(find_local(payload), str(expected.resolve()))
+        self.assertTrue(expected.is_file())
 
     def test_scene_reports_workspace_root(self) -> None:
         server = McpServer()

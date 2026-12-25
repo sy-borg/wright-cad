@@ -1149,7 +1149,13 @@ subdirectories are created on write. `initialize` reports that effective root
 as `workspace_root` (absent on a local unrestricted engine), path-policy
 errors name it, and MCP tool results include `workspace_root` — so an agent
 whose shell runs in a different directory still knows where relative paths
-land before it renders, exports or saves. `--bind 0.0.0.0` lets a container
+land before it renders, exports or saves. Render previews cross back to the
+host too: the MCP server writes the inline PNG into the shell workspace for a
+relative render `path` (reported as `local_saved_to`, with `WRIGHT_PREVIEW_DIR`
+overriding the local root), and `wright_render.local_path` writes an explicit
+host-side copy (absolute allowed, never sent to the engine), so local image
+scripts can inspect previews even when the engine workspace is remote.
+`--bind 0.0.0.0` lets a container
 listen on its private network; the engine has no authentication, so that port
 must stay behind a gateway. `wright --version` prints the engine and wire
 protocol versions.
@@ -1262,9 +1268,13 @@ server itself, no README required. They open with a start-here pointer so a
 new agent knows the one cheap call to make. When attached to a hosted
 (`--workspace`) engine, `wright_execute`, `wright_scene` and `wright_render`
 results include `workspace_root`; use relative paths such as
-`renders/part.png` instead of shell cwd or absolute paths. For temporary
-previews omit `path` on `wright_render`: the image is returned inline without
-writing a file.
+`renders/part.png` instead of shell cwd or absolute paths. A relative render
+path is mirrored into the local shell workspace (the MCP server's cwd, or
+`WRIGHT_PREVIEW_DIR`) and reported as `local_saved_to`; `local_path` writes an
+explicit host-side preview file at a relative or absolute path without sending
+it to the engine. `render_offscreen` in `wright_execute` mirrors its saved
+path the same way. For temporary previews with no file, omit render paths: the
+image is returned inline.
 
 The same text is engine-owned: `mcp_manifest{}` returns the instructions, tool
 definitions and help guides over the bus, and remote adapters (such as the
