@@ -5590,6 +5590,7 @@ fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
                 counterbore_depth: None,
                 countersink_angle_deg: None,
                 segments: Some(16),
+                face: None,
             },
         ],
     ));
@@ -6033,6 +6034,7 @@ fn shell_and_hole_reshape_in_place_and_replay() {
             counterbore_depth: Some(num(2.0)),
             countersink_angle_deg: None,
             segments: Some(48),
+            face: None,
         })
         .unwrap()
     {
@@ -6240,6 +6242,7 @@ fn shape_leverage_commands_round_trip_through_save_open() {
         counterbore_depth: None,
         countersink_angle_deg: None,
         segments: Some(32),
+        face: None,
     })
     .unwrap();
     e.execute(Command::LinearPattern {
@@ -7071,6 +7074,7 @@ fn hole_mirror_and_face_sketch_report_references() {
             counterbore_depth: None,
             countersink_angle_deg: None,
             segments: None,
+            face: None,
         })
         .unwrap();
     match hole {
@@ -7131,6 +7135,141 @@ fn hole_mirror_and_face_sketch_report_references() {
     };
     assert!(checks.iter().any(|c| c.method == "add_sketch" && c.status == "ok"), "{checks:?}");
     assert!(checks.iter().any(|c| c.method == "hole"), "{checks:?}");
+}
+
+#[test]
+fn hole_entry_face_is_unambiguous_on_coplanar_union_faces() {
+    let mut e = engine();
+    let base = add_box(&mut e, [0.0; 3], [20.0, 10.0, 10.0]);
+    let ear_left = add_box(&mut e, [-6.0, 6.0, 0.0], [4.0, 2.0, 4.0]);
+    let ear_right = add_box(&mut e, [6.0, 6.0, 0.0], [4.0, 2.0, 4.0]);
+    let body = match e
+        .execute(Command::Boolean {
+            doc: 1,
+            op: BooleanOp::Union,
+            entities: vec![base, ear_left, ear_right],
+            name: Some("eared".into()),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let faces = match e
+        .execute(Command::Faces { doc: 1, entity: body })
+        .unwrap()
+    {
+        CommandResult::FacesResolved { faces, .. } => faces,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let ear_faces: Vec<_> = faces
+        .iter()
+        .filter(|f| f.normal[1] > 0.99 && f.center[1] > 6.5)
+        .collect();
+    assert_eq!(ear_faces.len(), 2, "two coplanar +Y ear faces: {faces:?}");
+    let right = ear_faces
+        .iter()
+        .copied()
+        .max_by(|a, b| a.center[0].total_cmp(&b.center[0]))
+        .expect("right patch")
+        .clone();
+
+    // The left hole finds its entry face automatically from the center point.
+    let left_report = match e
+        .execute(Command::Hole {
+            doc: 1,
+            entity: body,
+            center: [num(-6.0), num(7.0), num(0.0)],
+            normal: [0.0, 1.0, 0.0],
+            diameter: num(1.2),
+            depth: None,
+            counterbore_diameter: None,
+            counterbore_depth: None,
+            countersink_angle_deg: None,
+            segments: None,
+            face: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityReshaped { reference, .. } => {
+            reference.expect("hole reports its entry face")
+        },
+        r => panic!("unexpected result {r:?}"),
+    };
+    assert_eq!(left_report.matched, 1, "{left_report:?}");
+    assert!(!left_report.ambiguous, "{left_report:?}");
+    assert!(left_report.fingerprint.is_some());
+    assert!(left_report.descriptors[0].contains("normal +Y"), "{left_report:?}");
+
+    // The right hole takes the explicit face selector from `faces` even
+    // though its center point sits on the same +Y plane.
+    let right_report = match e
+        .execute(Command::Hole {
+            doc: 1,
+            entity: body,
+            center: [num(6.0), num(7.0), num(0.0)],
+            normal: [0.0, 1.0, 0.0],
+            diameter: num(1.2),
+            depth: None,
+            counterbore_diameter: None,
+            counterbore_depth: None,
+            countersink_angle_deg: None,
+            segments: None,
+            face: Some(right.selector),
+        })
+        .unwrap()
+    {
+        CommandResult::EntityReshaped { reference, .. } => {
+            reference.expect("hole reports its entry face")
+        },
+        r => panic!("unexpected result {r:?}"),
+    };
+    assert_eq!(right_report.matched, 1, "{right_report:?}");
+    assert!(!right_report.ambiguous, "{right_report:?}");
+    assert_eq!(right_report.fingerprint.as_deref(), Some(right.fingerprint.as_str()));
+
+    let checks = match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: None,
+            min_wall_mm: None,
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { references, .. } => references,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let holes: Vec<_> = checks.iter().filter(|c| c.method == "hole").collect();
+    assert_eq!(holes.len(), 2, "{checks:?}");
+    for hole in holes {
+        assert_eq!(hole.status, "ok", "{hole:?}");
+        assert_eq!(hole.matched, 1, "{hole:?}");
+        assert!(!hole.ambiguous, "{hole:?}");
+    }
+
+    // A face selector must name the solid the hole targets.
+    let other = add_box(&mut e, [50.0, 0.0, 0.0], [10.0; 3]);
+    let err = e
+        .execute(Command::Hole {
+            doc: 1,
+            entity: body,
+            center: [num(6.0), num(7.0), num(0.0)],
+            normal: [0.0, 1.0, 0.0],
+            diameter: num(1.0),
+            depth: None,
+            counterbore_diameter: None,
+            counterbore_depth: None,
+            countersink_angle_deg: None,
+            segments: None,
+            face: Some(FaceSelector { entity: other, normal: right.normal, near: right.center }),
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("face selector names entity"), "{err}");
 }
 
 #[test]

@@ -1238,10 +1238,15 @@ fn remap_command(
         | Command::Fillet { entity, .. }
         | Command::Chamfer { entity, .. }
         | Command::Shell { entity, .. }
-        | Command::Hole { entity, .. }
         | Command::Section { entity, .. }
         | Command::Project { entity, .. }
         | Command::RepairMesh { entity, .. } => e(entity)?,
+        Command::Hole { entity, face, .. } => {
+            e(entity)?;
+            if let Some(selector) = face {
+                e(&mut selector.entity)?;
+            }
+        },
         Command::Boolean { entities: ids, .. }
         | Command::FuseMesh { entities: ids, .. }
         | Command::LinearPattern { entities: ids, .. }

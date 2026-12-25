@@ -37,7 +37,7 @@ use wright_protocol::{
 use crate::edges::{self, SharpEdge};
 use crate::hash::Fnv;
 use crate::plane;
-use crate::vecmath::{dot, normalize};
+use crate::vecmath::{add, dot, mul, normalize, sub};
 use crate::Error;
 
 /// Two sharp segments continue the same logical edge when their directions
@@ -61,6 +61,9 @@ pub struct FaceGroup {
     pub geometry: String,
     pub descriptor: String,
     pub selector: FaceSelector,
+    /// World-space triangles of the coplanar patch, used to test whether a
+    /// point actually lies on the face (not just in its plane).
+    pub(crate) triangles: Vec<[Vec3; 3]>,
 }
 
 /// A resolved logical edge.
@@ -116,8 +119,15 @@ pub fn topology(mesh: &Mesh, entity: u64, min_angle_deg: f64) -> Result<Topology
 
         let mut bbox = Bbox { min: [f64::MAX; 3], max: [f64::MIN; 3] };
         let mut verts: BTreeSet<[u64; 3]> = BTreeSet::new();
+        let mut triangles = Vec::with_capacity(patch.triangles.len());
         for &t in &patch.triangles {
-            for &i in &welded_tris[t * 3..t * 3 + 3] {
+            let corners = &welded_tris[t * 3..t * 3 + 3];
+            triangles.push([
+                positions[corners[0] as usize],
+                positions[corners[1] as usize],
+                positions[corners[2] as usize],
+            ]);
+            for &i in corners {
                 let p = positions[i as usize];
                 include(&mut bbox, p);
                 verts.insert([p[0].to_bits(), p[1].to_bits(), p[2].to_bits()]);
@@ -144,6 +154,7 @@ pub fn topology(mesh: &Mesh, entity: u64, min_angle_deg: f64) -> Result<Topology
             geometry,
             descriptor,
             selector: FaceSelector { entity, normal: patch.normal, near: patch.centroid },
+            triangles,
         });
     }
 
@@ -338,44 +349,181 @@ pub fn match_faces(
 /// Resolve the entry face of a hole from its center and outward normal.
 /// Unlike a sketch plane there is no "largest face" fallback: the point is
 /// on the surface, so every face whose plane contains it and whose normal
-/// agrees is a candidate.
+/// agrees is a candidate. Coplanar patches are disambiguated by preferring
+/// faces whose patch actually contains the point; only if none does (for
+/// example a point on a seam or just outside the surface) do all coplanar
+/// candidates remain, with ambiguity reported as before.
 pub fn match_entry_face(
     topology: &Topology,
     center: Vec3,
     normal: Vec3,
     angle_tol_deg: Option<f64>,
 ) -> ReferenceReport {
+    match_entry_face_with_selector(topology, center, normal, None, angle_tol_deg)
+}
+
+/// Like [`match_entry_face`], with an optional explicit face selector (the
+/// `{entity, normal, near}` form from `faces`/`pick`). The explicit selector
+/// is resolved against its own normal and near point, preferring the patch
+/// that contains `near` and falling back to the nearest patch center when the
+/// patch's centroid lies outside a concave patch.
+pub fn match_entry_face_with_selector(
+    topology: &Topology,
+    center: Vec3,
+    normal: Vec3,
+    face: Option<&FaceSelector>,
+    angle_tol_deg: Option<f64>,
+) -> ReferenceReport {
     let tol = angle_tol_deg.unwrap_or(5.0).clamp(1e-6, 90.0);
     let min_cos = tol.to_radians().cos();
-    let want = normalize(normal);
     let plane_tol = (topology.bbox_diagonal * 1e-5).max(1e-4);
-    let candidates: Vec<&FaceGroup> = topology
+    let (search_point, want) = match face {
+        Some(selector) => (selector.near, normalize(selector.normal)),
+        None => (center, normalize(normal)),
+    };
+    let normal_candidates: Vec<&FaceGroup> = topology
         .faces
         .iter()
-        .filter(|f| {
-            dot(f.normal, want) >= min_cos
-                && (dot(f.normal, center) - dot(f.normal, f.center)).abs()
-                    <= plane_tol
-        })
+        .filter(|f| dot(f.normal, want) >= min_cos)
         .collect();
-    let chosen = candidates
+    let candidates: Vec<&FaceGroup> = if face.is_some() {
+        let same_plane: Vec<&FaceGroup> = normal_candidates
+            .iter()
+            .copied()
+            .filter(|f| {
+                (dot(f.normal, search_point) - dot(f.normal, f.center)).abs() <= plane_tol
+            })
+            .collect();
+        if !same_plane.is_empty() {
+            same_plane
+        } else {
+            let best = normal_candidates
+                .iter()
+                .map(|f| (dot(f.normal, search_point) - dot(f.normal, f.center)).abs())
+                .fold(f64::MAX, f64::min);
+            normal_candidates
+                .into_iter()
+                .filter(|f| {
+                    (dot(f.normal, search_point) - dot(f.normal, f.center)).abs()
+                        <= best + plane_tol
+                })
+                .collect()
+        }
+    } else {
+        normal_candidates
+            .into_iter()
+            .filter(|f| {
+                (dot(f.normal, search_point) - dot(f.normal, f.center)).abs() <= plane_tol
+            })
+            .collect()
+    };
+    let containing: Vec<&FaceGroup> = candidates
+        .iter()
+        .copied()
+        .filter(|f| face_contains(f, search_point, plane_tol))
+        .collect();
+    let pool: Vec<&FaceGroup> = if !containing.is_empty() {
+        containing
+    } else if face.is_some() && !candidates.is_empty() {
+        let best = candidates
+            .iter()
+            .map(|f| distance(f.center, search_point))
+            .fold(f64::MAX, f64::min);
+        candidates
+            .iter()
+            .copied()
+            .filter(|f| distance(f.center, search_point) <= best + plane_tol)
+            .collect()
+    } else {
+        candidates
+    };
+    let chosen = pool
         .iter()
         .copied()
         .min_by(|a, b| a.area.total_cmp(&b.area).then_with(|| a.id.cmp(&b.id)));
-    let ids: Vec<u32> = candidates.iter().map(|f| f.id).collect();
+    let chosen_id = chosen.map(|f| f.id);
+    let mut ordered: Vec<&FaceGroup> = Vec::new();
+    if let Some(c) = chosen {
+        ordered.push(c);
+    }
+    for f in &pool {
+        if chosen_id != Some(f.id) {
+            ordered.push(f);
+        }
+    }
+    let ids: Vec<u32> = ordered.iter().map(|f| f.id).collect();
     ReferenceReport {
         matched: ids.len(),
         groups: ids,
-        ambiguous: candidates.len() > 1,
-        chosen: chosen.map(|f| f.id),
+        ambiguous: pool.len() > 1,
+        chosen: chosen_id,
         elements: chosen.map_or(0, |f| f.tris),
         fingerprint: chosen.map(|f| f.fingerprint.clone()),
         geometry: chosen.map(|f| f.geometry.clone()),
-        descriptors: descriptors_of(candidates.iter().map(|f| f.descriptor.as_str())),
+        descriptors: descriptors_of(ordered.into_iter().map(|f| f.descriptor.as_str())),
         drift: None,
         moved: false,
         expected_matched: None,
     }
+}
+
+/// True when `p` lies on the planar patch (within `tol` of one of its
+/// triangles) and not merely somewhere in its infinite plane.
+fn face_contains(face: &FaceGroup, p: Vec3, tol: f64) -> bool {
+    let plane_distance = (dot(face.normal, p) - dot(face.normal, face.center)).abs();
+    if plane_distance > tol {
+        return false;
+    }
+    let projected = sub(p, mul(face.normal, dot(face.normal, p) - dot(face.normal, face.center)));
+    face.triangles
+        .iter()
+        .any(|tri| point_triangle_distance(projected, *tri) <= tol)
+}
+
+/// Closest-point distance from a point to a triangle in 3D.
+fn point_triangle_distance(p: Vec3, [a, b, c]: [Vec3; 3]) -> f64 {
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return distance(p, a);
+    }
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return distance(p, b);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return distance(p, add(a, mul(ab, v)));
+    }
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return distance(p, c);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return distance(p, add(a, mul(ac, w)));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return distance(p, add(b, mul(sub(c, b), w)));
+    }
+    let denom = va + vb + vc;
+    if denom.abs() <= 1e-30 {
+        return distance(p, a).min(distance(p, b)).min(distance(p, c));
+    }
+    let v = vb / denom;
+    let w = vc / denom;
+    distance(p, add(a, add(mul(ab, v), mul(ac, w))))
 }
 
 /// Check a selector's stored expectation against the live report.
@@ -1012,6 +1160,60 @@ mod tests {
         let drift = report.drift.expect("mismatched expectation is drift");
         assert_eq!(drift.expected, "0000000000000000");
         assert_eq!(drift.actual, t.edges[0].fingerprint);
+    }
+
+    #[test]
+    fn coplanar_faces_are_disambiguated_by_the_point_that_contains_it() {
+        let mut mesh = Mesh::default();
+        for (index, x) in [-6.0f32, 6.0].into_iter().enumerate() {
+            let box_mesh = geo::box_mesh([10.0; 3]);
+            let base = mesh.positions.len() as u32;
+            for (p, n) in box_mesh.positions.iter().zip(box_mesh.normals.iter()) {
+                mesh.positions.push([p[0] + x, p[1], p[2]]);
+                mesh.normals.push(*n);
+            }
+            let _ = index;
+            mesh.indices.extend(box_mesh.indices.iter().map(|i| i + base));
+        }
+        let topology = topology(&mesh, 1, 30.0).unwrap();
+        let positive_y: Vec<&FaceGroup> = topology
+            .faces
+            .iter()
+            .filter(|f| f.normal[1] > 0.9)
+            .collect();
+        assert_eq!(positive_y.len(), 2, "two coplanar +Y patches");
+
+        let left = match_entry_face(&topology, [-6.0, 5.0, 0.0], [0.0, 1.0, 0.0], None);
+        assert_eq!(left.matched, 1, "{left:?}");
+        assert!(!left.ambiguous);
+        let chosen = topology
+            .faces
+            .iter()
+            .find(|f| Some(f.id) == left.chosen)
+            .expect("chosen face");
+        assert!(chosen.center[0] < 0.0, "picked the left patch: {}", chosen.descriptor);
+
+        let right = match_entry_face_with_selector(
+            &topology,
+            [0.0, 5.0, 0.0],
+            [0.0, 1.0, 0.0],
+            Some(&FaceSelector { entity: 1, normal: [0.0, 1.0, 0.0], near: [6.0, 5.0, 0.0] }),
+            None,
+        );
+        assert_eq!(right.matched, 1);
+        assert!(!right.ambiguous);
+        let chosen = topology
+            .faces
+            .iter()
+            .find(|f| Some(f.id) == right.chosen)
+            .expect("chosen face");
+        assert!(chosen.center[0] > 0.0, "picked the right patch: {}", chosen.descriptor);
+
+        // A point on the shared plane but in neither patch keeps the old
+        // fallback: both coplanar faces are reported, visibly ambiguous.
+        let gap = match_entry_face(&topology, [0.0, 5.0, 0.0], [0.0, 1.0, 0.0], None);
+        assert_eq!(gap.matched, 2);
+        assert!(gap.ambiguous);
     }
 
     #[test]

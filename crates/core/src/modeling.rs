@@ -6,7 +6,8 @@ use crate::{
 };
 
 use wright_protocol::{
-    Command, CommandResult, DocId, EntityId, Mat4, Mesh, MirrorPlane, ReferenceReport, Rgba, Vec3,
+    Command, CommandResult, DocId, EntityId, FaceSelector, Mat4, Mesh, MirrorPlane, ReferenceReport,
+    Rgba, Vec3,
 };
 
 /// Entity placement tuple: translation, rotation (degrees) and scale.
@@ -294,14 +295,30 @@ pub(crate) fn hole_solid(
     doc: DocId,
     entity: EntityId,
     spec: hole::HoleSpec,
+    face: Option<&FaceSelector>,
 ) -> Result<CommandResult> {
+    if let Some(selector) = face {
+        if selector.entity != entity {
+            return Err(Error::Invalid(format!(
+                "hole face selector names entity {} but the hole targets entity {entity} (hint:                  pass a face selector from `faces{{doc, entity:{entity}}}` or omit `face`)",
+                selector.entity
+            )));
+        }
+    }
     let (input_key, placement, transform) = editable_solid(d, doc, entity, "hole")?;
     let key = rebuild::hole_key(input_key, placement, &spec);
     let reference = {
         let e = d.state.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
         let world = transform_mesh(&e.mesh, &transform);
         let topology = refs::topology(&world, entity, 30.0)?;
-        Some(refs::match_entry_face(&topology, spec.center, spec.normal, None))
+        let report =
+            refs::match_entry_face_with_selector(&topology, spec.center, spec.normal, face, None);
+        if face.is_some() && report.matched == 0 {
+            return Err(Error::Invalid(format!(
+                "hole face selector matched no planar face on entity {entity} (hint: list faces                  with `faces{{doc, entity:{entity}}}` and pass its selector, or omit `face`)"
+            )));
+        }
+        Some(report)
     };
     if let Some(report) = &reference {
         d.record_reference(report);

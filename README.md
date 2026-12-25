@@ -194,7 +194,10 @@ Every modeling command that takes a selector (`fillet`, `chamfer`,
 `add_sketch` face planes, `hole`, `mirror`, mates) reports `matched`,
 `ambiguous`, `fingerprint` and (when the selector already carried a stored
 binding) `expected_matched`, so the immediate result shows whether the selector
-still addresses the same number of logical groups. On first use the engine stores the binding in
+still addresses the same number of logical groups. A `hole` resolves its entry
+face by containment of `center` first (and accepts an explicit
+`face:{entity,normal,near}` selector), so two coplanar faces on a merged body
+do not turn the reference ambiguous. On first use the engine stores the binding in
 the program step; a later replay compares against it. `validate` re-checks the
 stored references (`ok`, `moved`, `ambiguous`, `missing`, `drift`, `unbound`)
 and `diff_scene` names any selector whose binding changed — so a parametric
@@ -606,9 +609,13 @@ knob still replays them.
   cup — and omitting it makes a sealed cavity. The wall is an inward vertex
   offset differenced from the body, so a wall too thick is a clear error.
 - **Hole.** `hole{entity, center, normal?, diameter, depth?, counterbore_*?,
-  countersink_angle_deg?}` drills in place. `center` is a point on the entry
-  surface and `normal` points out of the material; the hole runs along
-  `-normal`. Omit `depth` (or pass a negative value) for a through-hole.
+  countersink_angle_deg?, face?}` drills in place. `center` is a point on the
+  entry surface and `normal` points out of the material; the hole runs along
+  `-normal`. Omit `depth` (or pass a negative value) for a through-hole. The
+  reported entry-face reference prefers the planar patch that actually contains
+  `center`, so coplanar faces on a merged body stay unambiguous; `face`
+  (a `{entity, normal, near}` selector from `faces`/`pick`) selects the entry
+  face explicitly when needed.
 - **Sweep and helix.** `sweep{sketch, path, twist_deg?, scale_end?}` carries a
   closed profile along a polyline or a helix (`radius`, `pitch`, `turns`,
   `hand?`, `origin?`, `axis?`, `segments_per_turn?`); the profile plane

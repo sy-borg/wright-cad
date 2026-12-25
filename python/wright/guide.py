@@ -246,7 +246,9 @@ refused before changing geometry unless edges.allow_broad=true. The reference
 reports matched vs expected_matched groups. Treat rims before vertical edges.
 
 Other shape tools: shell (hollow in place), hole (through/blind/counterbore/
-countersink), split, offset_solid, draft, emboss, thicken, rib.
+countersink; the entry-face reference prefers the planar face containing
+center, and face:{entity,normal,near} selects one explicitly), split,
+offset_solid, draft, emboss, thicken, rib.
 Repeat: linear_pattern/circular_pattern (count INCLUDES the original), mirror.
 Carry a profile: sweep (polyline or helix); blend profiles: loft; cut threads:
 thread.

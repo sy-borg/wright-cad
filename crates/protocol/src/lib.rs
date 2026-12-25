@@ -1945,6 +1945,12 @@ pub enum Command {
     /// `countersink_angle_deg` turns the recess into a cone, so the usual
     /// screw seats are one command. The entity keeps its id; only the mesh
     /// changes.
+    ///
+    /// The reported entry-face reference prefers the planar face that
+    /// actually contains `center`, so two coplanar faces on a merged body do
+    /// not make it ambiguous. Pass `face` to select the entry face explicitly
+    /// when a point alone cannot (it accepts the `{entity, normal, near}`
+    /// selector returned by `faces`/`pick`).
     Hole {
         doc: DocId,
         entity: EntityId,
@@ -1972,6 +1978,12 @@ pub enum Command {
         /// Segments around the hole; omit for an automatic count.
         #[serde(default)]
         segments: Option<u32>,
+        /// Optional explicit entry-face selector, shaped like the `face`
+        /// returned by `faces`/`pick`: `{entity, normal, near}`. `entity`
+        /// must match the hole's target solid. Omit to resolve the entry face
+        /// from `center` and `normal`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face: Option<FaceSelector>,
     },
 
     /// Sweep a closed sketch profile along a 3D path into a printable solid.
@@ -5940,6 +5952,32 @@ mod tests {
         .expect("compose parses");
         match composed {
             Command::Transform { compose, .. } => assert!(compose),
+            other => panic!("unexpected command {other:?}"),
+        }
+    }
+
+    #[test]
+    fn hole_face_selector_is_optional_and_round_trips() {
+        let old: Command = serde_json::from_str(
+            r#"{"method":"hole","doc":1,"entity":2,"center":[0,0,5],"normal":[0,0,1],"diameter":4}"#,
+        )
+        .expect("legacy hole parses");
+        match &old {
+            Command::Hole { face, .. } => assert!(face.is_none()),
+            other => panic!("unexpected command {other:?}"),
+        }
+        let value = serde_json::to_value(&old).expect("serializes");
+        assert!(value.get("face").is_none(), "{value}");
+
+        let selected: Command = serde_json::from_str(
+            r#"{"method":"hole","doc":1,"entity":2,"center":[0,5,0],"normal":[0,1,0],"diameter":4,"face":{"entity":2,"normal":[0,1,0],"near":[6,5,0]}}"#,
+        )
+        .expect("explicit face parses");
+        match selected {
+            Command::Hole { face: Some(f), .. } => {
+                assert_eq!(f.entity, 2);
+                assert_eq!(f.near, [6.0, 5.0, 0.0]);
+            },
             other => panic!("unexpected command {other:?}"),
         }
     }

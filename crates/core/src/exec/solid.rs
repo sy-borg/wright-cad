@@ -398,6 +398,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             counterbore_depth,
             countersink_angle_deg,
             segments,
+            face,
         } => {
             let spec = hole::HoleSpec {
                 center: d.resolve3(center)?,
@@ -415,7 +416,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     .transpose()?,
                 segments: *segments,
             };
-            hole_solid(d, *doc, *entity, spec)
+            hole_solid(d, *doc, *entity, spec, face.as_ref())
         },
 
         Command::FuseMesh { doc, entities, name, color } => {

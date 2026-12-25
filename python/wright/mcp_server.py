@@ -347,10 +347,12 @@ emboss{doc,entity,sketch,height,engrave?} (union or subtract a profile),
 shell{doc,entity,thickness,open?,angle_tol_deg?} (hollow IN PLACE; `open` is a
   list of outward face normals to remove, e.g. [[0,0,1]] for a cup; omit for a
   sealed hollow), hole{doc,entity,center,normal?=[0,0,1],diameter,depth?,
-  counterbore_diameter?,counterbore_depth?,countersink_angle_deg?,segments?}
-  (IN PLACE; center is on the entry surface, the hole runs along -normal; omit
-  depth for through; give counterbore diameter+depth or a countersink included
-  angle), sweep{doc,sketch,path,segments?,name?,color?} (path is
+  counterbore_diameter?,counterbore_depth?,countersink_angle_deg?,segments?,
+  face?} (IN PLACE; center is on the entry surface, the hole runs along -normal;
+  omit depth for through; give counterbore diameter+depth or a countersink
+  included angle; the entry-face reference prefers the planar patch containing
+  center, and face:{entity,normal,near} selects one explicitly), sweep{doc,
+  sketch,path,segments?,name?,color?} (path is
   {polyline:{points:[[x,y,z],...],closed?}} or {helix:{radius,pitch,turns,
   hand?:"right"|"left",origin?,axis?,segments_per_turn?}}; the profile plane is
   re-oriented along the path; twist_deg and scale_end taper/twist it),

@@ -120,6 +120,31 @@ def _normalize_plane(
     )
 
 
+def _hole_face_payload(face: Any, entity: int) -> dict:
+    """Normalize an optional explicit hole entry-face selector into wire form.
+
+    Accepts the ``{entity, normal, near}`` selector from ``faces``/``pick`` or
+    a full face-group entry exposing a ``selector`` dict. ``entity`` defaults
+    to the hole's target solid when omitted.
+    """
+    if not isinstance(face, dict):
+        raise TypeError(
+            "face must be a dict with 'normal' and 'near' (pass a selector from faces/pick)"
+        )
+    payload = dict(face)
+    if isinstance(payload.get("selector"), dict):
+        payload = dict(payload["selector"])
+    if "center" in payload and "near" not in payload:
+        payload["near"] = payload["center"]
+    payload.setdefault("entity", entity)
+    if "normal" not in payload or "near" not in payload:
+        raise ValueError(
+            "hole face selector needs 'normal' and 'near' (pass item['selector'] from "
+            "faces or hit['face'] from pick)"
+        )
+    return payload
+
+
 def _mirror_plane_payload(plane: Any) -> dict:
     """Normalize the client's mirror/split/measure `plane` sugar into wire form."""
     payload = _normalize_plane(plane, what="mirror plane")
@@ -2233,6 +2258,7 @@ class Wright:
         counterbore_depth: float | str | None = None,
         countersink_angle_deg: float | str | None = None,
         segments: int | None = None,
+        face: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Drill a hole into a solid in place, with an optional screw seat.
 
@@ -2241,7 +2267,10 @@ class Wright:
         through-hole (or pass a negative value). Give ``counterbore_diameter``
         plus ``counterbore_depth`` for a cylindrical recess, or
         ``countersink_angle_deg`` (included angle, e.g. 90) for a conical one.
-        Returns the new volume, triangle count and local mesh.
+        The entry-face reference prefers the planar face that contains
+        ``center``; pass ``face`` (a ``{entity, normal, near}`` selector from
+        ``faces``/``pick``, or the face-group entry itself) to choose
+        explicitly. Returns the new volume, triangle count and local mesh.
         """
         return self._request(
             "hole", doc=doc, entity=entity, center=center, normal=list(normal),
@@ -2249,6 +2278,7 @@ class Wright:
             counterbore_diameter=counterbore_diameter,
             counterbore_depth=counterbore_depth,
             countersink_angle_deg=countersink_angle_deg, segments=segments,
+            face=_hole_face_payload(face, entity) if face is not None else None,
         )
 
 
