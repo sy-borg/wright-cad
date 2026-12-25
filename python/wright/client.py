@@ -37,7 +37,7 @@ __all__ = ["Wright", "WrightError", "WrightStdioTransport", "WrightTcpTransport"
 # engine round trip) so the common first mistake produces documentation
 # instead of an unknown-method error.
 _HELP_METHODS = frozenset({"help", "wright.help", "wright_help", "?"})
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 
 class WrightError(RuntimeError):
