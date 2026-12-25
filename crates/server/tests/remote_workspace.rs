@@ -131,6 +131,8 @@ fn hosted_engine_confines_file_commands_to_its_workspace() {
     let init = client.call("initialize", json!({}));
     let init = ok(&init);
     assert_eq!(init["initialized"]["server"], "wright");
+    let root = engine.dir.canonicalize().unwrap();
+    assert_eq!(init["initialized"]["workspace_root"], root.to_string_lossy().as_ref());
 
     ok(&client.call("create_document", json!({"name": "bracket"})));
     ok(&client.call(
@@ -166,6 +168,10 @@ fn hosted_engine_confines_file_commands_to_its_workspace() {
         assert!(
             message.contains("workspace") || message.contains("absolute path"),
             "unexpected error for '{path}': {denied}"
+        );
+        assert!(
+            message.contains(root.to_string_lossy().as_ref()),
+            "path error for '{path}' should name the effective workspace root: {denied}"
         );
     }
     assert!(!engine.dir.parent().unwrap().join("escape.wcad").exists());

@@ -9803,6 +9803,15 @@ fn workspace_engine_confines_file_commands() {
     let ws = crate::Workspace::rooted(&root).unwrap();
 
     let mut e = Engine::new().with_workspace(ws);
+    match e.execute(Command::Initialize).unwrap() {
+        wright_protocol::CommandResult::Initialized { workspace_root, .. } => {
+            assert_eq!(
+                workspace_root.as_deref(),
+                Some(root.canonicalize().unwrap().to_string_lossy().as_ref())
+            );
+        },
+        other => panic!("unexpected initialize result: {other:?}"),
+    }
     e.execute(Command::CreateDocument { name: "confined".into(), doc: None }).unwrap();
     e.execute(Command::AddBox {
         doc: 1,

@@ -82,8 +82,10 @@ except the caller:
   `save_document` makes them durable. A restart loses unsaved work — the
   supervisor is responsible for saving before it stops an engine.
 - No handshake is required or enforced. `initialize` returns
-  `{"initialized":{"protocol_version":N,"server":"wright"}}` and is the
-  recommended **liveness probe**; it is cheap and read-only.
+  `{"initialized":{"protocol_version":N,"server":"wright"}}` (plus
+  `"workspace_root":"/abs/project"` on a `--workspace` engine) and is the
+  recommended **liveness probe**; it is cheap and read-only. Clients and MCP
+  adapters use `workspace_root` to tell the agent where relative paths land.
 - Commands are serialized by one mutex, so a probe can queue behind a long
   boolean. Treat "no response within timeout" as unhealthy, not as "dead".
 - `close_document` removes a document; `clear_document` empties it and keeps
@@ -131,6 +133,10 @@ started with `--workspace DIR`:
   validated before any output is written.
 - Missing parent directories inside `DIR` are created for writes.
 - Results report the resolved absolute path, which is inside `DIR`.
+- `initialize` returns `workspace_root: "…/DIR"`. Every path-policy error names
+  the effective root too, because MCP hosts may run with a different working
+  directory than the engine. MCP tool results carry `workspace_root` so an
+  agent knows where relative render/export/save paths land before writing.
 
 A gateway still owns the real boundary: a minuscule container or sandbox
 around `DIR`, read-only mounts for everything else, and no network egress from

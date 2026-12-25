@@ -4297,7 +4297,15 @@ pub enum SweepPath {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommandResult {
-    Initialized { protocol_version: u32, server: String },
+    Initialized {
+        protocol_version: u32,
+        server: String,
+        /// Effective project root when the engine is confined to a workspace
+        /// (`--workspace DIR`). File paths in hosted mode are relative to this
+        /// directory; absent on an unrestricted local engine.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace_root: Option<String>,
+    },
     /// The engine-owned MCP manifest (see [`MCP_MANIFEST_JSON`]). The raw JSON
     /// value keeps the tool schemas and help guides free to grow additively.
     McpManifest { manifest: serde_json::Value },

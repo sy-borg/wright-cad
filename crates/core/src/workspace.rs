@@ -128,14 +128,16 @@ fn resolve_rooted_write(root: &Path, path: &str) -> Result<PathBuf> {
     let joined = join_relative(root, path)?;
     let file = joined.file_name().ok_or_else(|| {
         Error::Invalid(format!(
-            "path '{path}' names no file (hint: include a file name, e.g. exports/part.stl)"
+            "path '{path}' names no file (hint: include a file name, e.g. exports/part.stl inside '{}')",
+            root.display()
         ))
     })?;
     let parent = joined.parent().unwrap_or(root);
 
     let rel = parent.strip_prefix(root).map_err(|_| {
         Error::Invalid(format!(
-            "path '{path}' is outside the workspace (hint: paths are relative to the project root)"
+            "path '{path}' is outside the workspace '{}' (hint: paths are relative to the project root)",
+            root.display()
         ))
     })?;
     let mut dir = root.to_path_buf();
@@ -173,12 +175,14 @@ fn resolve_rooted_write(root: &Path, path: &str) -> Result<PathBuf> {
             if meta.file_type().is_symlink() {
                 return Err(Error::Invalid(format!(
                     "path '{path}' is a symlink (hint: workspace writes may not follow symlinks; \
-                     remove it or choose another path)"
+                     remove it or choose another path inside '{}')",
+                    root.display()
                 )));
             }
             if meta.is_dir() {
                 return Err(Error::Invalid(format!(
-                    "path '{path}' is a directory (hint: include a file name, e.g. exports/part.stl)"
+                    "path '{path}' is a directory (hint: include a file name, e.g. exports/part.stl inside '{}')",
+                    root.display()
                 )));
             }
         },
@@ -243,15 +247,19 @@ fn write_nofollow(target: &Path, requested: &str, bytes: &[u8]) -> Result<()> {
 /// different directory.
 fn join_relative(root: &Path, path: &str) -> Result<PathBuf> {
     if path.trim().is_empty() {
-        return Err(Error::Invalid(
-            "path is empty (hint: use a path relative to the project root, e.g. document.wcad)".into(),
-        ));
+        return Err(Error::Invalid(format!(
+            "path is empty (hint: use a path relative to the project root '{}', e.g. document.wcad)",
+            root.display()
+        )));
     }
     let requested = Path::new(path);
     if requested.is_absolute() {
         return Err(Error::Invalid(format!(
-            "absolute path '{path}' is not allowed in a workspace \
-             (hint: paths are relative to the project root, e.g. exports/part.stl)"
+            "absolute path '{path}' is not allowed in the workspace '{}' \
+             (hint: pass a path relative to the project root, e.g. exports/part.stl; \
+             it resolves inside '{}')",
+            root.display(),
+            root.display()
         )));
     }
     for component in requested.components() {
@@ -259,9 +267,10 @@ fn join_relative(root: &Path, path: &str) -> Result<PathBuf> {
             Component::Normal(_) | Component::CurDir => {},
             _ => {
                 return Err(Error::Invalid(format!(
-                    "path '{path}' leaves the workspace \
+                    "path '{path}' leaves the workspace '{}' \
                      (hint: `..`, roots and drive prefixes are rejected; use a path relative \
-                     to the project root)"
+                     to the project root)",
+                    root.display()
                 )))
             },
         }
@@ -274,8 +283,10 @@ fn ensure_inside(root: &Path, resolved: &Path, requested: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::Invalid(format!(
-            "path '{requested}' resolves outside the workspace \
-             (hint: symlinks may not point outside the project root)"
+            "path '{requested}' resolves outside the workspace '{}' \
+             (hint: symlinks may not point outside the project root; \
+             use a same-name path inside the workspace)",
+            root.display()
         )))
     }
 }
@@ -337,11 +348,12 @@ mod tests {
         let dir = scratch("escape");
         let ws = Workspace::rooted(&dir).unwrap();
 
+        let root_text = ws.root().unwrap().to_string_lossy().into_owned();
         for path in ["/etc/passwd", "../outside.wcad", "a/../../outside.wcad", ""] {
-            let read = ws.read(path);
-            let write = ws.write(path);
-            assert!(read.is_err(), "read accepted '{path}'");
-            assert!(write.is_err(), "write accepted '{path}'");
+            let read = ws.read(path).unwrap_err().to_string();
+            let write = ws.write(path).unwrap_err().to_string();
+            assert!(read.contains(&root_text), "read error hides root: {read}");
+            assert!(write.contains(&root_text), "write error hides root: {write}");
         }
         assert!(!dir.join("..").join("outside.wcad").exists());
     }

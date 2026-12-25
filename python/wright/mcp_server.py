@@ -45,6 +45,12 @@ dry run that reports surviving and renumbered ids plus a scene diff; suppress
 turns a step off without deleting it for A/B variants; batch{commands,
 atomic:true} rolls a failed multi-command batch back.
 Units: millimeters and degrees. Z is up. Colors are [r,g,b,a] floats 0..1.
+Paths: tool results include `workspace_root` when the engine is confined to a
+hosted project. In that mode every path is RELATIVE to `workspace_root`
+(for example "renders/part.png"), never the shell cwd, and absolute paths or
+`..` are rejected. For temporary previews omit render `path`: wright_render
+returns the PNG inline without writing a file. Local unrestricted engines
+accept paths as sent.
 Cylinders extrude along +Z. Document ids start at 1; create_document takes an
 optional explicit `doc` id, so create-then-populate fits in one batch.
 Workflow: create_document -> set_parameter(...) -> add primitives with expression
@@ -148,7 +154,8 @@ EXECUTE_DESCRIPTION = """Batch-execute wright commands. Each command is an objec
 {"method": "<name>", ...params} or {"method": "<name>", "params": {...}}.
 New to Wright? Call wright_help{topic:"start"} first; the command reference
 below is also available as short topic guides via wright_help{topic:"..."}.
-Commands: initialize{}, mcp_manifest{} (the adapter manifest: instructions,
+Commands: initialize{} (handshake; reports `workspace_root` when confined to a
+hosted project), mcp_manifest{} (the adapter manifest: instructions,
 tool definitions and help guides), list_documents{}, create_document{name,doc?}
   (doc is an unused id >= 1; omit it to allocate the next one — pass it to
   create+populate in a single batch), close_document{doc},
@@ -552,12 +559,15 @@ diff_scene{doc,against?:doc_id,path?:".wcad"} (compare two revisions by
   volume/triangle deltas, unchanged count, parameter changes, program change,
   references whose binding changed, and stable scene signatures. Use it to
   prove a rebuild did what you meant),
-export_stl{doc,path,entities?,config?} (binary STL, world space, absolute path — a
-  slicer-ready file; not part of the program, changes no state; sketches are
-  display-only and skipped),
-export_3mf{doc,path,entities?,config?} (3MF package, world space, absolute path — one
-  named object per solid with its display color, millimeter unit; prefer it
-  over STL when the build has several parts or colors; session command),
+export_stl{doc,path,entities?,config?} (binary STL, world space; a slicer-ready
+  file. Paths are as sent locally and relative to workspace_root in a hosted
+  workspace — a relative path such as "exports/part.stl" lands inside the
+  project; not part of the program, changes no state; sketches display-only
+  and skipped),
+export_3mf{doc,path,entities?,config?} (3MF package, world space; one
+  named object per solid with its display color, millimeter unit; same path
+  rules as export_stl; prefer it over STL when the build has several parts or
+  colors; session command),
 export_dxf{doc,path,entities?,curves?: "elements"|"profiles"|"both"} (2D ASCII
   DXF R12; sketch-local (u,v) millimeters, NOT world XYZ. entities defaults to
   every sketch; naming an extrude/revolve/sweep/loft solid exports its source
@@ -576,7 +586,9 @@ export_step{doc,path,entities?,config?} (STEP ISO 10303-21 AP214, world space: a
   incoming meshes; config renders a named variant; session command),
 render_offscreen{doc,width?,height?,eye?,target?,up?,fov_deg?,ortho?,background?,path?}
   (headless PNG; prefer the wright_render tool, which returns the image inline.
-  ortho:true gives a parallel projection for front/top/side views).
+  `path` is optional; omit it for an inline-only render, or pass a path relative
+  to workspace_root (hosted) / as sent (local). ortho:true gives a parallel
+  projection for front/top/side views).
 compare_render{doc,reference?,view?,views?,size?,regions?,tolerance?,min_iou?,volumetric?}
   (score a render against a PNG or STL/OBJ/3MF: silhouette IoU, aspect delta,
   pixel bbox, per-region mismatch, optional volume; views=[{view,reference?}]
@@ -598,8 +610,10 @@ RENDER_DESCRIPTION = """Render the document to a PNG image, returned inline as a
 image content block — so you can SEE the scene and compare it against what the
 user asked for, then iterate. Args: doc, width? (default 800), height? (600),
 eye?/target?/up? as [x,y,z] camera vectors (omit eye for an auto-framed 3/4
-view of the whole scene), fov_deg? (default 40), path? to also save the PNG.
-Headless software render, deterministic; changes no state."""
+view of the whole scene), fov_deg? (default 40), path? to also save the PNG
+(relative to workspace_root when the engine reports one; omit `path` for an
+inline-only render — preferred for temporary previews). Headless software
+render, deterministic; changes no state."""
 
 HELP_DESCRIPTION = """Start here. Wright's quickstart and topic guides, with no
 document or engine call needed. Omit `topic` for the index. Topics: start,
@@ -661,7 +675,8 @@ TOOLS = [
                 "target": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                 "up": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                 "fov_deg": {"type": "number", "description": "Vertical field of view, default 40"},
-                "path": {"type": "string", "description": "Also save the PNG to this absolute path"},
+                "path": {"type": "string",
+                         "description": "Also save the PNG at this path: relative to workspace_root in a hosted workspace, as sent locally. Omit for an inline-only render (preferred for temporary previews)."},
             },
             "required": ["doc"],
         },
@@ -718,6 +733,10 @@ class McpServer:
         # bumps its generation when it reconnects; a change means the server
         # may have restarted (and lost its in-memory documents).
         self._generation = 0
+        # Cached `initialize` result for reporting the hosted project root.
+        self._workspace_checked = False
+        self._workspace_generation = 0
+        self._workspace_root: str | None = None
 
     @property
     def cad(self) -> Wright:
@@ -790,6 +809,29 @@ class McpServer:
         """Append a reconnect explanation to a failed tool message."""
         note = self._reconnect_note()
         return f"{text}\n{note['message']}" if note is not None else text
+
+    def _workspace_root_note(self) -> str | None:
+        """Effective project root for a confined engine, cached per attach.
+
+        Hosted engines expose it via `initialize`; local unrestricted engines
+        omit it. Used to make every tool result self-describing about where
+        relative paths actually land.
+        """
+        cad = self._cad
+        if cad is None:
+            return None
+        generation = getattr(cad, "generation", 0)
+        if self._workspace_checked and self._workspace_generation == generation:
+            return self._workspace_root
+        try:
+            info = cad.call("initialize", {})
+        except Exception:  # noqa: BLE001 — reporting the root is advisory
+            info = {}
+        root = info.get("workspace_root") if isinstance(info, dict) else None
+        self._workspace_root = root if isinstance(root, str) and root else None
+        self._workspace_generation = generation
+        self._workspace_checked = True
+        return self._workspace_root
 
     # -- MCP methods ---------------------------------------------------------
 
@@ -893,6 +935,9 @@ class McpServer:
 
         note = self._reconnect_note()
         payload: dict[str, Any] = {"executed": len(results), "results": results}
+        workspace_root = self._workspace_root_note()
+        if workspace_root is not None:
+            payload["workspace_root"] = workspace_root
         if note is not None:
             payload["reconnected"] = note
         if error is not None:
@@ -956,6 +1001,9 @@ class McpServer:
                 }
             entities.append(entry)
         payload = {"doc": doc, "parameters": params["params"], "entities": entities}
+        workspace_root = self._workspace_root_note()
+        if workspace_root is not None:
+            payload["workspace_root"] = workspace_root
         note = self._reconnect_note()
         if note is not None:
             payload["reconnected"] = note
@@ -970,6 +1018,9 @@ class McpServer:
         meta = {"doc": r["doc"], "width": r["width"], "height": r["height"], "bytes": len(r["png_base64"])}
         if "path" in r:
             meta["saved_to"] = r["path"]
+        workspace_root = self._workspace_root_note()
+        if workspace_root is not None:
+            meta["workspace_root"] = workspace_root
         note = self._reconnect_note()
         if note is not None:
             meta["reconnected"] = note

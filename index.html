@@ -527,7 +527,7 @@ python3 -m venv .venv
     }
   }
 }</pre>
-        <p><code>wright_help</code> is the start-here tool: a quickstart, a command index by intent and short topic guides, available before any document exists (the Python client mirrors it as <code>cad.help()</code> and <code>wright.help()</code>). <code>wright_execute</code> runs a batch of bus commands and stops at the first error with a recovery hint; a wrong command name suggests the closest real one. <code>wright_scene</code> returns a compact state without raw meshes. <code>wright_render</code> returns a deterministic PNG inline so the agent can see what it built.</p>
+        <p><code>wright_help</code> is the start-here tool: a quickstart, a command index by intent and short topic guides, available before any document exists (the Python client mirrors it as <code>cad.help()</code> and <code>wright.help()</code>). <code>wright_execute</code> runs a batch of bus commands and stops at the first error with a recovery hint; a wrong command name suggests the closest real one. <code>wright_scene</code> returns a compact state without raw meshes. <code>wright_render</code> returns a deterministic PNG inline so the agent can see what it built, and hosted runs report <code>workspace_root</code> in tool results so relative render/export paths are unambiguous.</p>
       </div>
       <div>
         <h3>Watch the agent draw</h3>

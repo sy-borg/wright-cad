@@ -1145,7 +1145,11 @@ project root** (`save_document("models/part.wcad")`,
 `export_stl("exports/part.stl")`). Absolute paths, `..`, and symlinked write
 targets (including dangling links) are rejected, derived outputs such as
 multi-sheet drawing files are all validated before writing, and missing
-subdirectories are created on write. `--bind 0.0.0.0` lets a container
+subdirectories are created on write. `initialize` reports that effective root
+as `workspace_root` (absent on a local unrestricted engine), path-policy
+errors name it, and MCP tool results include `workspace_root` — so an agent
+whose shell runs in a different directory still knows where relative paths
+land before it renders, exports or saves. `--bind 0.0.0.0` lets a container
 listen on its private network; the engine has no authentication, so that port
 must stay behind a gateway. `wright --version` prints the engine and wire
 protocol versions.
@@ -1255,7 +1259,12 @@ expensive):
 The initialize handshake returns **server instructions** that MCP hosts inject
 into the agent's system prompt — the agent learns the command language from the
 server itself, no README required. They open with a start-here pointer so a
-new agent knows the one cheap call to make.
+new agent knows the one cheap call to make. When attached to a hosted
+(`--workspace`) engine, `wright_execute`, `wright_scene` and `wright_render`
+results include `workspace_root`; use relative paths such as
+`renders/part.png` instead of shell cwd or absolute paths. For temporary
+previews omit `path` on `wright_render`: the image is returned inline without
+writing a file.
 
 The same text is engine-owned: `mcp_manifest{}` returns the instructions, tool
 definitions and help guides over the bus, and remote adapters (such as the

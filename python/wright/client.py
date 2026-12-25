@@ -781,7 +781,9 @@ class Wright:
     # -- session ------------------------------------------------------------
 
     def initialize(self) -> dict[str, Any]:
-        """Handshake. Returns the protocol version and server name."""
+        """Handshake. Returns the protocol version, server name and — when the
+        engine is confined to a hosted workspace — the effective
+        ``workspace_root`` that relative file paths resolve against."""
         return self._request("initialize")
 
     def list_documents(self) -> list[dict[str, Any]]:

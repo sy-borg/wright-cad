@@ -97,6 +97,10 @@ impl Engine {
             Command::Initialize => Ok(CommandResult::Initialized {
                 protocol_version: PROTOCOL_VERSION,
                 server: SERVER_NAME.to_string(),
+                workspace_root: self
+                    .workspace
+                    .root()
+                    .map(|root| root.to_string_lossy().into_owned()),
             }),
 
             Command::McpManifest => Ok(CommandResult::McpManifest {
