@@ -79,9 +79,11 @@ existing solid; a face sketch's normal is the outward face normal, so a positive
 extrude adds a boss and a negative extrude cuts into the body (boolean difference
 removes it). Fillets and
 chamfers reshape a solid in place (same entity id): fillet{doc,entity,radius,edges?,dry_run?}
-or chamfer{doc,entity,distance,edges?,dry_run?}, where `edges` is a geometric filter
-({direction}, {near,near_radius}, {normals}, {convex}) instead of an index — omit
-it to take every sharp edge. Pass dry_run:true to preview matched groups,
+or chamfer{doc,entity,distance,edges?,dry_run?}, where `edges` is a filter
+({direction}, {near,near_radius}, {normals}, {convex}, {fingerprint}) instead of
+an index — omit it to take every sharp edge. Ready-made selectors from
+edges{doc,entity} carry the logical edge's fingerprint, so a curve rim binds
+that one edge. Pass dry_run:true to preview matched groups,
 triangle/volume deltas and predicted self-intersections without changing the
 entity or recording a step (the safe pattern on complex bodies is edges -> dry_run -> apply). The Python script is the source of truth;
 save_document -> .wcad is a replayable snapshot (program + current parameter
@@ -270,6 +272,8 @@ chamfer{doc,entity,distance,distance2?,edges?,min_angle_deg?,dry_run?} (flat
       ([[0,0,1]] is the whole top rim); TWO = the edge between those faces,
       either order ([[0,0,1],[1,0,0]]),
     {convex:true|false} — only outside corners / only inside corners,
+    {fingerprint:"..."} — logical edge identity from edges{doc,entity}; the
+      ready-made edge selector uses this so a curve rim binds exactly that edge,
   min_angle_deg (default 30) is how sharp a face pair must be to count as an edge;
   it keeps tessellation seams of curved surfaces out. Omitting `edges` rounds
   every sharp edge in one pass, inside corners included, and treats a
@@ -505,8 +509,8 @@ faces{doc,entity} (list the planar faces of one solid: id, descriptor,
 edges{doc,entity,min_angle_deg?} (list logical sharp edges: collinear/tangent
   runs are one edge, so a tessellated rim is one curve with `segments`, not 32
   candidates. Each carries endpoints/direction or midpoint, adjacent face ids,
-  fingerprint/geometry and a selector ready for fillet/chamfer{edges:...};
-  session query),
+  fingerprint/geometry and a fingerprint selector ready for
+  fillet/chamfer{edges:...} that binds exactly that logical edge; session query),
 validate{doc,entities?,min_wall_mm?,overhang_angle_deg?,layer_height_mm?,
   min_feature_mm?,bridge_angle_deg?} (trust + printability check, changes no
   state). For every solid: watertight/open/non-manifold edges, degenerate

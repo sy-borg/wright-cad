@@ -160,23 +160,21 @@ pub fn topology(mesh: &Mesh, entity: u64, min_angle_deg: f64) -> Result<Topology
 
     let sharp = edges::sharp_edges(mesh, min_angle_deg)?;
     let groups = group_segments(&sharp);
+    let fingerprints = edge_fingerprints(&sharp, &groups);
     let mut segment_to_group = vec![0u32; sharp.len()];
-    let mut edge_ranks: BTreeMap<String, u32> = BTreeMap::new();
     let mut out_edges: Vec<EdgeGroup> = Vec::with_capacity(groups.len());
     for (index, members) in groups.iter().enumerate() {
         let id = (index + 1) as u32;
         for &m in members {
             segment_to_group[m] = id;
         }
-        let mut built = describe_edge(id, members, &sharp, &faces, diag);
-        let ordinal = edge_ranks.get(&built.base).copied().unwrap_or(0);
-        edge_ranks.insert(built.base.clone(), ordinal + 1);
-        built.info.fingerprint =
-            hash_str(&format!("wright/edge/1|{}#{ordinal}", built.base));
-        built.info.geometry = built.geometry;
-        built.info.selector = built.selector;
-        built.info.descriptor = describe_text(&built.info);
-        out_edges.push(built.info);
+        let mut info = describe_edge(id, members, &sharp, &faces, diag);
+        info.fingerprint = fingerprints[index].clone();
+        // The ready-made selector binds the logical group by identity, so a
+        // curved rim does not fall back to a broad near-radius on a dense body.
+        info.selector.fingerprint = Some(info.fingerprint.clone());
+        info.descriptor = describe_text(&info);
+        out_edges.push(info);
     }
 
     // Face ↔ edge adjacency, now that both sides have ids.
@@ -247,8 +245,13 @@ pub fn edge_groups(topology: &Topology) -> Vec<EdgeGroupInfo> {
 pub fn match_edges(topology: &Topology, filter: &EdgeFilter) -> ReferenceReport {
     let mut per_group: BTreeMap<u32, usize> = BTreeMap::new();
     for (index, segment) in topology.sharp.iter().enumerate() {
+        let gid = topology.segment_to_group[index];
+        if let Some(want) = &filter.fingerprint {
+            if topology.edges.get(gid as usize - 1).map(|g| &g.fingerprint) != Some(want) {
+                continue;
+            }
+        }
         if edges::matches(filter, segment) {
-            let gid = topology.segment_to_group[index];
             *per_group.entry(gid).or_insert(0) += 1;
         }
     }
@@ -599,16 +602,54 @@ pub fn filter_is_empty(filter: &EdgeFilter) -> bool {
         && filter.near_radius.is_none()
         && filter.normals.is_none()
         && filter.convex.is_none()
+        && filter.fingerprint.is_none()
 }
 
 // --- internals ---------------------------------------------------------------
 
-struct Described {
-    /// Identity token (without the ordinal).
+/// The identity fields of one logical edge group, shared by the topology
+/// listing and the segment-only lookup used by fillet/chamfer.
+struct EdgeIdentity {
+    kind: &'static str,
+    direction: Option<Vec3>,
+    convex: Option<bool>,
     base: String,
-    selector: EdgeFilter,
-    geometry: String,
-    info: EdgeGroup,
+}
+
+fn edge_identity(segs: &[&SharpEdge]) -> EdgeIdentity {
+    let dirs: Vec<Vec3> = segs.iter().map(|e| e.direction()).collect();
+    let first_dir = dirs[0];
+    let straight = dirs
+        .iter()
+        .all(|d| dot(*d, first_dir).abs() >= 1.0 - 1e-9);
+    let kind = if straight { "line" } else { "curve" };
+    let direction = straight.then(|| canonical_dir(first_dir));
+    let convex = uniform_bool(segs.iter().map(|e| e.convex));
+
+    // Identity: kind, convexity, direction (for a line), and the set of
+    // adjacent face normals. Excludes absolute positions so resizes keep the
+    // same fingerprint.
+    let mut normals: BTreeSet<String> = BTreeSet::new();
+    for e in segs {
+        normals.insert(key_string(e.n1, 1e4, false));
+        normals.insert(key_string(e.n2, 1e4, false));
+    }
+    let dir_token = direction
+        .map(|d| key_string(d, 1e4, true))
+        .unwrap_or_else(|| "curve".into());
+    let convex_token = match convex {
+        Some(true) => "convex",
+        Some(false) => "concave",
+        None => "mixed",
+    };
+    let base = format!(
+        "edge:{}:{}:{}:{}",
+        kind,
+        convex_token,
+        dir_token,
+        normals.into_iter().collect::<Vec<_>>().join(",")
+    );
+    EdgeIdentity { kind, direction, convex, base }
 }
 
 /// Split sharp segments into runs that share an endpoint and continue in the
@@ -661,24 +702,49 @@ fn group_segments(sharp: &[SharpEdge]) -> Vec<Vec<usize>> {
     out
 }
 
+/// Fingerprint each logical group, in group order. The ordinal separates
+/// otherwise-identical groups (for example the four vertical edges of a box).
+fn edge_fingerprints(sharp: &[SharpEdge], groups: &[Vec<usize>]) -> Vec<String> {
+    let mut ranks: BTreeMap<String, u32> = BTreeMap::new();
+    let mut out = Vec::with_capacity(groups.len());
+    for members in groups {
+        let segs: Vec<&SharpEdge> = members.iter().map(|&i| &sharp[i]).collect();
+        let base = edge_identity(&segs).base;
+        let ordinal = ranks.get(&base).copied().unwrap_or(0);
+        ranks.insert(base.clone(), ordinal + 1);
+        out.push(hash_str(&format!("wright/edge/1|{base}#{ordinal}")));
+    }
+    out
+}
+
+/// Identity fingerprint of the logical edge group each sharp segment belongs
+/// to, in `sharp` order. Mirrors the fingerprints `topology` assigns, so a
+/// filter carrying `fingerprint` works from raw segments too.
+pub fn segment_fingerprints(sharp: &[SharpEdge]) -> Vec<String> {
+    let groups = group_segments(sharp);
+    let fingerprints = edge_fingerprints(sharp, &groups);
+    let mut out = vec![String::new(); sharp.len()];
+    for (members, fp) in groups.iter().zip(fingerprints) {
+        for &m in members {
+            out[m] = fp.clone();
+        }
+    }
+    out
+}
+
 fn describe_edge(
     id: u32,
     members: &[usize],
     sharp: &[SharpEdge],
     faces: &[FaceGroup],
     diag: f64,
-) -> Described {
+) -> EdgeGroup {
     let segs: Vec<&SharpEdge> = members.iter().map(|&i| &sharp[i]).collect();
-    let dirs: Vec<Vec3> = segs.iter().map(|e| e.direction()).collect();
-    let first_dir = dirs[0];
-    let straight = dirs
-        .iter()
-        .all(|d| dot(*d, first_dir).abs() >= 1.0 - 1e-9);
+    let identity = edge_identity(&segs);
     let length: f64 = segs.iter().map(|e| e.length()).sum();
     let midpoint = length_weighted_midpoint(&segs, length);
 
-    let (kind, direction, a, b) = if straight {
-        let dir = canonical_dir(first_dir);
+    let (a, b) = if let Some(dir) = identity.direction {
         let mut low = f64::MAX;
         let mut high = f64::MIN;
         let mut pa = midpoint;
@@ -696,12 +762,11 @@ fn describe_edge(
                 }
             }
         }
-        ("line", Some(dir), Some(pa), Some(pb))
+        (Some(pa), Some(pb))
     } else {
-        ("curve", None, None, None)
+        (None, None)
     };
 
-    let convex = uniform_bool(segs.iter().map(|e| e.convex));
     let dihedral = uniform_f64(segs.iter().map(|e| e.dihedral_deg()));
 
     let mut face_ids: BTreeSet<u32> = BTreeSet::new();
@@ -715,30 +780,6 @@ fn describe_edge(
     }
     let faces_vec: Vec<u32> = face_ids.into_iter().collect();
 
-    // Identity: kind, convexity, direction (for a line), and the set of
-    // adjacent face normals. Excludes absolute positions so resizes keep the
-    // same fingerprint.
-    let mut normals: BTreeSet<String> = BTreeSet::new();
-    for e in &segs {
-        normals.insert(key_string(e.n1, 1e4, false));
-        normals.insert(key_string(e.n2, 1e4, false));
-    }
-    let dir_token = direction
-        .map(|d| key_string(d, 1e4, true))
-        .unwrap_or_else(|| "curve".into());
-    let convex_token = match convex {
-        Some(true) => "convex",
-        Some(false) => "concave",
-        None => "mixed",
-    };
-    let base = format!(
-        "edge:{}:{}:{}:{}",
-        kind,
-        convex_token,
-        dir_token,
-        normals.into_iter().collect::<Vec<_>>().join(",")
-    );
-
     // Exact geometry: welded endpoints and face normals, in segment order.
     let mut geometry = Fnv::new();
     geometry.str("wright/edge-geom/1");
@@ -750,47 +791,23 @@ fn describe_edge(
         }
     }
 
-    let mut selector = EdgeFilter { convex, ..Default::default() };
-    if let Some(dir) = direction {
-        selector.direction = Some(dir);
-        selector.near = Some(midpoint);
-        selector.near_radius = Some((length * 0.25).max(1e-3) + 1e-6);
-    } else {
-        // A rim or freeform run has no single direction. `near` is its
-        // centroid; the radius reaches every segment midpoint.
-        let reach = segs
-            .iter()
-            .map(|e| distance(e.midpoint(), midpoint))
-            .fold(0.0f64, f64::max)
-            + segs.iter().map(|e| e.length() * 0.5).fold(0.0f64, f64::max)
-            + 1e-3;
-        selector.near = Some(midpoint);
-        selector.near_radius = Some(reach.max(1e-3));
-        // If every segment shares one face normal (the cap of a rim), use it
-        // to narrow the selector beyond the radius.
-        if let Some(common) = common_normal(&segs) {
-            selector.normals = Some(vec![common]);
-        }
-    }
-
-    let info = EdgeGroup {
+    EdgeGroup {
         id,
-        kind,
+        kind: identity.kind,
         a,
         b,
         midpoint,
-        direction,
+        direction: identity.direction,
         length,
-        convex,
+        convex: identity.convex,
         dihedral_deg: dihedral,
         segments: segs.len(),
         faces: faces_vec,
         fingerprint: String::new(),
-        geometry: String::new(),
+        geometry: geometry.finish(),
         descriptor: String::new(),
-        selector: selector.clone(),
-    };
-    Described { base, selector, geometry: geometry.finish(), info }
+        selector: EdgeFilter::default(),
+    }
 }
 
 fn describe_text(info: &EdgeGroup) -> String {
@@ -900,18 +917,6 @@ fn face_for(faces: &[FaceGroup], point: Vec3, normal: Vec3, tol: f64) -> Option<
         })
         .min_by(|a, b| a.area.total_cmp(&b.area).then_with(|| a.id.cmp(&b.id)))
         .map(|f| f.id)
-}
-
-fn common_normal(segs: &[&SharpEdge]) -> Option<Vec3> {
-    let first = segs.first()?.n1;
-    if segs.iter().all(|e| {
-        dot(e.n1, first).abs() >= 1.0 - 1e-9
-            || dot(e.n2, first).abs() >= 1.0 - 1e-9
-    }) {
-        Some(first)
-    } else {
-        None
-    }
 }
 
 fn distance(a: Vec3, b: Vec3) -> f64 {
@@ -1103,6 +1108,43 @@ mod tests {
             let report = match_edges(&t, &curve.selector);
             assert_eq!(report.groups, vec![curve.id], "{}", curve.descriptor);
         }
+    }
+
+    #[test]
+    fn a_fingerprint_narrows_a_broad_curve_selector_to_one_logical_edge() {
+        // A short cylinder puts both rims inside one wide near-radius. The
+        // ready-made selector still binds exactly one curve by identity, and a
+        // manually broad filter can be pinned the same way.
+        let mesh = geo::cylinder_mesh(10.0, 1.0, 32);
+        let t = topology(&mesh, 1, 30.0).unwrap();
+        let curves: Vec<&EdgeGroup> = t.edges.iter().filter(|e| e.kind == "curve").collect();
+        assert_eq!(curves.len(), 2);
+        let curve = curves
+            .iter()
+            .copied()
+            .max_by(|a, b| a.midpoint[2].total_cmp(&b.midpoint[2]))
+            .expect("top rim");
+        assert_eq!(
+            curve.selector.fingerprint.as_deref(),
+            Some(curve.fingerprint.as_str())
+        );
+        let report = match_edges(&t, &curve.selector);
+        assert_eq!(report.groups, vec![curve.id]);
+        assert!(!report.ambiguous);
+
+        let broad = EdgeFilter {
+            near: Some(curve.midpoint),
+            near_radius: Some(12.0),
+            convex: Some(true),
+            ..Default::default()
+        };
+        let unprecise = match_edges(&t, &broad);
+        assert!(unprecise.matched > 1, "the geometric filter is broad: {unprecise:?}");
+
+        let pinned = EdgeFilter { fingerprint: curve.selector.fingerprint.clone(), ..broad };
+        let report = match_edges(&t, &pinned);
+        assert_eq!(report.groups, vec![curve.id]);
+        assert!(!report.ambiguous, "identity narrows the broad geometry");
     }
 
     #[test]

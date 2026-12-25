@@ -1333,7 +1333,7 @@ class Wright:
 
         ``radius`` may be an expression over parameters, so the rounding
         follows a knob change. ``edges`` selects which edges to touch; omit it
-        for every sharp edge. Filters are geometric (world space) and ANDed:
+        for every sharp edge. Conditions are ANDed:
 
         * ``{"direction": [0, 0, 1]}`` — edges parallel to a vector, e.g. the
           vertical corners of an extrusion;
@@ -1342,7 +1342,10 @@ class Wright:
         * ``{"normals": [[0, 0, 1], [1, 0, 0]]}`` — the edge between two faces,
           given by their outward normals (either order);
         * ``{"convex": true}`` — only outside corners (``false`` for inside
-          ones, which get filled instead of cut).
+          ones, which get filled instead of cut);
+        * ``{"fingerprint": "..."}`` — the logical edge identity from
+          :meth:`edges`; ready-made edge selectors use this so a curved rim
+          binds exactly that one logical edge.
 
         ``min_angle_deg`` (default 30) is how sharp a face pair must be to
         count as an edge; tessellation seams of curved surfaces stay below it.
@@ -2560,8 +2563,10 @@ class Wright:
         is a single ``curve`` with ``segments`` facets instead of dozens of
         candidates. Each edge carries endpoints/direction or curve midpoint,
         adjacent face ids, a stable ``fingerprint`` and a ``selector`` ready
-        to pass to ``fillet``/``chamfer``. ``min_angle_deg`` is the sharp-edge
-        threshold (default 30). A session command: it changes no state.
+        to pass to ``fillet``/``chamfer``. The selector carries the group's
+        fingerprint, so a curve rim binds exactly that logical edge.
+        ``min_angle_deg`` is the sharp-edge threshold (default 30). A session
+        command: it changes no state.
         """
         return self._request(
             "edges", doc=doc, entity=entity, min_angle_deg=min_angle_deg

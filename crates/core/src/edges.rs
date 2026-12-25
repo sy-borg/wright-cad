@@ -234,10 +234,20 @@ pub fn validate_filter(filter: &EdgeFilter) -> Result<(), Error> {
             return Err(Error::Invalid("edges.angle_tol_deg must be in (0, 90]".into()));
         }
     }
+    if let Some(fp) = &filter.fingerprint {
+        if fp.is_empty() {
+            return Err(Error::Invalid(
+                "edges.fingerprint must not be empty (use a ready-made selector from `edges`)"
+                    .into(),
+            ));
+        }
+    }
     Ok(())
 }
 
-/// True when every condition that is set on `filter` holds for `edge`.
+/// True when every geometric condition that is set on `filter` holds for
+/// `edge`. The group-level `fingerprint` condition is resolved by
+/// [`crate::refs`] and [`crate::fillet`] after logical edges are grouped.
 pub fn matches(filter: &EdgeFilter, edge: &SharpEdge) -> bool {
     let tol = filter.angle_tol_deg.unwrap_or(1.0).to_radians();
     let min_cos = tol.cos();
@@ -404,5 +414,7 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_filter(&three).is_err());
+        let empty_fp = EdgeFilter { fingerprint: Some(String::new()), ..Default::default() };
+        assert!(validate_filter(&empty_fp).is_err());
     }
 }

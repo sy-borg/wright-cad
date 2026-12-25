@@ -168,11 +168,15 @@ operand. `validate` repeats the same attribution for Boolean entities.
 `fillet{entity,radius,radius_end?,extent?,edges?,dry_run?}` and
 `chamfer{entity,distance,distance2?,edges?,dry_run?}` reshape a
 solid **in place** (same id, name, color, transform) and replay with the
-program. `edges` is a geometric filter rather than an index — an AND of
-`direction` (+`angle_tol_deg`), `near` (+`near_radius`), `normals` (one face
-normal = all its edges, two = the edge between them) and `convex` — so "the
-vertical corners" or "the top rim" keeps its meaning when a parameter moves
-the geometry. Omit it to treat every sharp edge; `min_angle_deg` (default 30)
+program. `edges` is a filter rather than an index — an AND of `direction`
+(+`angle_tol_deg`), `near` (+`near_radius`), `normals` (one face normal = all
+its edges, two = the edge between them), `convex` and `fingerprint` (the
+identity from `edges{entity}`, which pins a logical edge group without
+depending on coordinates) — so "the vertical corners" or "the top rim" keeps
+its meaning when a parameter moves the geometry. The ready-made selector from
+`edges{entity}` is a fingerprint selector, so a curved rim binds exactly that
+one logical edge even on a dense body where a near-radius would cover many
+groups. Omit `edges` to treat every sharp edge; `min_angle_deg` (default 30)
 separates real edges from tessellation seams. Because broad selects can mix
 fragile boolean seams, a non-empty filter matching more than one logical edge
 group returns a `warnings` entry with the matched group/segment counts; one
@@ -200,7 +204,9 @@ Edges are **logical runs**: collinear or tangent segments that share an endpoint
 are one edge, so a 32-segment cylinder rim is a single `curve` with
 `segments:32`, while a box corner still splits into three lines. Each listing
 includes a ready-made selector, so an agent addresses "face #4" or "the edge
-between faces #1 and #4" instead of guessing a `near` point.
+between faces #1 and #4" instead of guessing a `near` point. Edge selectors
+carry the group's `fingerprint`, which binds that logical run even when its
+geometry is a curve with no single direction or face normal.
 
 Every modeling command that takes a selector (`fillet`, `chamfer`,
 `add_sketch` face planes, `hole`, `mirror`, mates) reports `matched`,

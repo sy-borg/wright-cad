@@ -108,12 +108,26 @@ pub fn apply(
     edges::validate_filter(filter)?;
 
     let all = edges::sharp_edges(mesh, min_angle_deg)?;
-    let selected: Vec<&SharpEdge> =
-        all.iter().filter(|e| edges::matches(filter, e)).collect();
+    let selected: Vec<&SharpEdge> = match &filter.fingerprint {
+        Some(want) => {
+            let fingerprints = crate::refs::segment_fingerprints(&all);
+            all.iter()
+                .enumerate()
+                .filter(|(i, e)| &fingerprints[*i] == want && edges::matches(filter, e))
+                .map(|(_, e)| e)
+                .collect()
+        },
+        None => all.iter().filter(|e| edges::matches(filter, e)).collect(),
+    };
     if selected.is_empty() {
+        let hint = if filter.fingerprint.is_some() {
+            "the selector's fingerprint no longer names a logical edge (re-author it from \
+             `edges`), or widen the direction/near filter"
+        } else {
+            "omit `edges` to take all of them, or widen the direction/near filter"
+        };
         return Err(Error::Invalid(format!(
-            "no sharp edges matched (the solid has {} sharp edge{}; hint: omit `edges` to \
-             take all of them, or widen the direction/near filter)",
+            "no sharp edges matched (the solid has {} sharp edge{}; hint: {hint})",
             all.len(),
             if all.len() == 1 { "" } else { "s" }
         )));
@@ -652,6 +666,30 @@ mod tests {
         let after = signed_volume(&m);
         assert!(after < before, "the fillets cut material");
         assert!((before - after) / before < 0.05, "{before} -> {after}");
+    }
+
+    #[test]
+    fn a_fingerprint_selector_fillets_only_its_curve_rim() {
+        let cyl = geo::cylinder_mesh(8.0, 10.0, 32);
+        let topology = crate::refs::topology(&cyl, 1, 30.0).unwrap();
+        let top = topology
+            .edges
+            .iter()
+            .find(|e| e.kind == "curve" && e.midpoint[2] > 0.0)
+            .expect("top rim");
+        // The ready-made selector is identity-only.
+        let (m, n) = apply(&cyl, Kind::fillet(1.0), &top.selector, 30.0, None).unwrap();
+        assert_eq!(n, 32, "one 32-facet rim");
+        assert_closed(&m);
+        // Even combined with a deliberately broad geometric filter, the
+        // fingerprint still pins the same one logical edge.
+        let mut broad = top.selector.clone();
+        broad.near = Some(top.midpoint);
+        broad.near_radius = Some(100.0);
+        broad.convex = Some(true);
+        let (m2, n2) = apply(&cyl, Kind::fillet(1.0), &broad, 30.0, None).unwrap();
+        assert_eq!(n2, 32);
+        assert_eq!(m2.indices.len(), m.indices.len());
     }
 
     #[test]

@@ -5904,6 +5904,7 @@ fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
         near_radius: Some(100.0),
         normals: Some(vec![[0.0, 0.0, 1.0]]),
         convex: Some(true),
+        fingerprint: None,
         allow_broad: false,
         expect: None,
     };
@@ -7321,6 +7322,63 @@ fn faces_and_edges_enumerate_a_box() {
     assert!(edges.iter().all(|x| x.direction.is_some_and(|d| {
         (d.iter().map(|v| v * v).sum::<f64>() - 1.0).abs() < 1e-9
     })));
+}
+
+#[test]
+fn a_ready_made_curve_selector_binds_exactly_one_rim() {
+    let mut e = engine();
+    let id = match e
+        .execute(Command::AddCylinder {
+            doc: 1,
+            name: "post".into(),
+            center: [num(0.0), num(0.0), num(4.0)],
+            radius: num(5.0),
+            height: num(8.0),
+            segments: Some(24),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let curves = match e.execute(Command::Edges { doc: 1, entity: id, min_angle_deg: None }).unwrap() {
+        CommandResult::EdgesResolved { edges, .. } => edges
+            .into_iter()
+            .filter(|edge| edge.kind == "curve")
+            .collect::<Vec<_>>(),
+        r => panic!("unexpected result {r:?}"),
+    };
+    assert_eq!(curves.len(), 2, "one curve per cap rim");
+    let rim = &curves[0];
+    assert_eq!(
+        rim.selector.fingerprint.as_deref(),
+        Some(rim.fingerprint.as_str()),
+        "ready-made selectors bind the logical edge by identity"
+    );
+
+    let result = e
+        .execute(Command::Fillet {
+            doc: 1,
+            entity: id,
+            radius: num(0.4),
+            radius_end: None,
+            extent: None,
+            edges: Some(rim.selector.clone()),
+            min_angle_deg: None,
+            dry_run: false,
+        })
+        .unwrap();
+    match result {
+        CommandResult::EntityModified { edges, reference, warnings, .. } => {
+            assert_eq!(edges, rim.segments as u32, "only that rim's facets");
+            let report = reference.expect("fillet reports its reference");
+            assert_eq!(report.matched, 1);
+            assert!(!report.ambiguous);
+            assert!(warnings.is_empty(), "a ready-made selector is never broad: {warnings:?}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
 }
 
 #[test]

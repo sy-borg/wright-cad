@@ -429,6 +429,13 @@ pub fn reshape_key(
         },
         None => h.str("convex:any"),
     }
+    match &filter.fingerprint {
+        Some(v) => {
+            h.str("fingerprint");
+            h.str(v);
+        },
+        None => h.str("fingerprint:none"),
+    }
     // Not a selection condition, but part of the command's safety gate;
     // folding it in keeps the cache key an honest function of the request.
     h.str(if filter.allow_broad { "broad:allowed" } else { "broad:guarded" });

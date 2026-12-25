@@ -2563,6 +2563,9 @@ fn default_true() -> bool {
 /// every sharp edge is selected. Selection is geometric on purpose: entity
 /// ids and edge indices are stable across replay, but a parameter change
 /// moves edges, and "the edges parallel to Z" keeps meaning the same thing.
+/// A `fingerprint` condition pins a logical edge group by identity instead
+/// of coordinates; the ready-made selectors from `edges` use it so a curved
+/// rim binds exactly that one logical edge.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EdgeFilter {
@@ -2583,6 +2586,13 @@ pub struct EdgeFilter {
     pub normals: Option<Vec<[f64; 3]>>,
     /// Keep only convex (`true`) or concave (`false`) edges.
     pub convex: Option<bool>,
+    /// Restrict selection to logical edge group(s) with this identity
+    /// fingerprint from the matching `edges` listing. Ready-made edge
+    /// selectors use it so a curve edge binds that one group instead of
+    /// every nearby rim; it follows a resize or move, while a stale
+    /// fingerprint matches nothing (re-author it from `edges`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
     /// Confirm a deliberately broad multi-group selection. A non-empty
     /// filter that matches more than the engine's safe limit of logical
     /// edge groups / sharp segments (for example a face-normal filter on a
@@ -2816,7 +2826,8 @@ pub struct EdgeGroupInfo {
     pub descriptor: String,
     pub fingerprint: String,
     pub geometry: String,
-    /// Ready to pass to `fillet`/`chamfer` as `edges`.
+    /// Ready to pass to `fillet`/`chamfer` as `edges` (a fingerprint
+    /// selector binding this logical edge).
     pub selector: EdgeFilter,
 }
 
