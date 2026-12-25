@@ -344,9 +344,13 @@ bridge_angle_deg. `ok` is mesh trust; `printable` is the print answer.
 
 Preflight actions:
   suggest_orientation{doc,entities?,overhang_angle_deg?,layer_height_mm?,
-    bed_width_mm?,bed_height_mm?}   scores stable orientations; each carries
-                                    absolute rotation_deg + translation that
-                                    REPLACE the pose (transform without compose)
+    bed_width_mm?,bed_height_mm?}   scores stable orientations; labels are
+                                    down directions in the current pose; each
+                                    candidate's rotation_deg + translation are
+                                    absolute and REPLACE the current transform
+                                    (transform without compose). Reports the
+                                    resulting z_min, resulting_bbox, footprint
+                                    dimensions, bed centering/fit and apply_hint
   arrange{doc,entities?,bed_width_mm?,bed_height_mm?,spacing_mm?,center?}
                                     shelf-pack onto the bed, one undo step
   fit{doc,class:"free"|"sliding"|"snug"|"press",nominal_mm?|hole_mm?,

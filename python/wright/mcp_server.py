@@ -529,10 +529,12 @@ validate{doc,entities?,min_wall_mm?,overhang_angle_deg?,layer_height_mm?,
   threshold (omit to report the estimate without failing),
 suggest_orientation{doc,entities?,overhang_angle_deg?,layer_height_mm?,
   bed_width_mm?,bed_height_mm?,limit?} (score stable orientations: machine axes
-  + planar faces; each candidate carries absolute rotation_deg and translation
-  that REPLACE the current pose (use transform without compose), height,
-  footprint, contact/overhang area, bridge span and a lower-is-better score;
-  session query),
+  + planar faces, labelled as down directions in the body's current pose.
+  Each candidate carries absolute rotation_deg and translation that REPLACE
+  the current transform (use transform without compose; apply_hint states
+  this), the resulting z_min/z_max, resulting_bbox, footprint width/depth/area,
+  centered_on_bed/fits_bed, contact/overhang area, bridge span and a
+  lower-is-better score; session query),
 arrange{doc,entities?,bed_width_mm?,bed_height_mm?,spacing_mm?,center?} (lay
   solids on the bed with their lowest point at z=0, shelf-packed with spacing and
   centered; records ordinary transform steps, so it undoes as one action),

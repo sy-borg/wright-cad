@@ -4770,6 +4770,16 @@ fn validate_reports_print_preflight_for_a_bed_aligned_box() {
 fn orientation_prefers_the_largest_face_and_applies_with_transform() {
     let mut e = engine();
     let id = add_box(&mut e, [0.0, 0.0, 15.0], [10.0, 20.0, 30.0]);
+    // Move the body far away first so replacing the pose is observable.
+    e.execute(Command::Transform {
+        doc: 1,
+        entity: id,
+        translation: Some([num(500.0), num(-300.0), num(250.0)]),
+        rotation_deg: None,
+        scale: None,
+        compose: false,
+    })
+    .unwrap();
     let best = match e
         .execute(Command::SuggestOrientation {
             doc: 1,
@@ -4782,14 +4792,30 @@ fn orientation_prefers_the_largest_face_and_applies_with_transform() {
         })
         .unwrap()
     {
-        CommandResult::OrientationSuggested { reports, .. } => {
+        CommandResult::OrientationSuggested { bed, reports, .. } => {
+            assert_eq!(bed, [220.0, 220.0]);
             let report = &reports[0];
             assert_eq!(report.entity, id);
             assert!(report.candidates.len() > 1);
+            assert!(report.apply_hint.contains("replace"), "{}", report.apply_hint);
+            assert!(report.apply_hint.contains("compose"), "{}", report.apply_hint);
             let best = report.best.clone().expect("at least one candidate");
             assert!(best.stable);
             assert!((best.height - 10.0).abs() < 1e-3, "{best:?}");
             assert!((best.contact_area - 600.0).abs() < 0.1, "{best:?}");
+            assert!(best.z_min.abs() < 1e-6, "{best:?}");
+            assert!((best.z_max - best.height).abs() < 1e-3, "{best:?}");
+            assert!((best.width - 20.0).abs() < 1e-3 || (best.width - 30.0).abs() < 1e-3);
+            assert!((best.depth - 20.0).abs() < 1e-3 || (best.depth - 30.0).abs() < 1e-3);
+            assert!((best.footprint_mm[0] - best.width).abs() < 1e-9);
+            assert!((best.footprint_mm[1] - best.depth).abs() < 1e-9);
+            assert!((best.width * best.depth - best.footprint).abs() < 1e-3);
+            assert!(best.centered_on_bed, "{best:?}");
+            assert!(best.fits_bed);
+            let d = best.down_direction;
+            assert!((d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - 1.0).abs() < 1e-6);
+            assert!(((best.resulting_bbox.min[0] + best.resulting_bbox.max[0]) / 2.0 - 110.0).abs() < 1e-3);
+            assert!(((best.resulting_bbox.min[1] + best.resulting_bbox.max[1]) / 2.0 - 110.0).abs() < 1e-3);
             best
         },
         r => panic!("unexpected result {r:?}"),
@@ -4815,6 +4841,12 @@ fn orientation_prefers_the_largest_face_and_applies_with_transform() {
     let height = snap.world_bbox.max[2] - snap.world_bbox.min[2];
     assert!((height - 10.0).abs() < 1e-2, "{:?}", snap.world_bbox);
     assert!(snap.world_bbox.min[2].abs() < 1e-2);
+    for (got, want) in snap.world_bbox.min.iter().zip(best.resulting_bbox.min) {
+        assert!((got - want).abs() < 1e-2, "{:?} vs {:?}", snap.world_bbox, best.resulting_bbox);
+    }
+    for (got, want) in snap.world_bbox.max.iter().zip(best.resulting_bbox.max) {
+        assert!((got - want).abs() < 1e-2, "{:?} vs {:?}", snap.world_bbox, best.resulting_bbox);
+    }
 }
 
 #[test]

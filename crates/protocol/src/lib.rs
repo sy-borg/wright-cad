@@ -1302,12 +1302,15 @@ pub enum Command {
 
     /// Score stable build orientations for one or more solids. Candidate
     /// down directions are the six machine axes plus each solid's planar
-    /// faces; every candidate is rotated so that face lies on the bed, then
-    /// scored by support area (overhangs), height and bed footprint. Each
-    /// candidate's `rotation_deg`/`translation` is an absolute pose that
-    /// replaces the entity's current transform (apply with a plain
-    /// `transform`, not `compose:true`). A session command: it changes no
-    /// state.
+    /// faces (named in the entity's current pose, before applying the
+    /// candidate); every candidate is rotated so that direction lies on the
+    /// bed, then scored by support area (overhangs), height and bed footprint.
+    /// Each candidate's `rotation_deg`/`translation` REPLACE the entity's
+    /// current transform with an absolute pose — apply with a plain
+    /// `transform`, not `compose:true`. The candidate also reports the
+    /// resulting world bbox, `z_min`, footprint dimensions and bed alignment
+    /// (centered on the requested bed with the lowest point at z=0). A
+    /// session command: it changes no state.
     SuggestOrientation {
         doc: DocId,
         /// Solids to evaluate. Omit for every solid in the document.
@@ -3190,13 +3193,20 @@ pub struct CupReport {
 pub struct OrientationCandidate {
     /// 1-based rank, best first.
     pub rank: usize,
-    /// `"machine -Z"`, `"machine +X"` or `"face #3"`.
+    /// `"machine -Z"`, `"machine +X"` or `"face #3"`, naming the candidate's
+    /// down direction in the entity's CURRENT pose before applying
+    /// `rotation_deg`. After the suggested rotation that direction points to
+    /// machine -Z at the bed.
     pub label: String,
-    /// Absolute extrinsic XYZ rotation to apply to the entity. These replace
+    /// Unit vector of the candidate's down direction in the entity's current
+    /// pose, before applying `rotation_deg` (e.g. `[0,-1,0]` for `"machine
+    /// -Y"`). This is the direction that ends up pointing at machine -Z.
+    pub down_direction: Vec3,
+    /// Absolute extrinsic XYZ rotation to apply to the entity. These REPLACE
     /// the current rotation; they do not compose with it.
     pub rotation_deg: Vec3,
     /// Absolute translation that centers the oriented solid on the bed with
-    /// its lowest point at z=0. This replaces the current translation; it is
+    /// its lowest point at z=0. This REPLACES the current translation; it is
     /// not a delta.
     pub translation: Vec3,
     /// Lower is better: overhang percentage + height + footprint/1000, with
@@ -3208,6 +3218,22 @@ pub struct OrientationCandidate {
     pub height: f64,
     /// Oriented XY bounding-box footprint (mm²).
     pub footprint: f64,
+    /// Oriented XY footprint dimensions `[width_x, depth_y]` (mm).
+    pub footprint_mm: [f64; 2],
+    /// Oriented XY width along X (mm); equals `footprint_mm[0]`.
+    pub width: f64,
+    /// Oriented XY depth along Y (mm); equals `footprint_mm[1]`.
+    pub depth: f64,
+    /// Resulting world-space bounding box after applying `rotation_deg` and
+    /// `translation` (lowest point on the bed, centered on the bed in XY).
+    pub resulting_bbox: Bbox,
+    /// Resulting world-space lowest Z after applying the suggested pose
+    /// (0 = bed).
+    pub z_min: f64,
+    /// Resulting world-space highest Z after applying the suggested pose.
+    pub z_max: f64,
+    /// The resulting footprint is centered on the requested bed in X and Y.
+    pub centered_on_bed: bool,
     pub contact_area: f64,
     pub overhang_area: f64,
     pub overhang_fraction: f64,
@@ -3221,6 +3247,10 @@ pub struct OrientationCandidate {
 pub struct OrientationReport {
     pub entity: EntityId,
     pub name: String,
+    /// Explicit reminder that each candidate's `rotation_deg`/`translation`
+    /// replaces this entity's current transform (apply with `transform`
+    /// without `compose`); candidates are absolute poses, not deltas.
+    pub apply_hint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub best: Option<OrientationCandidate>,
     pub candidates: Vec<OrientationCandidate>,
@@ -4780,6 +4810,8 @@ pub enum CommandResult {
     /// Stable orientations (see [`Command::SuggestOrientation`]).
     OrientationSuggested {
         doc: DocId,
+        /// Build plate width (X) and depth (Y) used to center candidates (mm).
+        bed: [f64; 2],
         overhang_angle_deg: f64,
         layer_height_mm: f64,
         reports: Vec<OrientationReport>,

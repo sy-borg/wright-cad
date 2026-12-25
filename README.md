@@ -971,11 +971,18 @@ cad.set_material(doc, part, "pla")
 ```
 
 `suggest_orientation` scores the six machine axes plus every planar face as a
-down face, and returns absolute `rotation_deg`/`translation` ready for
-`transform`; its lower-is-better `score` combines overhang percentage, height,
-bed footprint and stability/fit penalties. `arrange` shelf-packs selected solids
-with their lowest point at z=0, centers the result on the bed, and records
-ordinary `transform` steps, so the layout replays and undoes as one action.
+down face, named in the body's current pose (so `machine -Y` means the current
+-Y side faces the bed; `down_direction` carries the same vector). Each
+candidate's `rotation_deg`/`translation` are an absolute pose that **replaces**
+the body's current transform — apply them with a plain `transform` (no
+`compose`), and the report's `apply_hint` says so explicitly. Every candidate
+also reports the resulting world `z_min`/`z_max`, `resulting_bbox`, footprint
+dimensions (`width`, `depth`, `footprint_mm` and area `footprint`),
+`centered_on_bed` and `fits_bed` against the requested bed. Its
+lower-is-better `score` combines overhang percentage, height, bed footprint and
+stability/fit penalties. `arrange` shelf-packs selected solids with their
+lowest point at z=0, centers the result on the bed, and records ordinary
+`transform` steps, so the layout replays and undoes as one action.
 
 `fit` turns a nominal shaft or hole into a modeled size for the `free`,
 `sliding`, `snug` and `press` classes. The report includes radial/diametral

@@ -394,7 +394,8 @@ pub(crate) fn suggest_for_entity(
     let current = mat4::rotation_xyz_deg(e.rotation_deg);
     let mut candidates = Vec::new();
     for (down, label) in directions {
-        let Some(align) = mat4::rotation_between(down, [0.0, 0.0, -1.0]) else {
+        let down_direction = normalize(down);
+        let Some(align) = mat4::rotation_between(down_direction, [0.0, 0.0, -1.0]) else {
             continue;
         };
         let rotation = mat4::mul(&align, &current);
@@ -412,6 +413,11 @@ pub(crate) fn suggest_for_entity(
             bed[1] / 2.0 - (bbox.min[1] + bbox.max[1]) / 2.0,
             -bbox.min[2],
         ];
+        let resulting_bbox = translate_bbox(bbox, translation);
+        let centered_on_bed =
+            ((resulting_bbox.min[0] + resulting_bbox.max[0]) / 2.0 - bed[0] / 2.0).abs() < 1e-6
+                && ((resulting_bbox.min[1] + resulting_bbox.max[1]) / 2.0 - bed[1] / 2.0).abs()
+                    < 1e-6;
         // Analyze with the lowest point on the bed so "contact" is real.
         let placed = transform_mesh(&oriented, &mat4::translation([0.0, 0.0, -bbox.min[2]]));
         let report = print::analyze(&placed, None, settings);
@@ -426,12 +432,20 @@ pub(crate) fn suggest_for_entity(
         candidates.push(OrientationCandidate {
             rank: 0,
             label,
+            down_direction,
             rotation_deg,
             translation,
             score,
             stable,
             height,
             footprint,
+            footprint_mm: [width, depth],
+            width,
+            depth,
+            resulting_bbox,
+            z_min: resulting_bbox.min[2],
+            z_max: resulting_bbox.max[2],
+            centered_on_bed,
             contact_area: report.first_layer.contact_area,
             overhang_area: report.overhang_area,
             overhang_fraction: report.overhang_fraction,
@@ -450,9 +464,15 @@ pub(crate) fn suggest_for_entity(
         c.rank = i + 1;
     }
     let best = candidates.first().cloned();
+    let apply_hint = format!(
+        "replace entity {} '{}' current transform with rotation_deg and translation \
+         (call transform without compose: true); candidates are absolute poses, not deltas",
+        e.id, e.name
+    );
     OrientationReport {
         entity: e.id,
         name: e.name.clone(),
+        apply_hint,
         best,
         candidates,
     }

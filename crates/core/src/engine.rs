@@ -1335,6 +1335,7 @@ impl Engine {
                 }
                 Ok(CommandResult::OrientationSuggested {
                     doc: *doc,
+                    bed,
                     overhang_angle_deg: settings.overhang_angle_deg,
                     layer_height_mm: settings.layer_height_mm,
                     reports,
