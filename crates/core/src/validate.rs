@@ -35,6 +35,92 @@ const MAX_INTERSECTION_POINTS: usize = 8;
 /// Cap on the number of triangles sampled for the wall estimate.
 const MAX_WALL_SAMPLES: usize = 256;
 
+/// One boolean operand's descriptor used to attribute a result
+/// self-intersection to the source whose bounding box contains it.
+#[derive(Debug, Clone)]
+pub struct IntersectionSource {
+    pub id: EntityId,
+    pub name: String,
+    pub kind: &'static str,
+    /// Last in-place geometry edit before the boolean (for example
+    /// `chamfer at step 2 (distance=1.6)`), when the program has one.
+    pub feature: Option<String>,
+    /// World-space bounding box of the source solid.
+    pub bbox: Bbox,
+}
+
+impl IntersectionSource {
+    fn label(&self, index: usize) -> String {
+        let feature = self
+            .feature
+            .as_deref()
+            .map(|f| format!("; {f}"))
+            .unwrap_or_default();
+        format!(
+            "input {} (entity {} '{}', {}{})",
+            index + 1,
+            self.id,
+            self.name,
+            self.kind,
+            feature
+        )
+    }
+}
+
+/// Focused self-intersection sweep for callers that only need the count and
+/// sample points (boolean command diagnostics), without the rest of the trust
+/// check. Works in whatever space `mesh` is in; self-intersection is invariant
+/// under translation.
+pub fn self_intersection_report(mesh: &Mesh) -> (usize, Vec<Vec3>) {
+    let (positions, welded) = match edges::weld(mesh) {
+        Ok(pair) => pair,
+        Err(_) => return (0, Vec::new()),
+    };
+    let triangles = build_triangles(&positions, &welded);
+    self_intersections(&triangles, &positions)
+}
+
+/// Format the first self-intersection point and which source bounding boxes
+/// contain it. With one matching input that input is named as the suspect;
+/// otherwise every candidate is listed so the caller can narrow it down.
+pub fn describe_self_intersections(points: &[Vec3], sources: &[IntersectionSource]) -> String {
+    let Some(p) = points.first().copied() else {
+        return "no sample intersection point is available".into();
+    };
+    let at = format!("the first intersection is near ({:.2}, {:.2}, {:.2})", p[0], p[1], p[2]);
+    let inside: Vec<(usize, &IntersectionSource)> = sources
+        .iter()
+        .enumerate()
+        .filter(|(_, source)| point_in_bbox(p, source.bbox))
+        .collect();
+    match inside.len() {
+        0 => format!("{at} and outside every input bounding box"),
+        1 => {
+            let (index, source) = inside[0];
+            format!(
+                "{at} and lies inside {} only (suspect this source)",
+                source.label(index)
+            )
+        }
+        n => {
+            let labels = inside
+                .iter()
+                .map(|(index, source)| source.label(*index))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "{at} and lies inside the bounding boxes of {n} inputs ({labels}); \
+                 cannot narrow it to a single source"
+            )
+        }
+    }
+}
+
+fn point_in_bbox(p: Vec3, bbox: Bbox) -> bool {
+    let pad = (diagonal(&bbox) * 1e-5).max(1e-6);
+    (0..3).all(|axis| p[axis] >= bbox.min[axis] - pad && p[axis] <= bbox.max[axis] + pad)
+}
+
 /// The geometry part of a solid validation report.
 #[derive(Debug, Clone)]
 pub struct MeshCheck {
@@ -660,5 +746,44 @@ mod tests {
         let check = check_solid(&geo::box_mesh([20.0, 20.0, 0.8]));
         let wall = check.min_wall.expect("closed plate has a wall estimate");
         assert!((wall - 0.8).abs() < 1e-3, "min wall {wall}, expected 0.8");
+    }
+
+    #[test]
+    fn self_intersection_report_finds_overlapping_boxes_without_full_validation() {
+        let a = geo::box_mesh([4.0, 4.0, 2.0]);
+        let b = shifted(&a, [1.0, 0.0, 0.0]);
+        let (count, points) = self_intersection_report(&concat(&a, &b));
+        assert!(count > 0, "overlapping boxes must cross");
+        assert!(!points.is_empty());
+    }
+
+    #[test]
+    fn self_intersection_attribution_names_the_only_input_containing_the_point() {
+        let source = |id, name: &str, feature: Option<&str>, min: [f64; 3], max: [f64; 3]| {
+            IntersectionSource {
+                id,
+                name: name.to_string(),
+                kind: "box",
+                feature: feature.map(str::to_string),
+                bbox: Bbox { min, max },
+            }
+        };
+        let sources = vec![
+            source(1, "plate", Some("chamfer at step 2 (distance=1.6)"), [-10.0; 3], [10.0; 3]),
+            source(2, "arm", None, [20.0; 3], [40.0; 3]),
+        ];
+        let only_plate = describe_self_intersections(&[[-1.0, 0.0, 0.0]], &sources);
+        assert!(only_plate.contains("input 1"), "{only_plate}");
+        assert!(only_plate.contains("'plate'"), "{only_plate}");
+        assert!(only_plate.contains("chamfer at step 2"), "{only_plate}");
+        assert!(only_plate.contains("only"), "{only_plate}");
+        assert!(only_plate.contains("suspect"), "{only_plate}");
+
+        let both = describe_self_intersections(&[[25.0; 3]], &sources);
+        assert!(both.contains("lies inside input 2"), "{both}");
+        assert!(!both.contains("input 1"), "{both}");
+
+        let outside = describe_self_intersections(&[[100.0; 3]], &sources);
+        assert!(outside.contains("outside every input"), "{outside}");
     }
 }

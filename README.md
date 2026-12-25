@@ -158,6 +158,13 @@ component-wise. Every `transform` result reports `before`/`after` pose
 returned by `suggest_orientation` is absolute and replaces the current pose
 (apply it with a plain `transform`, not `compose:true`).
 
+`boolean{doc,op,entities}` creates a new entity from world-space operands and
+sweeps the result for self-intersections immediately. A crossing adds a
+`warnings` entry with the first intersection point and names the input whose
+world bounding box contains it (plus that input's last in-place feature, such
+as a chamfer or fillet), so a later union cannot silently hide a fragile
+operand. `validate` repeats the same attribution for Boolean entities.
+
 `fillet{entity,radius,radius_end?,extent?,edges?}` and
 `chamfer{entity,distance,distance2?,edges?}` reshape a
 solid **in place** (same id, name, color, transform) and replay with the
@@ -873,7 +880,8 @@ passes when it is watertight (every welded edge has exactly two triangles),
 manifold, free of self-intersections, has positive signed volume and meets
 `min_wall_mm`. The self-intersection sweep ignores tangent seams and
 sub-resolution slivers; minimum wall treats sub-0.05 mm contact as numerical
-noise. Sketches report solver status and whether their profile is closed, so
+noise. For a Boolean entity the self-intersection warning names the suspect
+operand (by world bbox containment) and its last in-place feature. Sketches report solver status and whether their profile is closed, so
 `ok` also catches an open loop before `extrude` fails.
 
 `diff_scene{doc, against|path}` compares two revisions by entity signature

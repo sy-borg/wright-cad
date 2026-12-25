@@ -697,6 +697,128 @@ fn boolean_results_are_deterministic() {
     assert_eq!(m1.indices, m2.indices, "bit-identical topology");
 }
 
+#[test]
+fn boolean_warns_about_a_self_intersecting_result_and_names_the_suspect_input() {
+    let mut e = engine();
+    let plate = match e
+        .execute(Command::AddBox {
+            doc: 1,
+            name: "plate".into(),
+            center: vec3(0.0),
+            size: [num(20.0), num(20.0), num(5.0)],
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let arm = match e
+        .execute(Command::AddBox {
+            doc: 1,
+            name: "arm".into(),
+            center: [num(15.0), num(0.0), num(0.0)],
+            size: [num(20.0), num(20.0), num(5.0)],
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    e.execute(Command::Chamfer {
+        doc: 1,
+        entity: plate,
+        distance: num(0.4),
+        distance2: None,
+        edges: None,
+        min_angle_deg: None,
+    })
+    .unwrap();
+
+    // Seed the boolean's feature-cache slot with a crossing result so this
+    // test exercises the warning path deterministically, without depending on
+    // the kernel stumbling into a particular degenerate union.
+    let (key, step) = {
+        let d = e.doc_for_test(1);
+        let inputs: Vec<_> = [plate, arm]
+            .iter()
+            .map(|&id| {
+                let ent = d.state.entities.get(&id).unwrap();
+                (ent.geom_key, ent.translation, ent.rotation_deg, ent.scale)
+            })
+            .collect();
+        (crate::rebuild::boolean_key(BooleanOp::Union, &inputs), d.state.program.len())
+    };
+    let a = geo::box_mesh([4.0, 4.0, 2.0]);
+    let mut b = a.clone();
+    for p in &mut b.positions {
+        p[0] += 1.0;
+    }
+    let base = a.positions.len() as u32;
+    let mut crossing = a;
+    crossing.positions.extend_from_slice(&b.positions);
+    crossing.normals.extend_from_slice(&b.normals);
+    crossing.indices.extend(b.indices.iter().map(|&i| i + base));
+    e.docs.get_mut(&1).unwrap().cache.put(
+        Some(step),
+        key,
+        crate::rebuild::CachedGeometry {
+            mesh: crossing,
+            volume: None,
+            edges: None,
+            center: Some([0.0; 3]),
+        },
+    );
+
+    let union = e
+        .execute(Command::Boolean {
+            doc: 1,
+            op: BooleanOp::Union,
+            entities: vec![plate, arm],
+            name: Some("body".into()),
+            color: None,
+        })
+        .unwrap();
+    match union {
+        CommandResult::EntityCreated { warnings, .. } => {
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            let w = &warnings[0];
+            assert!(w.contains("self-intersects"), "{w}");
+            assert!(w.contains("input 1 (entity 1 'plate', box; chamfer at step 2"), "{w}");
+            assert!(w.contains("distance=0.4"), "{w}");
+            assert!(w.contains("only"), "{w}");
+            assert!(!w.contains("'arm'"), "{w}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // `validate` repeats the attribution for an existing Boolean entity.
+    match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: None,
+            min_wall_mm: None,
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { warnings, .. } => {
+            assert!(
+                warnings.iter().any(|w| w.contains("'body'")
+                    && w.contains("input 1")
+                    && w.contains("'plate'")
+                    && w.contains("chamfer at step 2")),
+                "{warnings:?}"
+            );
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
 /// Headless render: valid PNG bytes, echoed dimensions, deterministic.
 #[test]
 fn render_offscreen_produces_valid_deterministic_png() {

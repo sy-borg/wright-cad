@@ -15,12 +15,11 @@ use crate::document::{Config, Document, Param, Shape};
 use crate::{
     append_modeling, arrange_plans, assembly, assembly_solve, check_bounds,
     collect_drawing, compare, diff_documents, drawing_sheet, dxf, execute_modeling,
-    ensure_solid, expr, finish_curve_import, fmt_num, import2d, measure, mesh_import, meshutil,
-    patch_program, pick, primitives, print, read_snapshot, reference_checks, refresh_part_program,
-    refs, render, resolve_work_plane,
-    selected_solids, sketch_validation, solid_validation, step, stl,
-    suggest_for_entity, svg, threemf, transform_mesh,
-    union_bbox, validate_param_meta, validate_positive, validate_print_angle, validation_totals,
+    ensure_solid, expr, finish_curve_import, fmt_num, import2d, intersection_sources, measure,
+    mesh_import, meshutil, patch_program, pick, primitives, print, read_snapshot, reference_checks,
+    refresh_part_program, refs, render, resolve_work_plane, selected_solids, sketch_validation,
+    solid_validation, step, stl, suggest_for_entity, svg, threemf, transform_mesh, union_bbox,
+    validate, validate_param_meta, validate_positive, validate_print_angle, validation_totals,
     Error, Result,
 };
 
@@ -1035,11 +1034,36 @@ impl Engine {
                             ));
                         }
                         if report.self_intersections > 0 {
+                            let detail = match &e.shape {
+                                Shape::Boolean { entities, .. } => {
+                                    let sources = intersection_sources(d, entities);
+                                    format!(
+                                        "; {}",
+                                        validate::describe_self_intersections(
+                                            &report.self_intersection_points,
+                                            &sources
+                                        )
+                                    )
+                                }
+                                _ => report
+                                    .self_intersection_points
+                                    .first()
+                                    .map(|p| {
+                                        format!(
+                                            "; the first is near ({:.2}, {:.2}, {:.2})",
+                                            p[0], p[1], p[2]
+                                        )
+                                    })
+                                    .unwrap_or_default(),
+                            };
                             warnings.push(format!(
-                                "solid {} '{}' self-intersects in {} triangle pair(s) (hint: the \
+                                "solid {} '{}' self-intersects in {} triangle pair(s){} (hint: the \
                                  surfaces cross; boolean the overlapping pieces instead of \
                                  leaving them in one mesh)",
-                                report.entity, report.name, report.self_intersections
+                                report.entity,
+                                report.name,
+                                report.self_intersections,
+                                detail
                             ));
                         }
                         if report.volume <= 0.0 {

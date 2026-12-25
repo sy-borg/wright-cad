@@ -230,7 +230,10 @@ transform{doc,entity,translation?,rotation_deg?,scale?,compose?} (default
   before/after pose and world_bbox),
 boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],name?,color?}
   (world-space set op; creates a NEW entity, sources are kept — delete them if
-  you only want the fused result; boolean entities replay parametrically),
+  you only want the fused result; boolean entities replay parametrically. The
+  result is swept for self-intersections immediately; warnings name the input
+  whose world bbox contains the first crossing and that input's last in-place
+  feature, e.g. a chamfer/fillet distance),
 fillet{doc,entity,radius,radius_end?,extent?,edges?,min_angle_deg?} (rounds the
   selected sharp edges
   of a solid IN PLACE — the entity keeps its id, name, color and transform;
@@ -490,8 +493,10 @@ validate{doc,entities?,min_wall_mm?,overhang_angle_deg?,layer_height_mm?,
   For every sketch: solver status, over-constrained/diagnostics and whether the
   profile is closed.
   Returns ok (mesh trust), printable (print checks), per-entity reports, totals,
-  warnings and references. Print warnings appear only when a print parameter is
-  supplied. Each stored selector (fillet, chamfer, face sketch plane, hole,
+  warnings and references. A Boolean solid's self-intersection warning names
+  the suspect operand by world-bbox containment and its last in-place feature.
+  Print warnings appear only when a print parameter is supplied. Each stored
+  selector (fillet, chamfer, face sketch plane, hole,
   mirror, mate) is re-checked: ok, moved (same feature, new coordinates),
   ambiguous, missing, drift (now binds a different feature) or unbound.
   entities restricts the check; min_wall_mm sets the thin-wall pass/fail

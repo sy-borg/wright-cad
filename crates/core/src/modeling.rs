@@ -490,5 +490,5 @@ pub(crate) fn add_entity(
         geom_key,
     );
     let mesh = d.state.entities[&id].mesh.clone();
-    Ok(CommandResult::EntityCreated { doc, entity: id, mesh, reference: None })
+    Ok(CommandResult::EntityCreated { doc, entity: id, mesh, reference: None, warnings: Vec::new() })
 }

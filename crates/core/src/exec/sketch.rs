@@ -32,7 +32,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             if let Some(report) = &reference {
                 bind_face_expect(d, report);
             }
-            Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference })
+            Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference, warnings: Vec::new() })
         },
 
         Command::AddSketchLine { doc, sketch, p1, p2, construction } => {

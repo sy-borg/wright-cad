@@ -4278,6 +4278,10 @@ pub enum CommandResult {
         /// How the sketch's face-plane selector resolved, when it had one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference: Option<ReferenceReport>,
+        /// Advisory diagnostics raised at command time (for example a boolean
+        /// result with a self-intersection, naming the suspect input).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
     },
     /// A part was registered for `add_instance` (see [`Command::ImportPart`]).
     /// `solids` is the number of printable solids an instance will create and

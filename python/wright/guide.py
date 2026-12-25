@@ -222,7 +222,9 @@ Every numeric field accepts an expression over parameters: "wall*2", "pi/4".
 Combine: boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],
 name?,color?}. It creates a NEW entity; the sources are kept, so delete them
 when you only want the fused result. For difference the first entity is the
-base.
+base. A boolean result is swept for self-intersections immediately; warnings
+name the input whose bbox contains the first crossing point and its last
+in-place feature (for example a chamfer/fillet distance).
 
 Place and adjust: transform{doc,entity,translation?,rotation_deg?,scale?,
 compose?}. By default this SETS the pose: each field you pass replaces that
@@ -324,9 +326,11 @@ PRINTABILITY AND DELIVERY
 =========================
 Trust first: validate{doc,entities?,min_wall_mm?} checks watertight, open and
 non-manifold edges, degenerate triangles, self-intersections, signed volume,
-bbox and thinnest wall. Add print parameters to get a printability report:
-overhang_angle_deg, layer_height_mm, min_feature_mm, bridge_angle_deg.
-`ok` is mesh trust; `printable` is the print answer.
+bbox and thinnest wall. A Boolean solid's self-intersection warning names the
+suspect operand (world-bbox containment) and its last in-place feature. Add
+print parameters to get a printability report: overhang_angle_deg,
+layer_height_mm, min_feature_mm, bridge_angle_deg. `ok` is mesh trust;
+`printable` is the print answer.
 
 Preflight actions:
   suggest_orientation{doc,entities?,overhang_angle_deg?,layer_height_mm?,

@@ -8,7 +8,7 @@ use crate::vecmath::{dot, normalize};
 
 use wright_protocol::{
     Bbox, Command, DocId, EntityChange, EntityId, EntitySummary, Mesh, OrientationCandidate,
-    OrientationReport, ParameterChange, ReferenceChange, ReferenceCheck, SceneDiffReport,
+    OrientationReport, ParameterChange, ReferenceChange, ReferenceCheck, Scalar, SceneDiffReport,
     SketchPlane, SketchValidation, SolidValidation, ValidationTotals, Vec3,
 };
 
@@ -79,6 +79,84 @@ pub(crate) fn validate_positive(name: &str, value: Option<f64>, default: f64) ->
 pub(crate) fn fmt_num(v: f64) -> String {
     let s = format!("{v:.3}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Source descriptions for attributing a boolean result self-intersection.
+/// Bounding boxes are in world space, matching the intersection points.
+pub(crate) fn intersection_sources(
+    d: &Document,
+    entities: &[EntityId],
+) -> Vec<validate::IntersectionSource> {
+    let cutoff = d.step.unwrap_or(d.state.program.len());
+    entities
+        .iter()
+        .filter_map(|&id| {
+            d.state.entities.get(&id).map(|e| validate::IntersectionSource {
+                id,
+                name: e.name.clone(),
+                kind: e.shape.kind(),
+                feature: last_geometry_edit(d, id, cutoff),
+                bbox: world_bbox(&e.mesh, &e.transform()),
+            })
+        })
+        .collect()
+}
+
+/// Name the last in-place geometry feature that shaped `entity` before
+/// `cutoff` (the current boolean while executing, or the whole program for a
+/// later validate). Pose-only transforms are skipped because they do not
+/// change the surface a boolean crossed.
+fn last_geometry_edit(d: &Document, entity: EntityId, cutoff: usize) -> Option<String> {
+    d.state
+        .program
+        .iter()
+        .enumerate()
+        .take(cutoff)
+        .rev()
+        .find_map(|(step, command)| {
+            let detail = match command {
+                Command::Fillet { entity: e, radius, .. } if *e == entity => {
+                    format!("fillet at step {step} (radius={})", scalar_text(radius))
+                }
+                Command::Chamfer { entity: e, distance, .. } if *e == entity => {
+                    format!("chamfer at step {step} (distance={})", scalar_text(distance))
+                }
+                Command::OffsetSolid { entity: e, distance, .. } if *e == entity => {
+                    format!("offset_solid at step {step} (distance={})", scalar_text(distance))
+                }
+                Command::Shell { entity: e, thickness, .. } if *e == entity => {
+                    format!("shell at step {step} (thickness={})", scalar_text(thickness))
+                }
+                Command::Hole { entity: e, diameter, .. } if *e == entity => {
+                    format!("hole at step {step} (diameter={})", scalar_text(diameter))
+                }
+                Command::Draft { entity: e, angle_deg, .. } if *e == entity => {
+                    format!("draft at step {step} (angle_deg={})", scalar_text(angle_deg))
+                }
+                Command::Emboss { entity: e, engrave, .. } if *e == entity => format!(
+                    "{} at step {step}",
+                    if *engrave { "engrave" } else { "emboss" }
+                ),
+                Command::Rib { entity: Some(e), .. } if *e == entity => {
+                    format!("rib at step {step}")
+                }
+                Command::RepairMesh { entity: e, .. } if *e == entity => {
+                    format!("repair_mesh at step {step}")
+                }
+                Command::Split { entity: e, .. } if *e == entity => {
+                    format!("split at step {step}")
+                }
+                _ => return None,
+            };
+            Some(detail)
+        })
+}
+
+fn scalar_text(value: &Scalar) -> String {
+    match value {
+        Scalar::Number(v) => fmt_num(*v),
+        Scalar::Expression(expr) => expr.clone(),
+    }
 }
 
 /// One solid selected for orientation or bed layout.

@@ -101,7 +101,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 key,
             );
             let mesh = d.state.entities[&id].mesh.clone();
-            Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None })
+            Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None, warnings: Vec::new() })
         },
 
         _ => unreachable!("command is not handled by this exec family"),

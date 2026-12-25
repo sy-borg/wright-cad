@@ -1256,6 +1256,11 @@ class Wright:
 
         Sources are kept; delete them if you only want the fused result.
         For ``difference`` the first id is the base.
+
+        The result is swept for self-intersections immediately. If any cross,
+        the result carries a ``warnings`` entry naming the input whose world
+        bounding box contains the first intersection and that input's last
+        in-place feature (for example a chamfer or fillet size).
         """
         return self._request(
             "boolean", doc=doc, op=op, entities=entities, name=name, color=color
@@ -2539,6 +2544,8 @@ class Wright:
         true only when every solid passes the print-specific checks. Print
         warnings appear when any print parameter is supplied, so a plain
         modeling check stays quiet about a scene that is not bed-aligned.
+        For a Boolean solid, the self-intersection warning names the suspect
+        operand by world-bbox containment and its last in-place feature.
 
         A session command: it changes no state and is not part of the
         program. The wall estimate casts one inward ray per sampled triangle,

@@ -2,14 +2,41 @@
 
 use crate::{
     Document, Error, Result, Shape, adopt_world_mesh, boolean, fillet, hole, hole_solid,
-    insert_cached_entity, insert_entity, loft, mat4, mesh_import, placement_at, poly_signed_area,
-    print, rebuild, recenter, repair, reshape, resolve_work_plane, ring_area, shell_solid, sketch,
-    sketch_profile, solid, sweep, thread, transform_mesh, vecmath,
+    insert_cached_entity, insert_entity, intersection_sources, loft, mat4, mesh_import,
+    placement_at, poly_signed_area, print, rebuild, recenter, repair, reshape, resolve_work_plane,
+    ring_area, shell_solid, sketch, sketch_profile, solid, sweep, thread, transform_mesh, validate,
+    vecmath,
 };
 
 use wright_protocol::{
-    BooleanOp, Command, CommandResult, Mesh, Vec3,
+    BooleanOp, Command, CommandResult, EntityId, Mesh, Vec3,
 };
+
+/// Warn immediately when a boolean result (not just a later `validate`) has
+/// self-intersecting surfaces, naming the input whose bbox contains the first
+/// crossing point and that input's last in-place feature.
+fn boolean_intersection_warnings(
+    d: &Document,
+    entities: &[EntityId],
+    local_mesh: &Mesh,
+    center: Vec3,
+) -> Vec<String> {
+    let (count, local_points) = validate::self_intersection_report(local_mesh);
+    if count == 0 {
+        return Vec::new();
+    }
+    let points: Vec<Vec3> = local_points
+        .iter()
+        .map(|p| [p[0] + center[0], p[1] + center[1], p[2] + center[2]])
+        .collect();
+    let sources = intersection_sources(d, entities);
+    vec![format!(
+        "boolean result self-intersects in {count} triangle pair(s); {} (hint: the kernel emitted \
+         a crossing surface; inspect that input's last feature or test a nearby chamfer/fillet \
+         size)",
+        validate::describe_self_intersections(&points, &sources)
+    )]
+}
 
 
 pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult> {
@@ -65,7 +92,9 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 })
             })?;
 
-            let placement = placement_at(cached.center.unwrap_or([0.0; 3]));
+            let center = cached.center.unwrap_or([0.0; 3]);
+            let placement = placement_at(center);
+            let warnings = boolean_intersection_warnings(d, entities, &cached.mesh, center);
             let (id, _, _) = insert_cached_entity(
                 d,
                 Shape::Boolean { op: *op, entities: entities.clone() },
@@ -76,7 +105,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 cached,
             );
             let mesh = d.state.entities[&id].mesh.clone();
-            Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None })
+            Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None, warnings })
         },
 
         Command::Fillet { doc, entity, radius, radius_end, extent, edges, min_angle_deg } => {
