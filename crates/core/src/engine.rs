@@ -14,7 +14,7 @@ use wright_protocol::{
 use crate::document::{Config, Document, Param, Shape};
 use crate::{
     append_modeling, arrange_plans, assembly, assembly_solve, check_bounds,
-    collect_drawing, compare, diff_documents, drawing_sheet, dxf, execute_modeling,
+    collect_drawing, compare, diff_documents, drawing_sheet, dxf, exec, execute_modeling,
     ensure_solid, expr, finish_curve_import, fmt_num, import2d, intersection_sources, measure,
     mesh_import, meshutil, patch_program, pick, primitives, print, read_snapshot, reference_checks,
     refresh_part_program, refs, render, resolve_work_plane, selected_solids, sketch_validation,
@@ -329,6 +329,15 @@ impl Engine {
                 };
                 let d = self.doc_mut(*doc)?;
                 refresh_part_program(d, name, snapshot)
+            },
+
+            // Fillet/chamfer dry run: resolve and preview without recording,
+            // checkpointing or touching the entity (their meta class is
+            // Query when dry_run is set, so the modeling arm below skips them).
+            Command::Fillet { doc, dry_run: true, .. }
+            | Command::Chamfer { doc, dry_run: true, .. } => {
+                let d = self.doc_mut(*doc)?;
+                exec(d, &command)
             },
 
             // --- modeling: record into the program, then execute --------

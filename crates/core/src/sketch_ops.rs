@@ -2,7 +2,7 @@
 
 use crate::{
     Document, Engine, Error, Result, Shape, boolean, drawing, fillet, import2d, insert_entity,
-    mat4, plane, rebuild, refs, sketch, solid, transform_mesh,
+    mat4, plane, rebuild, refs, sketch, solid, transform_mesh, validate,
 };
 
 use crate::sketch::SketchEdit;
@@ -466,10 +466,22 @@ const BROAD_FILTER_ELEMENTS: usize = 256;
 
 /// Build advisory diagnostics for a resolved edge selector, and reject a
 /// dangerously broad multi-group selection before any geometry is touched.
+fn broad_filter_refused(filter: &EdgeFilter, report: &ReferenceReport) -> bool {
+    report.ambiguous
+        && report.matched > 1
+        && (report.matched > BROAD_FILTER_GROUPS || report.elements > BROAD_FILTER_ELEMENTS)
+        && !filter.allow_broad
+}
+
+/// Build advisory diagnostics for a resolved edge selector, and (unless
+/// `preview` is true) reject a dangerously broad multi-group selection before
+/// any geometry is touched. A preview reports the refusal as a warning so the
+/// caller can still see the matched groups and predicted mesh.
 fn edge_filter_findings(
     kind: fillet::Kind,
     filter: &EdgeFilter,
     report: &ReferenceReport,
+    preview: bool,
 ) -> Result<Vec<String>> {
     let mut warnings = Vec::new();
     let first = report
@@ -502,7 +514,7 @@ fn edge_filter_findings(
         let too_broad = report.matched > BROAD_FILTER_GROUPS
             || report.elements > BROAD_FILTER_ELEMENTS;
         if too_broad && !filter.allow_broad {
-            return Err(Error::Invalid(format!(
+            let message = format!(
                 "{} edge filter is too broad to apply safely: it matched {} logical edge groups \
                  ({} sharp segments), above the safe limit of {} groups / {} segments (first: \
                  '{first}'; hint: narrow with a ready-made selector from `edges{{doc,entity}}` or \
@@ -513,7 +525,14 @@ fn edge_filter_findings(
                 report.elements,
                 BROAD_FILTER_GROUPS,
                 BROAD_FILTER_ELEMENTS
-            )));
+            );
+            if preview {
+                warnings.push(format!(
+                    "preview only: the live command would refuse this selection — {message}"
+                ));
+                return Ok(warnings);
+            }
+            return Err(Error::Invalid(message));
         }
         let confirmed = if filter.allow_broad && too_broad { " (confirmed with allow_broad)" } else { "" };
         warnings.push(format!(
@@ -580,7 +599,7 @@ pub(crate) fn reshape(
         None => None,
     };
     let warnings = match &reference {
-        Some(report) => edge_filter_findings(kind, filter, report)?,
+        Some(report) => edge_filter_findings(kind, filter, report, false)?,
         None => Vec::new(),
     };
     if let Some(report) = &reference {
@@ -624,6 +643,97 @@ pub(crate) fn reshape(
         bind_edge_expect(d, report);
     }
     Ok(CommandResult::EntityModified { doc, entity, edges, volume, mesh, reference, warnings })
+}
+
+/// Dry-run a fillet/chamfer: resolve the selector, apply the cut to a scratch
+/// world-space copy and run the mesh trust checks, without touching the
+/// entity, the program or reference bindings. A broad filter that a live
+/// command would refuse is still evaluated; `would_apply` reports the guard.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn preview_reshape(
+    d: &Document,
+    doc: DocId,
+    entity: EntityId,
+    kind: fillet::Kind,
+    edges: Option<&EdgeFilter>,
+    min_angle_deg: Option<f64>,
+    extent: Option<[f64; 2]>,
+) -> Result<CommandResult> {
+    let min_angle_deg = min_angle_deg.unwrap_or(30.0);
+    let e = d.state.entities.get(&entity).ok_or(Error::UnknownEntity { doc, entity })?;
+    if matches!(e.shape, Shape::Sketch { .. }) {
+        return Err(Error::Invalid(format!(
+            "entity {entity} is a sketch (hint: fillet/chamfer apply to printable solids; \
+             extrude the sketch into a solid first)"
+        )));
+    }
+    let transform = e.transform();
+    let world_before = transform_mesh(&e.mesh, &transform);
+    let tris_before = e.mesh.indices.len() / 3;
+    let volume_before = fillet::signed_volume(&world_before);
+
+    let empty = EdgeFilter::default();
+    let filter = edges.unwrap_or(&empty);
+    let topology = refs::topology(&world_before, entity, min_angle_deg)?;
+    let reference = refs::match_edges(&topology, filter);
+    let would_apply = !broad_filter_refused(filter, &reference);
+    let mut warnings = edge_filter_findings(kind, filter, &reference, true)?;
+
+    let (world_after, touched) = fillet::apply(&world_before, kind, filter, min_angle_deg, extent)?;
+    let check = validate::check_solid(&world_after);
+    let clean = check.watertight
+        && check.non_manifold_edges == 0
+        && check.self_intersections == 0
+        && check.volume > 0.0;
+    if check.self_intersections > 0 {
+        let at = check
+            .self_intersection_points
+            .first()
+            .map(|p| format!(" (first near ({:.2}, {:.2}, {:.2}))", p[0], p[1], p[2]))
+            .unwrap_or_default();
+        warnings.push(format!(
+            "preview predicts {} self-intersection(s){at}; try a smaller size or narrow the \
+             selector before applying",
+            check.self_intersections
+        ));
+    }
+    if !check.watertight || check.non_manifold_edges > 0 || check.volume <= 0.0 {
+        warnings.push(format!(
+            "preview predicts an invalid mesh: watertight={}, open_edges={}, \
+             non_manifold_edges={}, volume={:.3}",
+            check.watertight, check.open_edges, check.non_manifold_edges, check.volume
+        ));
+    }
+    if check.degenerate_tris > 0 && clean {
+        warnings.push(format!(
+            "preview predicts {} degenerate triangle(s) (usually a tangent seam, tolerated by \
+             validate but worth checking after apply)",
+            check.degenerate_tris
+        ));
+    }
+
+    Ok(CommandResult::ReshapePreview {
+        doc,
+        entity,
+        operation: kind.name().into(),
+        would_apply,
+        clean,
+        edges: touched,
+        reference,
+        tris_before,
+        tris_after: check.tris,
+        tri_delta: check.tris as i64 - tris_before as i64,
+        volume_before,
+        volume_after: check.volume,
+        volume_delta: check.volume - volume_before,
+        watertight: check.watertight,
+        open_edges: check.open_edges,
+        non_manifold_edges: check.non_manifold_edges,
+        degenerate_tris: check.degenerate_tris,
+        self_intersections: check.self_intersections,
+        self_intersection_points: check.self_intersection_points,
+        warnings,
+    })
 }
 
 /// Store what an edge selector resolved to in the program step that carries

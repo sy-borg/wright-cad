@@ -89,6 +89,19 @@ class ProgramEditingClientTests(unittest.TestCase):
         self.cad.batch(commands, atomic=False)
         self.assertFalse(self.last()["params"]["atomic"])
 
+    def test_fillet_and_chamfer_forward_dry_run(self) -> None:
+        self.cad.fillet(1, 2, 1.5, edges={"direction": [0, 0, 1]}, dry_run=True)
+        msg = self.last()
+        self.assertEqual(msg["method"], "fillet")
+        self.assertEqual(msg["params"]["entity"], 2)
+        self.assertEqual(msg["params"]["radius"], 1.5)
+        self.assertTrue(msg["params"]["dry_run"])
+
+        self.cad.chamfer(1, 2, 1.0)
+        msg = self.last()
+        self.assertEqual(msg["method"], "chamfer")
+        self.assertFalse(msg["params"]["dry_run"])
+
     def test_export_python_records_suppression(self) -> None:
         cad = Wright(_ProgramTransport())
         text = cad.export_python(1)

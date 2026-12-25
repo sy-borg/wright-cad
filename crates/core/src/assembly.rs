@@ -2849,6 +2849,7 @@ mod tests {
             extent: None,
             edges: None,
             min_angle_deg: None,
+            dry_run: false,
         })
         .unwrap();
         let before = scene(&mut e, asm)

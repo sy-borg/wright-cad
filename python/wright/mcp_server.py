@@ -65,10 +65,12 @@ be the XY/XZ/YZ datum planes, an explicit origin/normal, or a planar face of an
 existing solid; a face sketch's normal is the outward face normal, so a positive
 extrude adds a boss and a negative extrude cuts into the body (boolean difference
 removes it). Fillets and
-chamfers reshape a solid in place (same entity id): fillet{doc,entity,radius,edges?}
-or chamfer{doc,entity,distance,edges?}, where `edges` is a geometric filter
+chamfers reshape a solid in place (same entity id): fillet{doc,entity,radius,edges?,dry_run?}
+or chamfer{doc,entity,distance,edges?,dry_run?}, where `edges` is a geometric filter
 ({direction}, {near,near_radius}, {normals}, {convex}) instead of an index — omit
-it to take every sharp edge. The Python script is the source of truth;
+it to take every sharp edge. Pass dry_run:true to preview matched groups,
+triangle/volume deltas and predicted self-intersections without changing the
+entity or recording a step (the safe pattern on complex bodies is edges -> dry_run -> apply). The Python script is the source of truth;
 save_document -> .wcad is a replayable snapshot (program + current parameter
 values + the embedded script). get_program exposes all three, so a handoff can
 recover the recipe without executing it. For durable work keep the script and
@@ -234,13 +236,18 @@ boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],name?,color?}
   result is swept for self-intersections immediately; warnings name the input
   whose world bbox contains the first crossing and that input's last in-place
   feature, e.g. a chamfer/fillet distance),
-fillet{doc,entity,radius,radius_end?,extent?,edges?,min_angle_deg?} (rounds the
-  selected sharp edges
-  of a solid IN PLACE — the entity keeps its id, name, color and transform;
-  radius may be an expression, so a knob re-fillets the rebuilt geometry; returns
-  edges matched, world-space volume and the new local mesh),
-chamfer{doc,entity,distance,distance2?,edges?,min_angle_deg?} (flat bevel, same
-  in-place semantics; distance2 makes the two face setbacks asymmetric),
+fillet{doc,entity,radius,radius_end?,extent?,edges?,min_angle_deg?,dry_run?}
+  (rounds the selected sharp edges of a solid IN PLACE — the entity keeps its
+  id, name, color and transform; radius may be an expression, so a knob
+  re-fillets the rebuilt geometry; returns edges matched, world-space volume
+  and the new local mesh. dry_run:true previews without modifying the entity
+  or recording a step: returns reference.matched logical groups, edges (sharp
+  segments), tris_before/tris_after/tri_delta, volume deltas, clean/watertight/
+  self_intersections (+ points) and would_apply; a broad filter a live command
+  would refuse is still previewed and explained in warnings),
+chamfer{doc,entity,distance,distance2?,edges?,min_angle_deg?,dry_run?} (flat
+  bevel, same in-place semantics and dry_run preview; distance2 makes the two
+  face setbacks asymmetric),
   edges: a filter object, all set conditions ANDed; omit it for every sharp edge:
     {direction:[x,y,z],angle_tol_deg?} — edges parallel to a direction,
     {near:[x,y,z],near_radius} — edges whose midpoint is near a point,

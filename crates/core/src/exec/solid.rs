@@ -3,7 +3,8 @@
 use crate::{
     Document, Error, Result, Shape, adopt_world_mesh, boolean, fillet, hole, hole_solid,
     insert_cached_entity, insert_entity, intersection_sources, loft, mat4, mesh_import,
-    placement_at, poly_signed_area, print, rebuild, recenter, repair, reshape, resolve_work_plane,
+    placement_at, poly_signed_area, preview_reshape, print, rebuild, recenter, repair, reshape,
+    resolve_work_plane,
     ring_area, shell_solid, sketch, sketch_profile, solid, sweep, thread, transform_mesh, validate,
     vecmath,
 };
@@ -108,38 +109,49 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             Ok(CommandResult::EntityCreated { doc: *doc, entity: id, mesh, reference: None, warnings })
         },
 
-        Command::Fillet { doc, entity, radius, radius_end, extent, edges, min_angle_deg } => {
+        Command::Fillet {
+            doc,
+            entity,
+            radius,
+            radius_end,
+            extent,
+            edges,
+            min_angle_deg,
+            dry_run,
+        } => {
             let radius = d.resolve(radius)?;
             let radius_end = match radius_end {
                 Some(v) => d.resolve(v)?,
                 None => radius,
             };
-            reshape(
-                d,
-                *doc,
-                *entity,
-                fillet::Kind::Fillet { radius, radius_end },
-                edges.as_ref(),
-                *min_angle_deg,
-                *extent,
-            )
+            let kind = fillet::Kind::Fillet { radius, radius_end };
+            if *dry_run {
+                preview_reshape(d, *doc, *entity, kind, edges.as_ref(), *min_angle_deg, *extent)
+            } else {
+                reshape(d, *doc, *entity, kind, edges.as_ref(), *min_angle_deg, *extent)
+            }
         },
 
-        Command::Chamfer { doc, entity, distance, distance2, edges, min_angle_deg } => {
+        Command::Chamfer {
+            doc,
+            entity,
+            distance,
+            distance2,
+            edges,
+            min_angle_deg,
+            dry_run,
+        } => {
             let distance = d.resolve(distance)?;
             let d2 = match distance2 {
                 Some(v) => d.resolve(v)?,
                 None => distance,
             };
-            reshape(
-                d,
-                *doc,
-                *entity,
-                fillet::Kind::Chamfer { d1: distance, d2 },
-                edges.as_ref(),
-                *min_angle_deg,
-                None,
-            )
+            let kind = fillet::Kind::Chamfer { d1: distance, d2 };
+            if *dry_run {
+                preview_reshape(d, *doc, *entity, kind, edges.as_ref(), *min_angle_deg, None)
+            } else {
+                reshape(d, *doc, *entity, kind, edges.as_ref(), *min_angle_deg, None)
+            }
         },
 
         Command::Split { doc, entity, plane, name, color } => {

@@ -1325,6 +1325,7 @@ class Wright:
         min_angle_deg: float | None = None,
         radius_end: float | str | None = None,
         extent: tuple[float, float] | None = None,
+        dry_run: bool = False,
     ) -> dict[str, Any]:
         """Round the sharp edges of one solid, in place.
 
@@ -1353,11 +1354,22 @@ class Wright:
         ``allow_broad: true``. On first use the engine stores that binding in
         the program; later replays report drift instead of silently
         re-filleting a different edge.
+
+        Pass ``dry_run=True`` to preview without touching the entity or
+        recording a program step. The result reports the resolved selection
+        (``reference.matched`` logical groups, ``edges`` sharp segments),
+        exact ``tris_before``/``tris_after``/``tri_delta`` and volume deltas,
+        predicted mesh checks (``clean``, ``watertight``,
+        ``self_intersections`` and points), and whether a live command would
+        accept the filter (``would_apply``). A broad filter that a live
+        command would refuse is still previewed and explained in
+        ``warnings``, so you can narrow it before applying.
         """
         return self._request(
             "fillet", doc=doc, entity=entity, radius=radius, edges=edges,
             min_angle_deg=min_angle_deg, radius_end=radius_end,
             extent=list(extent) if extent is not None else None,
+            dry_run=dry_run,
         )
 
     def chamfer(
@@ -1368,16 +1380,19 @@ class Wright:
         edges: dict[str, Any] | None = None,
         min_angle_deg: float | None = None,
         distance2: float | str | None = None,
+        dry_run: bool = False,
     ) -> dict[str, Any]:
         """Bevel the sharp edges of one solid with a flat face, in place.
 
         ``distance`` is the setback along each adjacent face (mm, may be an
         expression). Edge selection is the same as :meth:`fillet`; convex
-        edges lose material, concave edges gain it.
+        edges lose material, concave edges gain it. Pass ``dry_run=True`` for
+        the same non-mutating preview as :meth:`fillet`.
         """
         return self._request(
             "chamfer", doc=doc, entity=entity, distance=distance, distance2=distance2,
             edges=edges, min_angle_deg=min_angle_deg,
+            dry_run=dry_run,
         )
 
     def transform(

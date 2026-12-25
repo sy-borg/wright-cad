@@ -234,16 +234,23 @@ apply a delta: translation adds in world space, rotation composes in world
 axes about the entity's own origin, scale multiplies component-wise. Rotation
 is extrinsic XYZ. The result reports before/after pose and world_bbox.
 
-Edges: fillet{doc,entity,radius,edges?} and chamfer{doc,entity,distance,
-edges?} reshape IN PLACE (same id/name/color) and replay with the program.
-`edges` is a filter, not an index: {direction}, {near,near_radius},
-{normals:[[..]]} (one face normal = all its edges, two = the edge between
-them), {convex:true|false}. Omit it to take every sharp edge. Use
-faces{doc,entity} and edges{doc,entity} to list features and get ready-made
+Edges: fillet{doc,entity,radius,edges?,dry_run?} and chamfer{doc,entity,
+distance,edges?,dry_run?} reshape IN PLACE (same id/name/color) and replay
+with the program. `edges` is a filter, not an index: {direction},
+{near,near_radius}, {normals:[[..]]} (one face normal = all its edges, two =
+the edge between them), {convex:true|false}. Omit it to take every sharp edge.
+Use faces{doc,entity} and edges{doc,entity} to list features and get ready-made
 selectors; prefer one-edge selectors over broad face-normal/convex filters.
 A multi-group filter returns a warning; more than 16 groups or 256 segments is
 refused before changing geometry unless edges.allow_broad=true. The reference
 reports matched vs expected_matched groups. Treat rims before vertical edges.
+Safer pattern on a complex body: edges{doc,entity} -> call with dry_run:true
+first. A dry run resolves the selector and cuts a scratch copy without changing
+the entity or recording a program step; it returns reference.matched groups,
+edges (sharp segments), exact tris_before/tris_after/tri_delta and volume
+deltas, clean/watertight/self_intersections (+ points) and would_apply. A broad
+filter that a real command would refuse is still previewed and explained in
+warnings, so narrow the selector (or confirm allow_broad) before applying.
 
 Other shape tools: shell (hollow in place), hole (through/blind/counterbore/
 countersink; the entry-face reference prefers the planar face containing

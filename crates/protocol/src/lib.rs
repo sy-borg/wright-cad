@@ -471,6 +471,13 @@ pub enum Command {
         /// curved surfaces are below this, real edges above it.
         #[serde(default)]
         min_angle_deg: Option<f64>,
+        /// Preview only: resolve the edge selection, run the cut on a
+        /// scratch mesh and report matched groups, triangle/volume deltas
+        /// and potential self-intersections without modifying the entity or
+        /// recording a program step. A broad filter that a real command
+        /// would refuse is still previewed and reported in `warnings`.
+        #[serde(default, skip_serializing_if = "is_false")]
+        dry_run: bool,
     },
 
     /// Bevel the selected sharp edges of one solid with a flat face: each
@@ -490,6 +497,9 @@ pub enum Command {
         edges: Option<EdgeFilter>,
         #[serde(default)]
         min_angle_deg: Option<f64>,
+        /// Preview only; see [`Command::Fillet`]'s `dry_run`.
+        #[serde(default, skip_serializing_if = "is_false")]
+        dry_run: bool,
     },
 
     /// Boolean set operation over existing entities, evaluated in
@@ -2219,8 +2229,20 @@ impl Command {
             Command::Project { doc, .. } => CommandMeta::modeling("project", *doc),
             Command::Primitives { doc, .. } => CommandMeta::query("primitives", Some(*doc)),
             Command::RepairMesh { doc, .. } => CommandMeta::modeling("repair_mesh", *doc),
-            Command::Fillet { doc, .. } => CommandMeta::modeling("fillet", *doc),
-            Command::Chamfer { doc, .. } => CommandMeta::modeling("chamfer", *doc),
+            Command::Fillet { doc, dry_run, .. } => {
+                if *dry_run {
+                    CommandMeta::query("fillet", Some(*doc))
+                } else {
+                    CommandMeta::modeling("fillet", *doc)
+                }
+            },
+            Command::Chamfer { doc, dry_run, .. } => {
+                if *dry_run {
+                    CommandMeta::query("chamfer", Some(*doc))
+                } else {
+                    CommandMeta::modeling("chamfer", *doc)
+                }
+            },
             Command::Boolean { doc, .. } => CommandMeta::modeling("boolean", *doc),
             Command::FuseMesh { doc, .. } => CommandMeta::modeling("fuse_mesh", *doc),
             Command::Transform { doc, .. } => CommandMeta::modeling("transform", *doc),
@@ -4532,6 +4554,42 @@ pub enum CommandResult {
         reference: Option<ReferenceReport>,
         /// Advisory diagnostics raised at command time (for example a broad
         /// multi-group edge filter that was confirmed with `allow_broad`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
+    },
+    /// A fillet/chamfer dry-run preview (see [`Command::Fillet`]'s
+    /// `dry_run`). The entity and program are untouched. `reference` always
+    /// describes the resolved selection (even when `edges` was omitted);
+    /// `would_apply` is false when the live command's broad-selection guard
+    /// would refuse it; `clean` is true when the predicted mesh is
+    /// watertight, manifold, non-self-intersecting and has positive volume.
+    ReshapePreview {
+        doc: DocId,
+        entity: EntityId,
+        /// `fillet` or `chamfer`.
+        operation: String,
+        /// Whether the live command would pass its selection guard.
+        would_apply: bool,
+        /// Whether the predicted result passes the mesh trust checks
+        /// (watertight, manifold, no self-intersections, positive volume).
+        clean: bool,
+        /// Sharp segments the cut would act on.
+        edges: u32,
+        reference: ReferenceReport,
+        tris_before: usize,
+        tris_after: usize,
+        tri_delta: i64,
+        volume_before: f64,
+        volume_after: f64,
+        volume_delta: f64,
+        watertight: bool,
+        open_edges: usize,
+        non_manifold_edges: usize,
+        degenerate_tris: usize,
+        self_intersections: usize,
+        /// Up to a few representative crossing locations (world space).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        self_intersection_points: Vec<Vec3>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
     },

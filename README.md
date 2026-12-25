@@ -165,8 +165,8 @@ world bounding box contains it (plus that input's last in-place feature, such
 as a chamfer or fillet), so a later union cannot silently hide a fragile
 operand. `validate` repeats the same attribution for Boolean entities.
 
-`fillet{entity,radius,radius_end?,extent?,edges?}` and
-`chamfer{entity,distance,distance2?,edges?}` reshape a
+`fillet{entity,radius,radius_end?,extent?,edges?,dry_run?}` and
+`chamfer{entity,distance,distance2?,edges?,dry_run?}` reshape a
 solid **in place** (same id, name, color, transform) and replay with the
 program. `edges` is a geometric filter rather than an index — an AND of
 `direction` (+`angle_tol_deg`), `near` (+`near_radius`), `normals` (one face
@@ -179,6 +179,18 @@ group returns a `warnings` entry with the matched group/segment counts; one
 matching more than 16 groups or 256 sharp segments is refused **before**
 geometry changes unless the filter carries `edges.allow_broad:true`. Narrow
 selectors never need the opt-in.
+
+`dry_run:true` is the safe pattern for optional rounding on a complex body:
+it resolves the selector and runs the cut on a scratch mesh **without**
+modifying the entity, recording a program step or binding a reference. The
+`reshape_preview` result reports the matched logical groups (`reference`),
+touched sharp segments (`edges`), exact `tris_before`/`tris_after`/`tri_delta`
+and volume deltas, predicted mesh trust (`clean`, `watertight`,
+`self_intersections` with sample points, degenerate triangles) and
+`would_apply` (false when the live command's broad-selection guard would
+refuse the filter). A refused broad filter is still previewed and explained
+in `warnings`, so the recommended loop is `edges{entity}` → dry run → narrow
+the selector or confirm `allow_broad` → apply the same command.
 
 `faces{entity}` and `edges{entity}` make that resolution inspectable. Faces are
 maximal planar patches with a deterministic 1-based id, a readable descriptor
