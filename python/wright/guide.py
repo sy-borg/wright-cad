@@ -329,10 +329,11 @@ PRINTABILITY AND DELIVERY
 Trust first: validate{doc,entities?,min_wall_mm?} checks watertight, open and
 non-manifold edges, degenerate triangles, self-intersections, signed volume,
 bbox and thinnest wall. A Boolean solid's self-intersection warning names the
-suspect operand (world-bbox containment) and its last in-place feature. Add
-print parameters to get a printability report: overhang_angle_deg,
-layer_height_mm, min_feature_mm, bridge_angle_deg. `ok` is mesh trust;
-`printable` is the print answer.
+suspect operand (world-bbox containment) and its last in-place feature.
+Thin-wall, minimum-feature and overhang warnings name the nearest leaf source
+surface (entity, defining step and sketch). Add print parameters to get a
+printability report: overhang_angle_deg, layer_height_mm, min_feature_mm,
+bridge_angle_deg. `ok` is mesh trust; `printable` is the print answer.
 
 Preflight actions:
   suggest_orientation{doc,entities?,overhang_angle_deg?,layer_height_mm?,

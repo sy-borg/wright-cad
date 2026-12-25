@@ -497,6 +497,9 @@ validate{doc,entities?,min_wall_mm?,overhang_angle_deg?,layer_height_mm?,
   Returns ok (mesh trust), printable (print checks), per-entity reports, totals,
   warnings and references. A Boolean solid's self-intersection warning names
   the suspect operand by world-bbox containment and its last in-place feature.
+  Thin-wall, minimum-feature and overhang warnings name the nearest leaf
+  source surface (entity, defining step and sketch), and overhang warnings list
+  each region's location.
   Print warnings appear only when a print parameter is supplied. Each stored
   selector (fillet, chamfer, face sketch plane, hole,
   mirror, mate) is re-checked: ok, moved (same feature, new coordinates),

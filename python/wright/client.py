@@ -2576,6 +2576,9 @@ class Wright:
         modeling check stays quiet about a scene that is not bed-aligned.
         For a Boolean solid, the self-intersection warning names the suspect
         operand by world-bbox containment and its last in-place feature.
+        Thin-wall, minimum-feature and overhang warnings name the nearest leaf
+        source surface (entity, defining step and sketch), and overhang
+        warnings list each region's location.
 
         A session command: it changes no state and is not part of the
         program. The wall estimate casts one inward ray per sampled triangle,

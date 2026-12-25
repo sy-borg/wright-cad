@@ -888,8 +888,12 @@ manifold, free of self-intersections, has positive signed volume and meets
 `min_wall_mm`. The self-intersection sweep ignores tangent seams and
 sub-resolution slivers; minimum wall treats sub-0.05 mm contact as numerical
 noise. For a Boolean entity the self-intersection warning names the suspect
-operand (by world bbox containment) and its last in-place feature. Sketches report solver status and whether their profile is closed, so
-`ok` also catches an open loop before `extrude` fails.
+operand (by world bbox containment) and its last in-place feature. Thin-wall,
+minimum-feature and overhang warnings name the nearest leaf source surface
+(the closest Boolean operand, with its defining step such as `extrude at step
+12 from sketch 3 'lip'` and last in-place edit), so a sliver at a junction
+points at the feature to fix. Sketches report solver status and whether their
+profile is closed, so `ok` also catches an open loop before `extrude` fails.
 
 `diff_scene{doc, against|path}` compares two revisions by entity signature
 (name, placement, color and geometry, hashed with FNV-1a). `against` is another
@@ -919,9 +923,9 @@ per-solid **`print`** report and a top-level `printable` answer, while its
 existing `ok` stays the mesh-trust answer:
 
 - **Overhangs** — downward-facing area within `overhang_angle_deg` of horizontal
-  (default 45), split into connected patches with area, centroid and bbox.
-  First-layer contact is excluded, so the bottom of a box on the bed is not an
-  overhang.
+  (default 45), split into connected patches with area, centroid and bbox; the
+  warning lists each patch's location and nearest source feature. First-layer
+  contact is excluded, so the bottom of a box on the bed is not an overhang.
 - **Bridges** — connected downward patches that contain near-horizontal faces
   (`bridge_angle_deg`, default 10). The span is the patch's short horizontal
   extent: the distance a slicer has to bridge between supports.

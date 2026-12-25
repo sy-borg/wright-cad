@@ -18,7 +18,7 @@ use crate::{
     ensure_solid, expr, finish_curve_import, fmt_num, import2d, intersection_sources, measure,
     mesh_import, meshutil, patch_program, pick, primitives, print, read_snapshot, reference_checks,
     refresh_part_program, refs, render, resolve_work_plane, selected_solids, sketch_validation,
-    solid_validation, step, stl, suggest_for_entity, svg, threemf, transform_mesh, union_bbox,
+    solid_validation, step, stl, suggest_for_entity, surface_sources, svg, threemf, transform_mesh, union_bbox,
     validate, validate_param_meta, validate_positive, validate_print_angle, validation_totals,
     Error, Result,
 };
@@ -1023,6 +1023,7 @@ impl Engine {
                         sketches.push(report);
                     } else {
                         let report = solid_validation(e, *min_wall_mm, &settings);
+                        let mut attach_sources: Option<Vec<validate::SurfaceSource>> = None;
                         if !report.watertight {
                             warnings.push(format!(
                                 "solid {} '{}' is not watertight ({} open, {} non-manifold \
@@ -1074,17 +1075,25 @@ impl Engine {
                             ));
                         }
                         if report.thin {
+                            let mut where_at = report
+                                .min_wall_at
+                                .map(|p| format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2]))
+                                .unwrap_or_else(|| "an unsampled location".into());
+                            if let Some(p) = report.min_wall_at {
+                                let sources = attach_sources
+                                    .get_or_insert_with(|| surface_sources(d, id));
+                                if let Some(near) = validate::describe_nearest_surface(p, sources) {
+                                    where_at.push_str(&format!("; {near}"));
+                                }
+                            }
                             warnings.push(format!(
                                 "solid {} '{}' is thinner than {} mm (estimated wall {:.3} mm \
-                                 near {})",
+                                 near {}; hint: thicken that feature or lower min_wall_mm)",
                                 report.entity,
                                 report.name,
                                 min_wall_mm.unwrap_or(0.0),
                                 report.min_wall.unwrap_or(0.0),
-                                report
-                                    .min_wall_at
-                                    .map(|p| format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2]))
-                                    .unwrap_or_else(|| "an unsampled location".into())
+                                where_at
                             ));
                         } else if min_wall_mm.is_some() && report.min_wall.is_none() && report.watertight {
                             warnings.push(format!(
@@ -1097,15 +1106,44 @@ impl Engine {
                         if print_requested {
                             let p = &report.print;
                             if p.overhang_area > 0.0 {
+                                let mut regions = String::new();
+                                for (index, region) in p.overhang_regions.iter().enumerate() {
+                                    let mut part = format!(
+                                        "region {}: {:.2} mm^2 near ({:.2}, {:.2}, {:.2})",
+                                        index + 1,
+                                        region.area,
+                                        region.at[0],
+                                        region.at[1],
+                                        region.at[2]
+                                    );
+                                    let sources = attach_sources
+                                        .get_or_insert_with(|| surface_sources(d, id));
+                                    if let Some(near) =
+                                        validate::describe_nearest_surface(region.at, sources)
+                                    {
+                                        part.push_str(&format!("; {near}"));
+                                    }
+                                    if !regions.is_empty() {
+                                        regions.push_str("; ");
+                                    }
+                                    regions.push_str(&part);
+                                }
+                                let regions = if regions.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("; {regions}")
+                                };
                                 warnings.push(format!(
-                                    "solid {} '{}': {:.2} mm^2 of overhang at {} deg ({:.1}% of \
-                                     the surface; hint: reorient with suggest_orientation or add \
-                                     supports)",
+                                    "solid {} '{}': {:.2} mm^2 of overhang at {} deg in {} \
+                                     region(s) ({:.1}% of the surface){}; hint: reorient with \
+                                     suggest_orientation or add supports",
                                     report.entity,
                                     report.name,
                                     p.overhang_area,
                                     fmt_num(p.overhang_angle_deg),
-                                    p.overhang_fraction * 100.0
+                                    p.overhang_region_count,
+                                    p.overhang_fraction * 100.0,
+                                    regions
                                 ));
                             }
                             if let Some(span) = p.max_bridge_span {
@@ -1172,13 +1210,28 @@ impl Engine {
                                 ));
                             }
                             if p.small_feature {
+                                let at = p.min_feature_at.or(report.min_wall_at);
+                                let mut where_at = at
+                                    .map(|q| format!(" near ({:.2}, {:.2}, {:.2})", q[0], q[1], q[2]))
+                                    .unwrap_or_default();
+                                if let Some(q) = at {
+                                    let sources = attach_sources
+                                        .get_or_insert_with(|| surface_sources(d, id));
+                                    if let Some(near) =
+                                        validate::describe_nearest_surface(q, sources)
+                                    {
+                                        where_at.push_str(&format!("; {near}"));
+                                    }
+                                }
                                 warnings.push(format!(
                                     "solid {} '{}' has a feature thinner than {} mm (estimated \
-                                     {:.3} mm; hint: thicken it or lower min_feature_mm)",
+                                     {:.3} mm{}; hint: thicken that feature or lower \
+                                     min_feature_mm)",
                                     report.entity,
                                     report.name,
                                     fmt_num(min_feature_mm.unwrap_or(0.0)),
-                                    p.min_feature.unwrap_or(0.0)
+                                    p.min_feature.unwrap_or(0.0),
+                                    where_at
                                 ));
                             }
                         }

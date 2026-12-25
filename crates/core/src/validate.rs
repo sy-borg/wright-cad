@@ -121,6 +121,88 @@ fn point_in_bbox(p: Vec3, bbox: Bbox) -> bool {
     (0..3).all(|axis| p[axis] >= bbox.min[axis] - pad && p[axis] <= bbox.max[axis] + pad)
 }
 
+/// One source solid offered when attributing a thin-wall measurement or an
+/// overhang patch to the feature that produced it. A Boolean result offers
+/// its leaf operands, each with its defining step and last in-place edit.
+#[derive(Debug, Clone)]
+pub struct SurfaceSource {
+    pub id: EntityId,
+    pub name: String,
+    pub kind: &'static str,
+    /// Defining step and/or last in-place feature (for example
+    /// `extrude at step 12 from sketch 3 'lip'; chamfer at step 20`).
+    pub feature: Option<String>,
+    /// World-space triangles, used to measure the closest source surface.
+    pub triangles: Vec<[Vec3; 3]>,
+}
+
+impl SurfaceSource {
+    fn label(&self) -> String {
+        let feature = self
+            .feature
+            .as_deref()
+            .map(|f| format!("; {f}"))
+            .unwrap_or_default();
+        format!(
+            "entity {} '{}' ({}{})",
+            self.id,
+            self.name,
+            self.kind,
+            feature
+        )
+    }
+
+    fn distance_to(&self, p: Vec3) -> f64 {
+        self.triangles
+            .iter()
+            .map(|&tri| crate::refs::point_triangle_distance(p, tri))
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// Pair a surface point with the nearest source surface. Equally-close
+/// sources (coplanar/touching operands) are listed together instead of
+/// picking one arbitrarily; `None` when there is nothing to attribute.
+pub fn describe_nearest_surface(p: Vec3, sources: &[SurfaceSource]) -> Option<String> {
+    if sources.is_empty() {
+        return None;
+    }
+    let distances: Vec<f64> = sources.iter().map(|s| s.distance_to(p)).collect();
+    let best = distances
+        .iter()
+        .copied()
+        .filter(|d| d.is_finite())
+        .fold(f64::INFINITY, f64::min);
+    if !best.is_finite() {
+        return None;
+    }
+    let tol = (best * 1e-3).max(1e-4);
+    let mut near: Vec<usize> = distances
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| **d <= best + tol)
+        .map(|(i, _)| i)
+        .collect();
+    near.sort_by_key(|&i| (distances[i].to_bits(), i));
+    if near.len() == 1 {
+        let i = near[0];
+        return Some(format!(
+            "nearest source {} ({:.2} mm away)",
+            sources[i].label(),
+            distances[i]
+        ));
+    }
+    let labels = near
+        .iter()
+        .map(|&i| format!("{} ({:.2} mm)", sources[i].label(), distances[i]))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "{} equidistant nearest sources: {labels}",
+        near.len()
+    ))
+}
+
 /// The geometry part of a solid validation report.
 #[derive(Debug, Clone)]
 pub struct MeshCheck {
@@ -785,5 +867,37 @@ mod tests {
 
         let outside = describe_self_intersections(&[[100.0; 3]], &sources);
         assert!(outside.contains("outside every input"), "{outside}");
+    }
+
+    #[test]
+    fn nearest_surface_source_names_the_closest_feature() {
+        let source = |id, name: &str, feature: &str, tri: [[f64; 3]; 3]| SurfaceSource {
+            id,
+            name: name.to_string(),
+            kind: "extrude",
+            feature: Some(feature.to_string()),
+            triangles: vec![tri],
+        };
+        let sources = vec![
+            source(
+                1,
+                "plate",
+                "box at step 0",
+                [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            ),
+            source(
+                2,
+                "lip",
+                "extrude at step 12",
+                [[0.0, 0.0, 5.0], [0.0, 1.0, 5.0], [1.0, 0.0, 5.0]],
+            ),
+        ];
+        let near_lip = describe_nearest_surface([0.2, 0.2, 5.0], &sources).unwrap();
+        assert!(near_lip.contains("entity 2 'lip'"), "{near_lip}");
+        assert!(near_lip.contains("extrude at step 12"), "{near_lip}");
+        assert!(!near_lip.contains("'plate'"), "{near_lip}");
+        let between = describe_nearest_surface([0.2, 0.2, 2.5], &sources).unwrap();
+        assert!(between.contains("equidistant nearest sources"), "{between}");
+        assert!(between.contains("'plate'") && between.contains("'lip'"), "{between}");
     }
 }

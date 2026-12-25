@@ -159,6 +159,170 @@ fn scalar_text(value: &Scalar) -> String {
     }
 }
 
+/// World-space source surfaces for attributing thin-wall and overhang
+/// locations to the nearest leaf feature. A Boolean result descends into its
+/// operands so a chain of unions still names the lip/arm/plate that actually
+/// reaches the point; non-Boolean solids offer themselves.
+pub(crate) fn surface_sources(d: &Document, entity: EntityId) -> Vec<validate::SurfaceSource> {
+    use std::collections::BTreeSet;
+
+    let cutoff = d.step.unwrap_or(d.state.program.len());
+    let mut out = Vec::new();
+    let mut visited = BTreeSet::new();
+    collect_surface_sources(d, entity, cutoff, &mut visited, &mut out);
+    out
+}
+
+fn collect_surface_sources(
+    d: &Document,
+    entity: EntityId,
+    cutoff: usize,
+    visited: &mut std::collections::BTreeSet<EntityId>,
+    out: &mut Vec<validate::SurfaceSource>,
+) {
+    if !visited.insert(entity) {
+        return;
+    }
+    let Some(e) = d.state.entities.get(&entity) else {
+        return;
+    };
+    if let Shape::Boolean { entities, .. } = &e.shape {
+        let before = out.len();
+        for &child in entities {
+            collect_surface_sources(d, child, cutoff, visited, out);
+        }
+        if out.len() > before {
+            return;
+        }
+    }
+    let transform = e.transform();
+    let triangles = e
+        .mesh
+        .indices
+        .chunks_exact(3)
+        .map(|tri| {
+            let mut p = [[0.0; 3]; 3];
+            for (k, &idx) in tri.iter().enumerate() {
+                let local = e.mesh.positions[idx as usize];
+                let world = mat4::transform_point(&transform, local);
+                p[k] = [world[0] as f64, world[1] as f64, world[2] as f64];
+            }
+            p
+        })
+        .collect();
+    out.push(validate::SurfaceSource {
+        id: entity,
+        name: e.name.clone(),
+        kind: e.shape.kind(),
+        feature: entity_feature(d, entity, cutoff),
+        triangles,
+    });
+}
+
+/// Defining creation step plus the last in-place edit before `cutoff`.
+/// Keeping both means a lip's profile extrude is still named after a later
+/// cosmetic fillet or hole.
+fn entity_feature(d: &Document, entity: EntityId, cutoff: usize) -> Option<String> {
+    let creation = creation_step(d, entity, cutoff).and_then(|(step, command)| {
+        describe_creation(d, step, command, entity)
+    });
+    let edit = last_geometry_edit(d, entity, cutoff);
+    match (creation, edit) {
+        (Some(c), Some(e)) => Some(format!("{c}; {e}")),
+        (Some(c), None) => Some(c),
+        (None, Some(e)) => Some(e),
+        (None, None) => None,
+    }
+}
+
+fn creation_step(d: &Document, entity: EntityId, cutoff: usize) -> Option<(usize, &Command)> {
+    d.state
+        .step_entity_ranges
+        .iter()
+        .enumerate()
+        .take(cutoff)
+        .find_map(|(step, &(lo, hi))| {
+            if lo <= entity && entity < hi {
+                d.state.program.get(step).map(|command| (step, command))
+            } else {
+                None
+            }
+        })
+}
+
+fn describe_creation(
+    d: &Document,
+    step: usize,
+    command: &Command,
+    entity: EntityId,
+) -> Option<String> {
+    let sketch_name = |sketch: EntityId| match d.state.entities.get(&sketch) {
+        Some(e) => format!("sketch {sketch} '{}'", e.name),
+        None => format!("sketch {sketch}"),
+    };
+    let source_name = |source: EntityId| match d.state.entities.get(&source) {
+        Some(e) => format!("entity {source} '{}'", e.name),
+        None => format!("entity {source}"),
+    };
+    Some(match command {
+        Command::AddBox { .. } => format!("box at step {step}"),
+        Command::AddSphere { .. } => format!("sphere at step {step}"),
+        Command::AddCylinder { .. } => format!("cylinder at step {step}"),
+        Command::AddMesh { .. } | Command::ImportMesh { .. } => format!("mesh at step {step}"),
+        Command::Boolean { op, .. } => {
+            format!("boolean {} at step {step}", op.as_str())
+        }
+        Command::Extrude { sketch, distance, .. } => format!(
+            "extrude at step {step} (distance={}) from {}",
+            scalar_text(distance),
+            sketch_name(*sketch)
+        ),
+        Command::Revolve { sketch, .. } => {
+            format!("revolve at step {step} from {}", sketch_name(*sketch))
+        }
+        Command::Sweep { sketch, .. } => {
+            format!("sweep at step {step} from {}", sketch_name(*sketch))
+        }
+        Command::Loft { sketches, .. } => {
+            format!("loft at step {step} from {} sketches", sketches.len())
+        }
+        Command::Thicken { sketch, .. } => {
+            format!("thicken at step {step} from {}", sketch_name(*sketch))
+        }
+        Command::Thread { .. } => format!("thread at step {step}"),
+        Command::Split { entity: source, .. } if *source != entity => {
+            format!("split at step {step} from {}", source_name(*source))
+        }
+        Command::Split { .. } => format!("split at step {step}"),
+        Command::FuseMesh { .. } => format!("fuse_mesh at step {step}"),
+        Command::Rib { .. } => format!("rib at step {step}"),
+        Command::LinearPattern { entities, .. } | Command::CircularPattern { entities, .. } => {
+            let kind = if matches!(command, Command::LinearPattern { .. }) {
+                "linear_pattern"
+            } else {
+                "circular_pattern"
+            };
+            let source = entities
+                .first()
+                .map(|&id| format!(" from {}", source_name(id)))
+                .unwrap_or_default();
+            format!("{kind} at step {step}{source}")
+        }
+        Command::Mirror { entities, .. } => {
+            let source = entities
+                .first()
+                .map(|&id| format!(" from {}", source_name(id)))
+                .unwrap_or_default();
+            format!("mirror at step {step}{source}")
+        }
+        Command::AddSketch { .. }
+        | Command::AddSketchCurves { .. }
+        | Command::ImportDxf { .. }
+        | Command::ImportSvg { .. } => format!("sketch at step {step}"),
+        _ => return None,
+    })
+}
+
 /// One solid selected for orientation or bed layout.
 pub(crate) fn selected_solids(
     d: &Document,

@@ -4209,6 +4209,181 @@ fn validate_flags_a_thin_solid_and_reports_the_wall() {
 }
 
 #[test]
+fn validate_attributes_a_thin_wall_to_the_nearest_source_feature() {
+    let mut e = engine();
+    let plate = match e
+        .execute(Command::AddBox {
+            doc: 1,
+            name: "plate".into(),
+            center: [num(0.0), num(0.0), num(0.5)],
+            size: [num(20.0), num(20.0), num(1.0)],
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let boss = match e
+        .execute(Command::AddBox {
+            doc: 1,
+            name: "boss".into(),
+            center: [num(0.0), num(0.0), num(2.5)],
+            size: [num(4.0), num(4.0), num(4.0)],
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let body = match e
+        .execute(Command::Boolean {
+            doc: 1,
+            op: BooleanOp::Union,
+            entities: vec![plate, boss],
+            name: Some("body".into()),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: Some(vec![body]),
+            min_wall_mm: Some(2.0),
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: Some(2.0),
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { ok, solids, warnings, .. } => {
+            assert!(!ok);
+            assert!(solids[0].thin);
+            let thin = warnings
+                .iter()
+                .find(|w| w.contains("thinner than 2 mm"))
+                .unwrap_or_else(|| panic!("missing thin warning: {warnings:?}"));
+            assert!(thin.contains("nearest source"), "{thin}");
+            assert!(thin.contains("entity 1 'plate'"), "{thin}");
+            assert!(thin.contains("box at step 0"), "{thin}");
+            assert!(!thin.contains("'boss'"), "{thin}");
+            let feature = warnings
+                .iter()
+                .find(|w| w.contains("has a feature thinner than"))
+                .unwrap_or_else(|| panic!("missing min-feature warning: {warnings:?}"));
+            assert!(feature.contains("entity 1 'plate'"), "{feature}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
+fn validate_names_the_extrude_and_sketch_at_a_thin_wall() {
+    let mut e = engine();
+    let sketch = add_sketch(&mut e, "lip_profile");
+    rect_in_sketch(&mut e, sketch, 20.0, 20.0);
+    let lip = match e
+        .execute(Command::Extrude {
+            doc: 1,
+            sketch,
+            distance: num(1.0),
+            name: Some("lip".into()),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::SolidCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: Some(vec![lip]),
+            min_wall_mm: Some(2.0),
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { warnings, .. } => {
+            let thin = warnings
+                .iter()
+                .find(|w| w.contains("thinner than 2 mm"))
+                .unwrap_or_else(|| panic!("missing thin warning: {warnings:?}"));
+            assert!(thin.contains("entity 2 'lip'"), "{thin}");
+            assert!(thin.contains("extrude at step"), "{thin}");
+            assert!(thin.contains("sketch 1 'lip_profile'"), "{thin}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
+fn validate_names_the_source_feature_of_an_overhang_region() {
+    let mut e = engine();
+    let post = add_box(&mut e, [0.0, 0.0, 2.0], [4.0, 4.0, 4.0]);
+    let cap = match e
+        .execute(Command::AddBox {
+            doc: 1,
+            name: "cap".into(),
+            center: [num(4.0), num(0.0), num(3.0)],
+            size: [num(8.0), num(4.0), num(2.0)],
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    let body = match e
+        .execute(Command::Boolean {
+            doc: 1,
+            op: BooleanOp::Union,
+            entities: vec![post, cap],
+            name: Some("body".into()),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: Some(vec![body]),
+            min_wall_mm: None,
+            overhang_angle_deg: Some(45.0),
+            layer_height_mm: Some(0.2),
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { solids, warnings, .. } => {
+            assert!(solids[0].print.overhang_area > 0.0);
+            let w = warnings
+                .iter()
+                .find(|w| w.contains("of overhang at"))
+                .unwrap_or_else(|| panic!("missing overhang warning: {warnings:?}"));
+            assert!(w.contains("region 1:"), "{w}");
+            assert!(w.contains("nearest source"), "{w}");
+            assert!(w.contains("entity 2 'cap'"), "{w}");
+            assert!(w.contains("box at step 1"), "{w}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
 fn validate_checks_sketch_solver_and_profile() {
     let mut e = engine();
     let (sketch, lines) = rect_sketch(&mut e, 40.0, 30.0);

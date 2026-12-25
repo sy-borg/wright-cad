@@ -481,7 +481,7 @@ fn face_contains(face: &FaceGroup, p: Vec3, tol: f64) -> bool {
 }
 
 /// Closest-point distance from a point to a triangle in 3D.
-fn point_triangle_distance(p: Vec3, [a, b, c]: [Vec3; 3]) -> f64 {
+pub(crate) fn point_triangle_distance(p: Vec3, [a, b, c]: [Vec3; 3]) -> f64 {
     let ab = sub(b, a);
     let ac = sub(c, a);
     let ap = sub(p, a);
