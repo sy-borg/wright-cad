@@ -64,7 +64,8 @@ Workflow: create_document -> set_parameter(...) -> add primitives with expressio
 dimensions -> transform -> boolean ops for printable solids -> wright_scene to
 verify -> validate to prove watertightness/printability and diff_scene to see
 exactly what a knob changed -> suggest_orientation/arrange to put a part on the
-bed -> wright_render to SEE the result -> export_stl/
+bed -> wright_render to SEE the result (boolean operands are kept for replay but
+auto-hidden from render/validate/measure/exports) -> export_stl/
 export_3mf for slicing, export_step for a faceted STEP B-rep in other CAD, and
 export_dxf/export_svg for 2D sketch drawings.
 Sketches are
@@ -248,11 +249,14 @@ transform{doc,entity,translation?,rotation_deg?,scale?,compose?} (default
   entity origin, scale multiplies. Rotation is extrinsic XYZ. Result reports
   before/after pose and world_bbox),
 boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],name?,color?}
-  (world-space set op; creates a NEW entity, sources are kept — delete them if
-  you only want the fused result; boolean entities replay parametrically. The
-  result is swept for self-intersections immediately; warnings name the input
-  whose world bbox contains the first crossing and that input's last in-place
-  feature, e.g. a chamfer/fillet distance),
+  (world-space set op; creates a NEW entity. Sources are kept for replay but
+  automatically hidden once consumed, along with construction sketches that
+  only feed them: get_scene reports hidden:true, while render, validate,
+  measure, orientation and default exports skip them (render include_hidden
+  or explicit entities includes them). Boolean entities replay parametrically;
+  the result is swept for self-intersections immediately, warnings name the
+  input whose world bbox contains the first crossing and that input's last
+  in-place feature, e.g. a chamfer/fillet distance),
 fillet{doc,entity,radius,radius_end?,extent?,edges?,min_angle_deg?,dry_run?}
   (rounds the selected sharp edges of a solid IN PLACE — the entity keeps its
   id, name, color and transform; radius may be an expression, so a knob
@@ -281,7 +285,10 @@ chamfer{doc,entity,distance,distance2?,edges?,min_angle_deg?,dry_run?} (flat
   vertical edges with separate commands, apply rim treatments first: the later
   vertical fillet trims the rim band cleanly, while re-cutting an already
   rounded rim is slow and noisy.
-set_color{doc,entity,color}, delete{doc,entity}, undo{doc}, redo{doc},
+set_color{doc,entity,color}, delete{doc,entity} (dependent entities cascade
+  transitively and are reported in `cascaded`; boolean results keep their
+  baked mesh and are not cascaded when a consumed source is deleted),
+undo{doc}, redo{doc},
 set_material{doc,entity,material,density_g_cm3?,cost_per_kg?} (assign a print
   material; presets pla/petg/abs/asa/tpu/nylon/resin, or a custom name with
   density and price; a program step, so it replays and feeds BOM mass/cost),
@@ -523,17 +530,19 @@ validate{doc,entities?,min_wall_mm?,overhang_angle_deg?,layer_height_mm?,
   For every sketch: solver status, over-constrained/diagnostics and whether the
   profile is closed.
   Returns ok (mesh trust), printable (print checks), per-entity reports, totals,
-  warnings and references. A Boolean solid's self-intersection warning names
-  the suspect operand by world-bbox containment and its last in-place feature.
-  Thin-wall, minimum-feature and overhang warnings name the nearest leaf
-  source surface (entity, defining step and sketch), and overhang warnings list
-  each region's location.
+  skipped_hidden, warnings and references. A Boolean solid's self-intersection
+  warning names the suspect operand by world-bbox containment and its last
+  in-place feature. Thin-wall, minimum-feature and overhang warnings name the
+  nearest leaf source surface (entity, defining step and sketch), and overhang
+  warnings list each region's location.
   Print warnings appear only when a print parameter is supplied. Each stored
   selector (fillet, chamfer, face sketch plane, hole,
   mirror, mate) is re-checked: ok, moved (same feature, new coordinates),
   ambiguous, missing, drift (now binds a different feature) or unbound.
-  entities restricts the check; min_wall_mm sets the thin-wall pass/fail
-  threshold (omit to report the estimate without failing),
+  Without entities, hidden consumed boolean sources and construction sketches
+  are skipped (counted in skipped_hidden); entities restricts and explicitly
+  includes hidden entities; min_wall_mm sets the thin-wall pass/fail threshold
+  (omit to report the estimate without failing),
 suggest_orientation{doc,entities?,overhang_angle_deg?,layer_height_mm?,
   bed_width_mm?,bed_height_mm?,limit?} (score stable orientations: machine axes
   + planar faces, labelled as down directions in the body's current pose.
@@ -560,9 +569,9 @@ measure{doc,a,b?,plane?} (session query: distance, closest approach, angle and
 mass_properties{doc,entities?,material?,density_g_cm3?} (session query: per
   solid volume, surface_area, centroid, bbox and inertia about the centroid,
   plus the assembly roll-up (volume centroid, center_of_mass, mass and inertia
-  about the center of mass). Density comes from set_material, the material
-  preset, or density_g_cm3; without one, mass/inertia are omitted rather than
-  invented),
+  about the center of mass). Without entities hidden consumed boolean sources
+  are skipped. Density comes from set_material, the material preset, or
+  density_g_cm3; without one, mass/inertia are omitted rather than invented),
 clearance{doc,a,b,class?,material?,printer_tolerance_mm?,hole_shrink_mm?,
   tolerance?=1e-6} (session query: closest approach between two solids, contact
   and interference with overlap volume, and the free/sliding/snug/press table
@@ -576,17 +585,20 @@ diff_scene{doc,against?:doc_id,path?:".wcad"} (compare two revisions by
   references whose binding changed, and stable scene signatures. Use it to
   prove a rebuild did what you meant),
 export_stl{doc,path,entities?,config?} (binary STL, world space; a slicer-ready
-  file. Paths are as sent locally and relative to workspace_root in a hosted
-  workspace — a relative path such as "exports/part.stl" lands inside the
-  project; not part of the program, changes no state; sketches display-only
-  and skipped),
+  file. Without entities hidden consumed boolean sources and construction
+  sketches are skipped; name entities explicitly to include them. Paths are as
+  sent locally and relative to workspace_root in a hosted workspace — a
+  relative path such as "exports/part.stl" lands inside the project; not part
+  of the program, changes no state; sketches display-only and skipped),
 export_3mf{doc,path,entities?,config?} (3MF package, world space; one
-  named object per solid with its display color, millimeter unit; same path
+  named object per solid with its display color, millimeter unit; without
+  entities hidden consumed boolean sources are skipped; same path
   rules as export_stl; prefer it over STL when the build has several parts or
   colors; session command),
 export_dxf{doc,path,entities?,curves?: "elements"|"profiles"|"both"} (2D ASCII
   DXF R12; sketch-local (u,v) millimeters, NOT world XYZ. entities defaults to
-  every sketch; naming an extrude/revolve/sweep/loft solid exports its source
+  every visible sketch (hidden construction sketches are skipped); naming an
+  extrude/revolve/sweep/loft solid exports its source
   sketch's closed profile loops, so a part's footprint needs no sketch id.
   curves defaults to "elements"; "profiles" writes only the closed loops a
   cutter needs, "both" separates them onto a profile layer; session command),
@@ -599,13 +611,16 @@ export_step{doc,path,entities?,config?} (STEP ISO 10303-21 AP214, world space: a
   or non-manifold pieces become SHELL_BASED_SURFACE_MODEL surfaces. Returns
   entities/solids/surfaces/faces/bytes. Analytic cylinders/cones are NOT
   reconstructed, and STEP import is not supported — use STL/OBJ/3MF for
-  incoming meshes; config renders a named variant; session command),
-render_offscreen{doc,width?,height?,eye?,target?,up?,fov_deg?,ortho?,background?,path?}
+  incoming meshes; without entities hidden consumed boolean sources are
+  skipped; config renders a named variant; session command),
+render_offscreen{doc,width?,height?,eye?,target?,up?,fov_deg?,ortho?,background?,path?,include_hidden?}
   (headless PNG; prefer the wright_render tool, which returns the image inline.
-  `path` is optional; omit it for an inline-only render, or pass a path relative
-  to workspace_root (hosted) / as sent (local). wright_execute mirrors relative
-  saved paths into the local shell workspace (`local_saved_to`). ortho:true
-  gives a parallel projection for front/top/side views).
+  Hidden consumed boolean sources and construction sketches are skipped unless
+  include_hidden:true. `path` is optional; omit it for an inline-only render,
+  or pass a path relative to workspace_root (hosted) / as sent (local).
+  wright_execute mirrors relative saved paths into the local shell workspace
+  (`local_saved_to`). ortho:true gives a parallel projection for front/top/
+  side views).
 compare_render{doc,reference?,view?,views?,size?,regions?,tolerance?,min_iou?,volumetric?}
   (score a render against a PNG or STL/OBJ/3MF: silhouette IoU, aspect delta,
   pixel bbox, per-region mismatch, optional volume; views=[{view,reference?}]
@@ -624,7 +639,10 @@ outward normal, in-plane X) — no raw meshes. For booleans/imports the local
 mesh is recentered on its own bbox center (so local_bbox is centered near the
 origin) and that world center is stored in translation; world_bbox is the
 final axis-aligned box after the full transform. Part members also carry their
-owning `instance` id and `part` name (their name is `<instance>.<member>`)."""
+owning `instance` id and `part` name (their name is `<instance>.<member>`).
+Entities consumed as boolean operands (and construction sketches that only
+feed them) carry `hidden: true`; they stay in the scene for replay but are
+skipped by default in render, validate, measure, orientation and exports."""
 
 SCENE_BBOX_NOTE = (
     "world_bbox = axis-aligned box after translation/rotation_deg/scale; "
@@ -641,9 +659,10 @@ view of the whole scene), fov_deg? (default 40), path? to also save the PNG
 on the engine (relative to workspace_root when the engine reports one; a
 relative path is mirrored into the local shell workspace and reported as
 `local_saved_to`), local_path? to write an explicit host-side copy (relative to
-the shell cwd or WRIGHT_PREVIEW_DIR, or absolute; not sent to the engine), or
-omit both for an inline-only render. Headless software render, deterministic;
-changes no state."""
+the shell cwd or WRIGHT_PREVIEW_DIR, or absolute; not sent to the engine),
+include_hidden? to draw consumed boolean sources and construction sketches
+too (omitted by default), or omit path/local_path for an inline-only render.
+Headless software render, deterministic; changes no state."""
 
 HELP_DESCRIPTION = """Start here. Wright's quickstart and topic guides, with no
 document or engine call needed. Omit `topic` for the index. Topics: start,
@@ -709,6 +728,8 @@ TOOLS = [
                          "description": "Also save the PNG at this path on the engine: relative to workspace_root in a hosted workspace, as sent locally. A relative path is also mirrored into the local shell workspace and reported as local_saved_to. Omit for an inline-only render (preferred for temporary previews)."},
                 "local_path": {"type": "string",
                                "description": "Also write a host-side copy to this path (relative to the shell cwd or WRIGHT_PREVIEW_DIR, or absolute). Not sent to the engine; use this for local image scripts when the engine workspace is remote."},
+                "include_hidden": {"type": "boolean",
+                                   "description": "Draw consumed boolean operands and construction sketches too; hidden entities are skipped by default."},
             },
             "required": ["doc"],
         },
@@ -1142,6 +1163,8 @@ class McpServer:
                 "color": e["color"],
                 **stats,
             }
+            if e.get("hidden"):
+                entry["hidden"] = True
             # Sketches carry a compact solver + plane summary: enough to
             # verify where the drawing sits without shipping every line.
             sketch = e.get("sketch")

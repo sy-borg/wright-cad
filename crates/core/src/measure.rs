@@ -164,18 +164,28 @@ pub fn mass_properties(
         .map(|m| m.density_g_cm3)
         .or(density_g_cm3);
 
+    let hidden = d.hidden_entities();
     let ids: Vec<EntityId> = match entities {
         Some(ids) => {
             let set: BTreeSet<EntityId> = ids.iter().copied().collect();
             set.into_iter().collect()
         }
-        None => d.entities().keys().copied().collect(),
+        None => d
+            .entities()
+            .keys()
+            .filter(|id| !hidden.contains(id))
+            .copied()
+            .collect(),
     };
     if ids.is_empty() {
-        return Err(Error::Invalid(
-            "mass_properties has no solids to measure (hint: the document has no entities yet)"
-                .into(),
-        ));
+        let hint = if hidden.is_empty() {
+            "the document has no entities yet"
+        } else {
+            "only hidden boolean sources/construction sketches exist; pass entities=[...] to measure them"
+        };
+        return Err(Error::Invalid(format!(
+            "mass_properties has no visible solids to measure (hint: {hint})"
+        )));
     }
 
     let mut solids = Vec::with_capacity(ids.len());

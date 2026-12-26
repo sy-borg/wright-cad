@@ -70,6 +70,7 @@ fn point_segment_distance(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
 /// skipped (`Shape::Sketch`); a sketch never hides the solid behind it.
 pub fn pick(
     entities: &BTreeMap<EntityId, Entity>,
+    hidden: &std::collections::BTreeSet<EntityId>,
     ray: &Ray,
     tolerance: Option<f64>,
 ) -> Result<Option<PickHit>, Error> {
@@ -92,7 +93,10 @@ pub fn pick(
 
     let mut best: Option<(f64, EntityId, usize, Vec3)> = None;
     for (&id, entity) in entities {
-        if matches!(entity.shape, Shape::Sketch { .. }) || entity.mesh.indices.is_empty() {
+        if hidden.contains(&id)
+            || matches!(entity.shape, Shape::Sketch { .. })
+            || entity.mesh.indices.is_empty()
+        {
             continue;
         }
         let world = world_mesh(entity);

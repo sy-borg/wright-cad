@@ -308,6 +308,12 @@ impl Entity {
     }
 
     pub fn snapshot(&self) -> EntitySnapshot {
+        self.snapshot_with_hidden(false)
+    }
+
+    /// Snapshot with the derived `hidden` display flag set by the caller
+    /// (which can see the sibling entities that consume this one).
+    pub fn snapshot_with_hidden(&self, hidden: bool) -> EntitySnapshot {
         let transform = self.transform();
         EntitySnapshot {
             id: self.id,
@@ -327,6 +333,7 @@ impl Entity {
                 Shape::PartMember { part, .. } => Some(part.clone()),
                 _ => None,
             },
+            hidden,
             sketch: match &self.shape {
                 Shape::Sketch {
                     elements,
@@ -439,6 +446,55 @@ impl Document {
 
     pub(crate) fn entities_mut(&mut self) -> &mut BTreeMap<EntityId, Entity> {
         &mut self.state.entities
+    }
+
+    /// Derived display/selection state: entities consumed as operands of an
+    /// existing Boolean (including `fuse_mesh`), plus construction sketches
+    /// whose built solids are all consumed. Nothing is stored or saved; the
+    /// sources stay in the scene and replay normally.
+    pub(crate) fn hidden_entities(&self) -> BTreeSet<EntityId> {
+        let entities = &self.state.entities;
+        let mut hidden = BTreeSet::new();
+        for entity in entities.values() {
+            if let Shape::Boolean { entities: operands, .. } = &entity.shape {
+                for id in operands {
+                    if *id != entity.id && entities.contains_key(id) {
+                        hidden.insert(*id);
+                    }
+                }
+            }
+        }
+        // Hide a sketch only when it fed at least one solid and every such
+        // solid is consumed. A sketch with a visible builder stays visible.
+        let mut sketch_dependents: BTreeMap<EntityId, Vec<EntityId>> = BTreeMap::new();
+        for (id, entity) in entities {
+            match &entity.shape {
+                Shape::Extrude { sketch, .. }
+                | Shape::Thicken { sketch, .. }
+                | Shape::Revolve { sketch, .. }
+                | Shape::Sweep { sketch } => {
+                    sketch_dependents.entry(*sketch).or_default().push(*id);
+                },
+                Shape::Loft { sketches } => {
+                    for sketch in sketches {
+                        sketch_dependents.entry(*sketch).or_default().push(*id);
+                    }
+                },
+                _ => {},
+            }
+        }
+        for (sketch, dependents) in sketch_dependents {
+            let is_sketch = entities
+                .get(&sketch)
+                .is_some_and(|e| matches!(e.shape, Shape::Sketch { .. }));
+            if is_sketch
+                && !dependents.is_empty()
+                && dependents.iter().all(|id| hidden.contains(id))
+            {
+                hidden.insert(sketch);
+            }
+        }
+        hidden
     }
 
     pub(crate) fn parts(&self) -> &BTreeMap<String, assembly::Part> {

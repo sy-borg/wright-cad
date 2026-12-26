@@ -923,6 +923,9 @@ fn build_scene(entities: &[EntitySnapshot]) -> SceneData {
     let mut draws: Vec<DrawRange> = Vec::new();
 
     for e in entities {
+        if e.hidden {
+            continue;
+        }
         let vert_base = (verts.len() / 6) as u32;
         let index_base = idx.len() as u32;
         let instance_base = (inst.len() / 20) as u32;
@@ -1401,6 +1404,9 @@ fn build_overlay(
 
     if labels {
         for (i, entity) in entities.iter().enumerate() {
+            if entity.hidden {
+                continue;
+            }
             let b = entity.world_bbox;
             let center = [
                 ((b.min[0] + b.max[0]) * 0.5) as f32,
@@ -2176,6 +2182,7 @@ mod tests {
             sketch: None,
             instance: None,
             part: None,
+            hidden: false,
         }
     }
 
@@ -2314,6 +2321,7 @@ mod tests {
             sketch: None,
             instance: None,
             part: None,
+            hidden: false,
         }
     }
 

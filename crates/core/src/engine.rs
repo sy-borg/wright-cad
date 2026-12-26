@@ -817,9 +817,15 @@ impl Engine {
 
             Command::GetScene { doc } => {
                 let d = self.doc(*doc)?;
+                let hidden = d.hidden_entities();
                 Ok(CommandResult::Scene {
                     doc: *doc,
-                    entities: d.state.entities.values().map(|e| e.snapshot()).collect(),
+                    entities: d
+                        .state
+                        .entities
+                        .values()
+                        .map(|e| e.snapshot_with_hidden(hidden.contains(&e.id)))
+                        .collect(),
                 })
             },
 
@@ -898,7 +904,8 @@ impl Engine {
 
             Command::Pick { doc, ray, tolerance } => {
                 let d = self.doc(*doc)?;
-                let hit = pick::pick(&d.state.entities, ray, *tolerance)?;
+                let hidden = d.hidden_entities();
+                let hit = pick::pick(&d.state.entities, &hidden, ray, *tolerance)?;
                 Ok(CommandResult::Picked { doc: *doc, hit })
             },
 
@@ -1007,9 +1014,21 @@ impl Engine {
                     || min_feature_mm.is_some()
                     || bridge_angle_deg.is_some();
                 let d = self.doc(*doc)?;
-                let ids: Vec<EntityId> = match entities {
-                    Some(ids) => ids.clone(),
-                    None => d.state.entities.keys().copied().collect(),
+                let hidden = d.hidden_entities();
+                let (ids, skipped_hidden): (Vec<EntityId>, usize) = match entities {
+                    Some(ids) => (ids.clone(), 0),
+                    None => (
+                        d.state
+                            .entities
+                            .keys()
+                            .filter(|id| !hidden.contains(id))
+                            .copied()
+                            .collect(),
+                        hidden
+                            .iter()
+                            .filter(|id| d.state.entities.contains_key(id))
+                            .count(),
+                    ),
                 };
                 let mut solids = Vec::new();
                 let mut sketches = Vec::new();
@@ -1268,6 +1287,7 @@ impl Engine {
                     solids,
                     sketches,
                     totals,
+                    skipped_hidden,
                     warnings,
                     references,
                 })
@@ -1551,7 +1571,15 @@ impl Engine {
                 let d = self.doc_for_export(*doc, config)?;
                 let ids: Vec<EntityId> = match entities {
                     Some(ids) => ids.clone(),
-                    None => d.state.entities.keys().copied().collect(),
+                    None => {
+                        let hidden = d.hidden_entities();
+                        d.state
+                            .entities
+                            .keys()
+                            .filter(|id| !hidden.contains(id))
+                            .copied()
+                            .collect()
+                    },
                 };
                 // Sketches are drawings, not printable geometry — skip them.
                 let mut entries = Vec::new();
@@ -1586,7 +1614,15 @@ impl Engine {
                 let d = self.doc_for_export(*doc, config)?;
                 let ids: Vec<EntityId> = match entities {
                     Some(ids) => ids.clone(),
-                    None => d.state.entities.keys().copied().collect(),
+                    None => {
+                        let hidden = d.hidden_entities();
+                        d.state
+                            .entities
+                            .keys()
+                            .filter(|id| !hidden.contains(id))
+                            .copied()
+                            .collect()
+                    },
                 };
                 let mut parts = Vec::new();
                 for id in ids {
@@ -1657,7 +1693,15 @@ impl Engine {
                 let d = self.doc_for_export(*doc, config)?;
                 let ids: Vec<EntityId> = match entities {
                     Some(ids) => ids.clone(),
-                    None => d.state.entities.keys().copied().collect(),
+                    None => {
+                        let hidden = d.hidden_entities();
+                        d.state
+                            .entities
+                            .keys()
+                            .filter(|id| !hidden.contains(id))
+                            .copied()
+                            .collect()
+                    },
                 };
                 let mut parts = Vec::new();
                 for id in ids {
@@ -1791,13 +1835,18 @@ impl Engine {
                                 *self = backup;
                             }
                             let label = format!("`{}`", nested.tag());
+                            let applied = if *atomic {
+                                " (hint: atomic:true rolled every document change in this batch back)".to_string()
+                            } else if index > 0 {
+                                format!(
+                                    " ({} earlier command(s) in this non-atomic batch were kept; hint: use atomic:true to roll the whole batch back on failure)",
+                                    index
+                                )
+                            } else {
+                                " (hint: use atomic:true to roll the whole batch back on failure)".to_string()
+                            };
                             return Err(Error::Invalid(format!(
-                                "batch stopped at {label} (index {index}): {e}{}",
-                                if *atomic {
-                                    " (hint: atomic:true rolled every document change in this batch back)"
-                                } else {
-                                    " (hint: use atomic:true to roll the whole batch back on failure)"
-                                }
+                                "batch stopped at {label} (index {index}): {e}{applied}"
                             )));
                         },
                     }
@@ -1920,18 +1969,25 @@ impl Engine {
                 })
             },
 
-            Command::RenderOffscreen { doc, width, height, eye, target, up, fov_deg, ortho, background, path } => {
+            Command::RenderOffscreen { doc, width, height, eye, target, up, fov_deg, ortho, background, path, include_hidden } => {
                 let d = self.doc(*doc)?;
                 let (w, h) = (
                     width.unwrap_or(800).clamp(16, 4096),
                     height.unwrap_or(600).clamp(16, 4096),
                 );
                 let bg = background.unwrap_or([0.92, 0.93, 0.96, 1.0]);
+                let hidden = if *include_hidden {
+                    BTreeSet::new()
+                } else {
+                    d.hidden_entities()
+                };
 
                 let items: Vec<render::RenderItem<'_>> = d
-                    .state.entities
-                    .values()
-                    .map(|e| render::RenderItem { mesh: &e.mesh, model: e.transform(), color: e.color })
+                    .state
+                    .entities
+                    .iter()
+                    .filter(|(id, _)| !hidden.contains(id))
+                    .map(|(_, e)| render::RenderItem { mesh: &e.mesh, model: e.transform(), color: e.color })
                     .collect();
 
                 // Camera: explicit eye wins; otherwise auto-frame the
@@ -2050,10 +2106,13 @@ impl Engine {
                 volumetric,
             } => {
                 let d = self.doc(*doc)?;
+                let hidden = d.hidden_entities();
                 let items: Vec<render::RenderItem<'_>> = d
-                    .state.entities
-                    .values()
-                    .map(|e| render::RenderItem {
+                    .state
+                    .entities
+                    .iter()
+                    .filter(|(id, _)| !hidden.contains(id))
+                    .map(|(_, e)| render::RenderItem {
                         mesh: &e.mesh,
                         model: e.transform(),
                         color: e.color,

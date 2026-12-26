@@ -840,6 +840,7 @@ fn render_offscreen_produces_valid_deterministic_png() {
             ortho: None,
             background: None,
             path,
+            include_hidden: false,
         }).unwrap() {
             CommandResult::Rendered { width, height, png_base64, path, .. } => (width, height, png_base64, path),
             r => panic!("unexpected result {r:?}"),
@@ -873,6 +874,7 @@ fn render_offscreen_empty_scene_is_fine() {
     match e.execute(Command::RenderOffscreen {
         doc: 1, width: None, height: None, eye: None, target: None,
         up: None, fov_deg: None, ortho: None, background: None, path: None,
+        include_hidden: false,
     }).unwrap() {
         CommandResult::Rendered { width, height, .. } => {
             assert_eq!((width, height), (800, 600));
@@ -901,6 +903,7 @@ fn render_reference(e: &mut Engine, doc: DocId, view: &str, path: &Path) {
         ortho: Some(true),
         background: None,
         path: Some(path.to_string_lossy().into_owned()),
+        include_hidden: false,
     })
     .unwrap();
 }
@@ -1187,6 +1190,7 @@ fn compare_render_rejects_blank_references_and_bad_views() {
         ortho: Some(true),
         background: None,
         path: Some(empty.to_string_lossy().into_owned()),
+        include_hidden: false,
     }) {
         Ok(_) => {},
         Err(_) => panic!("render failed"),
@@ -1206,6 +1210,7 @@ fn compare_render_rejects_blank_references_and_bad_views() {
         ortho: Some(true),
         background: None,
         path: Some(blank.to_string_lossy().into_owned()),
+        include_hidden: false,
     })
     .unwrap();
     let err = e
@@ -2655,10 +2660,274 @@ fn revolve_rejects_a_profile_crossing_the_axis() {
 fn deleting_a_sketch_cascades_to_its_solids() {
     let mut e = engine();
     let (s, _) = rect_sketch(&mut e, 10.0, 10.0);
-    extrude(&mut e, s, num(2.0));
-    e.execute(Command::Delete { doc: 1, entity: s }).unwrap();
+    let (solid, _, _) = extrude(&mut e, s, num(2.0));
+    match e.execute(Command::Delete { doc: 1, entity: s }).unwrap() {
+        CommandResult::Deleted { entity, cascaded, .. } => {
+            assert_eq!(entity, s);
+            assert_eq!(cascaded, vec![solid], "the solid created from the sketch cascades");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
     match e.execute(Command::GetScene { doc: 1 }).unwrap() {
         CommandResult::Scene { entities, .. } => assert!(entities.is_empty(), "solid should cascade"),
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
+fn delete_reports_transitive_cascades_but_keeps_boolean_results() {
+    let mut e = engine();
+    let (s, _) = rect_sketch(&mut e, 10.0, 10.0);
+    let (solid, _, _) = extrude(&mut e, s, num(2.0));
+    let copy = match e
+        .execute(Command::LinearPattern {
+            doc: 1,
+            entities: vec![solid],
+            direction: [num(1.0), num(0.0), num(0.0)],
+            spacing: num(20.0),
+            count: num(2.0),
+            name: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntitiesCreated { entities, .. } => entities[0],
+        r => panic!("unexpected result {r:?}"),
+    };
+    // Deleting the sketch removes the extrude and transitively its copy.
+    match e.execute(Command::Delete { doc: 1, entity: s }).unwrap() {
+        CommandResult::Deleted { cascaded, .. } => {
+            assert_eq!(cascaded, vec![solid, copy]);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // A boolean source is consumed, not a dependent: deleting it leaves the
+    // boolean result in place and does not report a cascade.
+    let mut e = engine();
+    let a = add_box(&mut e, [0.0; 3], [10.0; 3]);
+    let b = add_box(&mut e, [5.0, 0.0, 0.0], [10.0; 3]);
+    let union = match e
+        .execute(Command::Boolean {
+            doc: 1,
+            op: BooleanOp::Union,
+            entities: vec![a, b],
+            name: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    match e.execute(Command::Delete { doc: 1, entity: a }).unwrap() {
+        CommandResult::Deleted { cascaded, .. } => assert!(cascaded.is_empty()),
+        r => panic!("unexpected result {r:?}"),
+    }
+    let ids = entity_ids(&mut e);
+    assert!(ids.contains(&union), "boolean result must survive deleting its source");
+}
+
+#[test]
+fn consumed_boolean_sources_are_hidden_from_queries_and_exports() {
+    let mut e = engine();
+    let a = add_box(&mut e, [0.0; 3], [10.0; 3]);
+    let b = add_box(&mut e, [5.0, 0.0, 0.0], [10.0; 3]);
+    let (union, union_tris) = match e
+        .execute(Command::Boolean {
+            doc: 1,
+            op: BooleanOp::Union,
+            entities: vec![a, b],
+            name: Some("fused".into()),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, mesh, .. } => (entity, mesh.indices.len() / 3),
+        r => panic!("unexpected result {r:?}"),
+    };
+
+    // get_scene still lists everything, flagging consumed sources.
+    match e.execute(Command::GetScene { doc: 1 }).unwrap() {
+        CommandResult::Scene { entities, .. } => {
+            for entity in &entities {
+                let expected_hidden = entity.id != union;
+                assert_eq!(entity.hidden, expected_hidden, "entity {} hidden flag", entity.id);
+            }
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // Whole-document validation focuses on the finished solid.
+    match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: None,
+            min_wall_mm: None,
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { solids, sketches, skipped_hidden, .. } => {
+            assert_eq!(solids.len(), 1);
+            assert_eq!(solids[0].entity, union);
+            assert!(sketches.is_empty());
+            assert_eq!(skipped_hidden, 2);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    // Explicit entities still validate hidden sources.
+    match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: Some(vec![a]),
+            min_wall_mm: None,
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { solids, skipped_hidden, .. } => {
+            assert_eq!(solids.len(), 1);
+            assert_eq!(solids[0].entity, a);
+            assert_eq!(skipped_hidden, 0);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // Default STL export writes only the finished solid.
+    let (path, path_s) = temp_file("wright_hidden_sources.stl");
+    match e
+        .execute(Command::ExportStl {
+            doc: 1,
+            path: path_s,
+            entities: None,
+            config: None,
+        })
+        .unwrap()
+    {
+        CommandResult::StlExported { tris, .. } => {
+            assert_eq!(tris, union_tris, "default export must skip hidden sources");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    let _ = std::fs::remove_file(&path);
+
+    // Default mass properties measures only the visible result.
+    match e
+        .execute(Command::MassProperties {
+            doc: 1,
+            entities: None,
+            material: None,
+            density_g_cm3: None,
+        })
+        .unwrap()
+    {
+        CommandResult::MassPropertiesMeasured(report) => {
+            assert_eq!(report.solids.len(), 1);
+            assert_eq!(report.solids[0].entity, union);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // Rendering skips hidden sources by default; include_hidden shows them,
+    // and deleting them leaves the default render bit-identical.
+    let render = |e: &mut Engine, include_hidden: bool| -> String {
+        match e
+            .execute(Command::RenderOffscreen {
+                doc: 1,
+                width: Some(120),
+                height: Some(90),
+                eye: None,
+                target: None,
+                up: None,
+                fov_deg: None,
+                ortho: None,
+                background: None,
+                path: None,
+                include_hidden,
+            })
+            .unwrap()
+        {
+            CommandResult::Rendered { png_base64, .. } => png_base64,
+            r => panic!("unexpected result {r:?}"),
+        }
+    };
+    let default_png = render(&mut e, false);
+    let all_png = render(&mut e, true);
+    assert_ne!(default_png, all_png, "include_hidden must show the operands");
+    e.execute(Command::Delete { doc: 1, entity: a }).unwrap();
+    e.execute(Command::Delete { doc: 1, entity: b }).unwrap();
+    assert_eq!(render(&mut e, false), default_png);
+
+    // Deleting the boolean unhides its sources; hidden is derived, not stored.
+    let mut e = engine();
+    let a = add_box(&mut e, [0.0; 3], [10.0; 3]);
+    let b = add_box(&mut e, [5.0, 0.0, 0.0], [10.0; 3]);
+    let union = match e
+        .execute(Command::Boolean {
+            doc: 1,
+            op: BooleanOp::Union,
+            entities: vec![a, b],
+            name: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    e.execute(Command::Delete { doc: 1, entity: union }).unwrap();
+    assert!(!entity_snapshot(&mut e, a).hidden);
+    assert!(!entity_snapshot(&mut e, b).hidden);
+}
+
+#[test]
+fn construction_sketches_behind_consumed_solids_are_hidden() {
+    let mut e = engine();
+    let (s, _) = rect_sketch(&mut e, 20.0, 20.0);
+    let (solid, _, _) = extrude(&mut e, s, num(5.0));
+    let cutter = add_box(&mut e, [0.0, 0.0, 2.5], [10.0, 10.0, 10.0]);
+    let result = match e
+        .execute(Command::Boolean {
+            doc: 1,
+            op: BooleanOp::Difference,
+            entities: vec![solid, cutter],
+            name: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    assert!(entity_snapshot(&mut e, s).hidden, "construction sketch hides with its solid");
+    assert!(entity_snapshot(&mut e, solid).hidden);
+    assert!(entity_snapshot(&mut e, cutter).hidden);
+    assert!(!entity_snapshot(&mut e, result).hidden);
+    match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: None,
+            min_wall_mm: None,
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { solids, sketches, skipped_hidden, .. } => {
+            assert_eq!(solids.len(), 1);
+            assert_eq!(solids[0].entity, result);
+            assert!(sketches.is_empty());
+            assert_eq!(skipped_hidden, 3);
+        },
         r => panic!("unexpected result {r:?}"),
     }
 }
@@ -8438,26 +8707,28 @@ fn atomic_batch_rolls_back_every_command() {
     assert!(entity_ids(&mut e).is_empty());
 
     // Non-atomic stops on the error but keeps what already ran.
-    e.execute(Command::Batch {
-        commands: vec![
-            Command::AddBox {
-                doc: 1,
-                name: "ok".into(),
-                center: [num(0.0), num(0.0), num(0.0)],
-                size: vec3(5.0),
-                color: None,
-            },
-            Command::AddBox {
-                doc: 1,
-                name: "bad".into(),
-                center: [num(60.0), num(0.0), num(0.0)],
-                size: vec3(0.0),
-                color: None,
-            },
-        ],
-        atomic: false,
-    })
-    .unwrap_err();
+    let err = e
+        .execute(Command::Batch {
+            commands: vec![
+                Command::AddBox {
+                    doc: 1,
+                    name: "ok".into(),
+                    center: [num(0.0), num(0.0), num(0.0)],
+                    size: vec3(5.0),
+                    color: None,
+                },
+                Command::AddBox {
+                    doc: 1,
+                    name: "bad".into(),
+                    center: [num(60.0), num(0.0), num(0.0)],
+                    size: vec3(0.0),
+                    color: None,
+                },
+            ],
+            atomic: false,
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("earlier command(s)"), "{err}");
     assert_eq!(program_of(&mut e).0.len(), 1);
     assert_eq!(entity_ids(&mut e), vec![1]);
 }

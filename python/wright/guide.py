@@ -163,7 +163,7 @@ The 90% path
 1. create_document{name, doc?}       (doc is an explicit unused id >= 1)
 2. add primitives or sketch -> extrude, with expression dimensions
 3. set_parameter{doc,name,value}     to turn a knob; geometry rebuilds
-4. boolean{doc,op,entities}          to fuse/cut solids (sources are kept)
+4. boolean{doc,op,entities}          to fuse/cut solids (sources kept, auto-hidden)
 5. wright_scene{doc}                 to check ids, placement and bboxes
 6. wright_render{doc}                to SEE the result
 7. validate{doc}                     to prove watertight/printable
@@ -220,11 +220,16 @@ Primitives (world-space placement, all sizes in mm):
 Every numeric field accepts an expression over parameters: "wall*2", "pi/4".
 
 Combine: boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],
-name?,color?}. It creates a NEW entity; the sources are kept, so delete them
-when you only want the fused result. For difference the first entity is the
+name?,color?}. It creates a NEW entity; sources are kept for replay but
+automatically hidden once consumed (along with sketches that only feed them).
+get_scene reports hidden:true; validate, render, measure, orientation and
+default exports skip hidden entities, while render_offscreen include_hidden
+or explicit entities includes them. For difference the first entity is the
 base. A boolean result is swept for self-intersections immediately; warnings
 name the input whose bbox contains the first crossing point and its last
-in-place feature (for example a chamfer/fillet distance).
+in-place feature (for example a chamfer/fillet distance). delete removes
+dependents transitively and reports their ids in `cascaded`; boolean results
+are not cascaded when a source is deleted.
 
 Place and adjust: transform{doc,entity,translation?,rotation_deg?,scale?,
 compose?}. By default this SETS the pose: each field you pass replaces that
@@ -338,7 +343,9 @@ PRINTABILITY AND DELIVERY
 =========================
 Trust first: validate{doc,entities?,min_wall_mm?} checks watertight, open and
 non-manifold edges, degenerate triangles, self-intersections, signed volume,
-bbox and thinnest wall. A Boolean solid's self-intersection warning names the
+bbox and thinnest wall. Without entities it skips hidden consumed boolean
+sources/construction sketches (reported as skipped_hidden); naming entities
+checks them explicitly. A Boolean solid's self-intersection warning names the
 suspect operand (world-bbox containment) and its last in-place feature.
 Thin-wall, minimum-feature and overhang warnings name the nearest leaf source
 surface (entity, defining step and sketch). Add print parameters to get a
@@ -366,7 +373,8 @@ Preflight actions:
 Deliver: export_stl{doc,path,entities?,config?} (binary, world space),
 export_3mf{doc,path,entities?,config?} (one named, colored object per solid;
 prefer it for multi-part/colored builds), export_step{doc,path} (faceted B-rep
-for other CAD), export_drawing{doc,path,format?,views?,dimensions?,balloons?,
+for other CAD; STL/3MF/STEP default to visible solids and skip hidden consumed
+boolean sources and construction sketches), export_drawing{doc,path,format?,views?,dimensions?,balloons?,
 bom?,title?,revisions?,sheets?} (engineering sheet: SVG/DXF/PDF, orthographic,
 section, detail and auxiliary views). Paths are on the server: absolute locally,
 relative to `workspace_root` in a hosted workspace (which rejects absolute
@@ -455,7 +463,8 @@ Do not read dimensions off a render; ask.
     angles and (with plane) cross-section area/perimeter/loops/centroid.
   mass_properties{doc,entities?,material?,density_g_cm3?}
     volume, surface area, centroid, bbox, inertia per solid + assembly roll-up;
-    mass comes from set_material / a preset / explicit density.
+    mass comes from set_material / a preset / explicit density. Without
+    entities, hidden consumed boolean sources are skipped.
   clearance{doc,a,b,class?,material?,printer_tolerance_mm?,hole_shrink_mm?}
     closest approach, contact/interference volume, and the free/sliding/snug/
     press table with required vs measured radial clearance.
@@ -504,8 +513,10 @@ rebuild it as a parametric sketch instead of only booleaning onto it.
 RENDER = """\
 SEE AND VERIFY
 ==============
-wright_render{doc,width?,height?,eye?,target?,up?,fov_deg?,path?,local_path?}
-returns a PNG inline; omit eye for an auto-framed 3/4 view. `path` is optional:
+wright_render{doc,width?,height?,eye?,target?,up?,fov_deg?,path?,local_path?,include_hidden?}
+returns a PNG inline; omit eye for an auto-framed 3/4 view. Hidden consumed
+boolean sources and construction sketches are skipped unless
+include_hidden:true. `path` is optional:
 omit it for temporary previews — the PNG is returned inline without writing a
 file. In a hosted workspace engine paths are relative to `workspace_root`
 (reported in tool results and `initialize`), never the shell cwd; absolute

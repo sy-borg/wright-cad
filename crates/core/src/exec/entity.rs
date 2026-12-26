@@ -1,5 +1,7 @@
 //! `entity` modeling commands.
 
+use std::collections::BTreeSet;
+
 use crate::{
     Document, Entity, Error, Result, Shape, ensure_solid, mat4, print, world_bbox,
 };
@@ -127,32 +129,49 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
         },
 
         Command::Delete { doc, entity } => {
-            if d.state.entities.remove(entity).is_none() {
+            if !d.state.entities.contains_key(entity) {
                 return Err(Error::UnknownEntity { doc: *doc, entity: *entity });
             }
-            d.state.materials.remove(entity);
             // Deleting a sketch also removes the solids built from it, and
-            // deleting a solid removes its pattern/mirror copies — otherwise
-            // replay would hit a dangling reference.
-            let dependents: Vec<EntityId> = d
-                .state.entities
-                .iter()
-                .filter(|(_, e)| match &e.shape {
-                    Shape::Extrude { sketch, .. }
-                    | Shape::Thicken { sketch, .. }
-                    | Shape::Revolve { sketch, .. }
-                    | Shape::Sweep { sketch } => *sketch == *entity,
-                    Shape::Loft { sketches } => sketches.contains(entity),
-                    Shape::Copy { source, .. } => source == entity,
-                    _ => false,
-                })
-                .map(|(id, _)| *id)
-                .collect();
-            for id in dependents {
-                d.state.entities.remove(&id);
-                d.state.materials.remove(&id);
+            // deleting a solid removes its pattern/mirror copies (and
+            // anything downstream of those) — otherwise replay would hit a
+            // dangling reference. Boolean results are intentionally not
+            // cascaded: they keep their baked mesh and replay from operands
+            // created before the delete step.
+            let mut to_remove: BTreeSet<EntityId> = BTreeSet::from([*entity]);
+            loop {
+                let mut grew = false;
+                for (id, e) in &d.state.entities {
+                    if to_remove.contains(id) {
+                        continue;
+                    }
+                    let depends = match &e.shape {
+                        Shape::Extrude { sketch, .. }
+                        | Shape::Thicken { sketch, .. }
+                        | Shape::Revolve { sketch, .. }
+                        | Shape::Sweep { sketch } => to_remove.contains(sketch),
+                        Shape::Loft { sketches } => {
+                            sketches.iter().any(|sketch| to_remove.contains(sketch))
+                        },
+                        Shape::Copy { source, .. } => to_remove.contains(source),
+                        _ => false,
+                    };
+                    if depends {
+                        to_remove.insert(*id);
+                        grew = true;
+                    }
+                }
+                if !grew {
+                    break;
+                }
             }
-            Ok(CommandResult::Deleted { doc: *doc, entity: *entity })
+            for id in &to_remove {
+                d.state.entities.remove(id);
+                d.state.materials.remove(id);
+            }
+            let cascaded: Vec<EntityId> =
+                to_remove.into_iter().filter(|id| id != entity).collect();
+            Ok(CommandResult::Deleted { doc: *doc, entity: *entity, cascaded })
         },
 
         _ => unreachable!("command is not handled by this exec family"),

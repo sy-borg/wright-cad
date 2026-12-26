@@ -248,9 +248,13 @@ fn build_topo(positions: &[Vec3], indices: &[u32]) -> Topo {
 }
 
 fn collect_items(d: &Document) -> Result<Vec<WorldItem>> {
+    let hidden = d.hidden_entities();
     let mut out = Vec::new();
     for e in d.entities().values() {
-        if matches!(e.shape, crate::Shape::Sketch { .. }) || e.mesh.positions.is_empty() {
+        if hidden.contains(&e.id)
+            || matches!(e.shape, crate::Shape::Sketch { .. })
+            || e.mesh.positions.is_empty()
+        {
             continue;
         }
         let model: Mat4 = e.transform();

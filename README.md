@@ -159,11 +159,23 @@ returned by `suggest_orientation` is absolute and replaces the current pose
 (apply it with a plain `transform`, not `compose:true`).
 
 `boolean{doc,op,entities}` creates a new entity from world-space operands and
-sweeps the result for self-intersections immediately. A crossing adds a
-`warnings` entry with the first intersection point and names the input whose
-world bounding box contains it (plus that input's last in-place feature, such
-as a chamfer or fillet), so a later union cannot silently hide a fragile
-operand. `validate` repeats the same attribution for Boolean entities.
+sweeps the result for self-intersections immediately. Sources stay in the scene
+and program for parametric replay, but are automatically **hidden** once
+consumed (a construction sketch that only feeds consumed solids hides too):
+`get_scene` marks them `hidden:true`, while `validate`, `render_offscreen`,
+`compare_render`, `pick`, `mass_properties`, `suggest_orientation`/`arrange`,
+drawings and default STL/3MF/STEP/DXF/SVG exports skip them. Explicit
+`entities` always includes a hidden entity, and `render_offscreen` accepts
+`include_hidden:true` to draw the scaffolding. Hidden state is derived, never
+stored, so replay and `.wcad` bytes are unchanged; deleting the Boolean result
+unhides its sources. `delete` cascades transitively through rebuild references
+(sketch → solid → pattern copy) and returns the removed dependent ids in
+`cascaded`; Boolean results keep their baked mesh and are not cascaded when a
+consumed source is deleted. A crossing adds a `warnings` entry with the first
+intersection point and names the input whose world bounding box contains it
+(plus that input's last in-place feature, such as a chamfer or fillet), so a
+later union cannot silently hide a fragile operand. `validate` repeats the same
+attribution for Boolean entities.
 
 `fillet{entity,radius,radius_end?,extent?,edges?,dry_run?}` and
 `chamfer{entity,distance,distance2?,edges?,dry_run?}` reshape a
@@ -311,7 +323,8 @@ profile. Both are session commands, never program entries, and byte-identical
 for identical drawings.
 
 `export_step{doc,path,entities?}` writes the selected solids (default: every
-solid) as STEP ISO 10303-21 AP214 (`AUTOMOTIVE_DESIGN`) in world space. wright
+visible solid; hidden consumed boolean sources are skipped) as STEP ISO
+10303-21 AP214 (`AUTOMOTIVE_DESIGN`) in world space. wright
 is a tessellation kernel, so it writes a **faceted B-rep**: every triangle is a
 planar `FACE_SURFACE` over welded `POLY_LOOP`s, and each connected,
 edge-manifold, consistently wound piece becomes a `FACETED_BREP` in a
@@ -330,9 +343,10 @@ results are recentered on their own bounding-box center: the local mesh is
 shifted to the origin (so its local bbox is centered near `[0,0,0]`) and the
 world center is stored in `translation`. `get_scene` reports the local mesh
 plus a world-space `world_bbox` per entity (the final axis-aligned box after
-translation, rotation and scale); `wright_scene` adds a `bbox_note` stating
-the same relationship. A placed part member also carries its owning
-`instance` id and `part` name.
+translation, rotation and scale); it also carries the derived `hidden` flag for
+consumed boolean operands and construction sketches. `wright_scene` adds a
+`bbox_note` stating the same relationship. A placed part member also carries
+its owning `instance` id and `part` name.
 
 ## The program is the function; the script is the source of truth
 
@@ -514,7 +528,8 @@ too, and the replay stays valid.
 `batch{commands,atomic:true}` runs several bus commands as one unit. A failure
 rolls every document, parameter, program and undo-history change back; files
 already written are not retracted. Without `atomic` the successful prefix
-stays, which is useful when a long import batch should keep what it got.
+stays, which is useful when a long import batch should keep what it got, and
+the error says how many earlier commands were kept and points at `atomic:true`.
 
 ```python
 # Insert a feature, preview the id shift, then commit it.
@@ -911,8 +926,10 @@ minute and hour hands keep a 12:1 display ratio. It ships with the
 ## Trust: prove the rebuild and see what changed
 
 Regeneration is only a substitute for feature editing if the agent can prove the
-rebuilt part is right. `validate` checks every solid and sketch; `ok` is the
-short answer, and per-entity reports say why — watertight and non-manifold edge
+rebuilt part is right. `validate` checks every visible solid and sketch (hidden
+boolean sources and construction sketches are skipped and counted in
+`skipped_hidden`; pass `entities` to check them explicitly); `ok` is the short
+answer, and per-entity reports say why — watertight and non-manifold edge
 counts, degenerate triangles, self-intersections, signed world volume, world
 bbox, and an approximate thinnest wall (with optional `min_wall_mm`). A solid
 passes when it is watertight (every welded edge has exactly two triangles),

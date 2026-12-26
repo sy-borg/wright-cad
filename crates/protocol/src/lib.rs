@@ -505,8 +505,10 @@ pub enum Command {
     /// Boolean set operation over existing entities, evaluated in
     /// **world space** (each operand's transform is applied first). The
     /// result becomes a new entity, placed at the center of its bounding
-    /// box with identity rotation/scale. Sources are kept — delete them
-    /// explicitly if you only want the fused result.
+    /// box with identity rotation/scale. Sources are kept for replay but
+    /// derived-hidden once consumed (along with sketches that only feed
+    /// consumed solids): render, validate, pick, orientation, measurement and
+    /// default exports skip them unless named explicitly.
     Boolean {
         doc: DocId,
         /// `union`, `difference` or `intersection`.
@@ -532,7 +534,7 @@ pub enum Command {
     /// the operation retriangulates and can change a design that merely looks
     /// like overlapping parts. The result becomes a new entity, placed at the
     /// center of its bounding box with identity rotation/scale; sources are
-    /// kept, exactly like [`Command::Boolean`].
+    /// kept and auto-hidden, exactly like [`Command::Boolean`].
     FuseMesh {
         doc: DocId,
         /// Source entities to rebuild together, in order.
@@ -1043,8 +1045,8 @@ pub enum Command {
     /// Cast a world-space ray at the document's solids and report what it
     /// hits, with a ready-made geometric selector for the face and (when
     /// the hit is near one) the closest sharp edge. A session command: it
-    /// changes no state and is not part of the program. Sketches are
-    /// display-only and are skipped, so a sketch ribbon never blocks a
+    /// changes no state and is not part of the program. Sketches and hidden
+    /// consumed boolean sources are skipped, so scaffolding never blocks a
     /// pick.
     Pick {
         doc: DocId,
@@ -1058,8 +1060,9 @@ pub enum Command {
     },
 
     /// Write a binary STL of the selected entities' **world-space**
-    /// geometry (default: every entity in the document). A session
-    /// command, not part of the program — exporting changes no state.
+    /// geometry (default: every visible solid; hidden consumed boolean
+    /// sources and construction sketches are skipped). A session command,
+    /// not part of the program — exporting changes no state.
     ExportStl {
         doc: DocId,
         /// Filesystem path the *server* writes to; absolute paths avoid
@@ -1073,10 +1076,11 @@ pub enum Command {
     },
 
     /// Write a 3MF package of the selected entities' **world-space**
-    /// geometry (default: every entity in the document). Unlike STL, the
-    /// build is multi-object and keeps per-object names and colors, with
-    /// the model's unit set to millimeters. A session command, not part of
-    /// the program — exporting changes no state.
+    /// geometry (default: every visible solid; hidden consumed boolean
+    /// sources are skipped). Unlike STL, the build is multi-object and keeps
+    /// per-object names and colors, with the model's unit set to millimeters.
+    /// A session command, not part of the program — exporting changes no
+    /// state.
     #[serde(rename = "export_3mf")]
     Export3mf {
         doc: DocId,
@@ -1128,8 +1132,9 @@ pub enum Command {
     },
 
     /// Write a STEP (ISO 10303-21, AP214 `AUTOMOTIVE_DESIGN`) file of the
-    /// selected entities' **world-space** geometry (default: every solid in
-    /// the document). wright is a tessellation kernel, so the file is an
+    /// selected entities' **world-space** geometry (default: every visible
+    /// solid; hidden consumed boolean sources are skipped). wright is a
+    /// tessellation kernel, so the file is an
     /// explicit **faceted B-rep**: one planar `FACE_SURFACE` per triangle,
     /// welded `CARTESIAN_POINT`s shared between neighbours, and one
     /// `FACETED_BREP` per closed edge-manifold piece. Open or non-manifold
@@ -1275,7 +1280,10 @@ pub enum Command {
     /// bed-aligned.
     Validate {
         doc: DocId,
-        /// Restrict the check to these entities. Omit for the whole scene.
+        /// Restrict the check to these entities. Omit for the visible scene:
+        /// hidden consumed boolean sources and construction sketches are
+        /// skipped and counted in `skipped_hidden`; naming an entity checks it
+        /// even when hidden.
         #[serde(default)]
         entities: Option<Vec<EntityId>>,
         /// Flag solids whose estimated thinnest wall is below this value
@@ -1302,7 +1310,8 @@ pub enum Command {
         bridge_angle_deg: Option<f64>,
     },
 
-    /// Score stable build orientations for one or more solids. Candidate
+    /// Score stable build orientations for one or more solids (default:
+    /// visible solids; hidden consumed boolean sources are skipped). Candidate
     /// down directions are the six machine axes plus each solid's planar
     /// faces (named in the entity's current pose, before applying the
     /// candidate); every candidate is rotated so that direction lies on the
@@ -1333,8 +1342,9 @@ pub enum Command {
         limit: Option<usize>,
     },
 
-    /// Lay selected solids out on a build plate. Each solid is translated so
-    /// its lowest point is z=0 and its world AABB is packed into rows with
+    /// Lay selected solids out on a build plate (default: visible solids;
+    /// hidden consumed boolean sources are skipped). Each solid is translated
+    /// so its lowest point is z=0 and its world AABB is packed into rows with
     /// `spacing_mm` between neighbors; the whole arrangement is centered on
     /// the bed. The moves are recorded as ordinary `transform` program steps,
     /// so they replay and undo as one action. It adds no `arrange` step of
@@ -1405,10 +1415,11 @@ pub enum Command {
     },
 
     /// Surface area, volume, centroid and inertia (M24) for selected solids
-    /// and their assembly roll-up. Mass and inertia need a density: the
-    /// document's `set_material` assignment, a `material` override for this
-    /// report, or an explicit `density_g_cm3`. A session command: it changes
-    /// no state and is not part of the program.
+    /// and their assembly roll-up (default: every visible solid; hidden
+    /// consumed boolean sources are skipped). Mass and inertia need a density:
+    /// the document's `set_material` assignment, a `material` override for
+    /// this report, or an explicit `density_g_cm3`. A session command: it
+    /// changes no state and is not part of the program.
     MassProperties {
         doc: DocId,
         /// Solids to measure. Omit for every solid in the document.
@@ -1502,6 +1513,11 @@ pub enum Command {
         background: Option<Rgba>,
         #[serde(default)]
         path: Option<String>,
+        /// Draw consumed boolean sources and construction sketches too.
+        /// Hidden entities are skipped by default so the render shows the
+        /// finished solids without deleting the operands.
+        #[serde(default, skip_serializing_if = "is_false")]
+        include_hidden: bool,
     },
 
     /// Bind a reference-image scale to this document (M25). Give either two
@@ -4806,7 +4822,15 @@ pub enum CommandResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<EntityPose>,
     },
-    Deleted { doc: DocId, entity: EntityId },
+    Deleted {
+        doc: DocId,
+        entity: EntityId,
+        /// Dependent entities removed with it (for example solids built from
+        /// a deleted sketch, or pattern copies of a deleted source), sorted
+        /// by id. Empty when the delete removed only `entity`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cascaded: Vec<EntityId>,
+    },
     ParameterSet {
         doc: DocId,
         name: String,
@@ -4914,6 +4938,10 @@ pub enum CommandResult {
         solids: Vec<SolidValidation>,
         sketches: Vec<SketchValidation>,
         totals: ValidationTotals,
+        /// Consumed boolean operands and construction sketches omitted from
+        /// an implicit whole-document check. Zero when `entities` was given.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        skipped_hidden: usize,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
         /// Stored selectors re-resolved against the current geometry.
@@ -5796,6 +5824,10 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// One constraint as stored in the sketch (value already resolved).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SketchConstraint {
@@ -5912,6 +5944,13 @@ pub struct EntitySnapshot {
     /// For a part member: the part name it was replayed from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// Derived display state: true when this entity is a consumed operand of
+    /// an existing Boolean (or a sketch that only feeds consumed solids).
+    /// Hidden entities stay in the document and replay; render, validate,
+    /// pick, orientation, measurement and default exports skip them unless
+    /// they are named explicitly (or `include_hidden` is set).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 #[cfg(test)]

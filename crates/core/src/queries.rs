@@ -331,12 +331,17 @@ pub(crate) fn selected_solids(
 ) -> Result<Vec<EntityId>> {
     let ids: Vec<EntityId> = match entities {
         Some(ids) => ids.to_vec(),
-        None => d
-            .state.entities
-            .iter()
-            .filter(|(_, e)| !matches!(e.shape, Shape::Sketch { .. }))
-            .map(|(id, _)| *id)
-            .collect(),
+        None => {
+            let hidden = d.hidden_entities();
+            d.state
+                .entities
+                .iter()
+                .filter(|(id, e)| {
+                    !matches!(e.shape, Shape::Sketch { .. }) && !hidden.contains(id)
+                })
+                .map(|(id, _)| *id)
+                .collect()
+        },
     };
     for id in &ids {
         let e = d

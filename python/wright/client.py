@@ -1281,8 +1281,11 @@ class Wright:
     ) -> dict[str, Any]:
         """Union/difference/intersection of world-space solids → new entity.
 
-        Sources are kept; delete them if you only want the fused result.
-        For ``difference`` the first id is the base.
+        Sources are kept for replay but automatically marked ``hidden`` once
+        consumed (a construction sketch behind a consumed solid hides too), so
+        validate/render/measure/orientation/default exports see the finished
+        solid without deleting anything. For ``difference`` the first id is the
+        base.
 
         The result is swept for self-intersections immediately. If any cross,
         the result carries a ``warnings`` entry naming the input whose world
@@ -1310,9 +1313,10 @@ class Wright:
         inside-out shells become solid and correctly wound cavities stay
         empty. It retriangulates, so import never does it automatically.
 
-        Creates a new entity (sources are kept) and reports ``shells_before``,
-        ``shells`` and ``single_shell``. Open input is rejected; run
-        :meth:`repair_mesh` first to fill holes.
+        Creates a new entity (sources are kept, and hidden like ``boolean``
+        operands) and reports ``shells_before``, ``shells`` and
+        ``single_shell``. Open input is rejected; run :meth:`repair_mesh` first
+        to fill holes.
         """
         return self._request(
             "fuse_mesh", doc=doc, entities=entities, name=name, color=color
@@ -1454,6 +1458,13 @@ class Wright:
         return self._request("list_materials")["materials"]
 
     def delete(self, doc: int, entity: int) -> dict[str, Any]:
+        """Delete an entity (a modeling step).
+
+        Dependent entities cascade transitively (solids built from a deleted
+        sketch, pattern/mirror copies of a deleted source) and are reported in
+        the result's ``cascaded`` id list. Boolean results are not cascaded:
+        deleting a consumed source leaves the baked result in place.
+        """
         return self._request("delete", doc=doc, entity=entity)
 
     # -- assemblies ---------------------------------------------------------
@@ -2534,7 +2545,11 @@ class Wright:
         Each entity's ``mesh`` is entity-local (geometry is baked around the
         entity origin; boolean/import results are recentered on their bbox
         center, stored in ``translation``), while ``world_bbox`` is the final
-        world-space AABB after translation/rotation/scale.
+        world-space AABB after translation/rotation/scale. Entities carry
+        ``hidden`` when they are consumed boolean operands or construction
+        sketches that only feed consumed solids; hidden entities stay in the
+        scene and replay but are skipped by default in render, validate,
+        measure, orientation and exports.
         """
         return self._request("get_scene", doc=doc)
 
@@ -2595,6 +2610,9 @@ class Wright:
         self-intersection free, have positive volume and are at least
         ``min_wall_mm`` thick when that threshold is given; all sketches are
         solved and (when non-empty) closed. ``entities`` restricts the check.
+        Without ``entities``, hidden consumed boolean sources and construction
+        sketches are skipped (reported as ``skipped_hidden``); naming an entity
+        explicitly always checks it.
 
         Every solid also carries a ``print`` report: overhang area and
         regions at ``overhang_angle_deg`` (default 45), bridge spans, first
@@ -2644,7 +2662,8 @@ class Wright:
         ``translation`` that replace the current pose — pass both straight to
         :meth:`transform` (without ``compose=True``) to apply it — plus
         support/overhang area, height, footprint, contact area, bridge span
-        and a lower-is-better ``score``.
+        and a lower-is-better ``score``. Without ``entities`` hidden consumed
+        boolean sources are skipped.
         """
         return self._request(
             "suggest_orientation", doc=doc, entities=entities,
@@ -2667,8 +2686,9 @@ class Wright:
         AABB is packed into rows with ``spacing_mm`` between neighbors; the
         arrangement is centered when ``center`` is true. Moves are recorded
         as ordinary ``transform`` steps, so they replay and undo as one
-        action. Returns per-solid ``from``/``to`` boxes, the used bed bbox and
-        ``fits``.
+        action. Without ``entities`` hidden consumed boolean sources are
+        skipped. Returns per-solid ``from``/``to`` boxes, the used bed bbox
+        and ``fits``.
         """
         return self._request(
             "arrange", doc=doc, entities=entities,
@@ -2742,8 +2762,8 @@ class Wright:
         Density comes from ``set_material``, from ``material`` (a preset such
         as ``"pla"``), or from an explicit ``density_g_cm3``. Without a
         density the geometry is still reported but mass and inertia are
-        omitted. ``entities`` restricts the measurement. A read-only session
-        query.
+        omitted. ``entities`` restricts the measurement; without it hidden
+        consumed boolean sources are skipped. A read-only session query.
         """
         return self._request(
             "mass_properties", doc=doc, entities=entities,
@@ -2949,9 +2969,10 @@ class Wright:
     ) -> dict[str, Any]:
         """Write a binary STL (world space) — a session command.
 
-        ``config`` exports that named configuration without changing the
-        document's active configuration, so one script can write S/M/L in a
-        row.
+        Without ``entities``, hidden consumed boolean sources and construction
+        sketches are skipped (name them explicitly to include them). ``config``
+        exports that named configuration without changing the document's active
+        configuration, so one script can write S/M/L in a row.
         """
         return self._request(
             "export_stl", doc=doc, path=path, entities=entities, config=config
@@ -2965,8 +2986,9 @@ class Wright:
         config: str | None = None,
     ) -> dict[str, Any]:
         """Write a 3MF package (world space, multi-object with names and
-        per-object colors) — a session command. ``config`` exports one
-        variant without changing the active one."""
+        per-object colors) — a session command. Without ``entities`` hidden
+        consumed boolean sources are skipped. ``config`` exports one variant
+        without changing the active one."""
         return self._request(
             "export_3mf", doc=doc, path=path, entities=entities, config=config
         )
@@ -2981,8 +3003,9 @@ class Wright:
         """Write a 2D ASCII DXF (R12) of sketches — a session command.
 
         Coordinates are **sketch-local** (u, v) millimeters, not world XYZ.
-        ``entities`` defaults to every sketch; name an extrude/revolve/sweep/
-        loft solid to export its source sketch's closed profile instead.
+        ``entities`` defaults to visible sketches (hidden construction sketches
+        are skipped); name an extrude/revolve/sweep/loft solid to export its
+        source sketch's closed profile instead.
         ``curves`` is ``"elements"`` (solved lines/circles/arcs/splines),
         ``"profiles"`` (closed loops only, e.g. for a cutter) or ``"both"``.
         """
@@ -3022,7 +3045,8 @@ class Wright:
         Open or non-manifold pieces become ``SHELL_BASED_SURFACE_MODEL``
         surfaces; the result counts ``solids``, ``surfaces`` and ``faces``.
         Geometry is world space, like :meth:`export_stl`; colors are not
-        written.
+        written. Without ``entities`` hidden consumed boolean sources are
+        skipped.
         """
         return self._request(
             "export_step", doc=doc, path=path, entities=entities, config=config
@@ -3148,17 +3172,20 @@ class Wright:
         background: tuple[float, float, float, float] | None = None,
         path: str | None = None,
         ortho: bool | None = None,
+        include_hidden: bool = False,
     ) -> dict[str, Any]:
         """Headless software render to PNG (base64 in the result).
 
         Omit ``eye`` for an auto-framed 3/4 view of the whole scene. Set
         ``ortho=True`` for a parallel projection — the standard front/top/
-        side CAD view, where sizes do not change with depth.
-        Deterministic: same scene + camera → identical bytes."""
+        side CAD view, where sizes do not change with depth. Hidden consumed
+        boolean sources and construction sketches are skipped unless
+        ``include_hidden=True``. Deterministic: same scene + camera →
+        identical bytes."""
         return self._request(
             "render_offscreen", doc=doc, width=width, height=height, eye=eye,
             target=target, up=up, fov_deg=fov_deg, background=background, path=path,
-            ortho=ortho,
+            ortho=ortho, include_hidden=include_hidden,
         )
 
     def set_calibration(

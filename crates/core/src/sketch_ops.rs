@@ -236,12 +236,17 @@ pub(crate) fn collect_drawing(
 ) -> Result<(drawing::Drawing, usize)> {
     let ids: Vec<EntityId> = match entities {
         Some(ids) => ids.to_vec(),
-        None => d
-            .state.entities
-            .iter()
-            .filter(|(_, e)| matches!(e.shape, Shape::Sketch { .. }))
-            .map(|(id, _)| *id)
-            .collect(),
+        None => {
+            let hidden = d.hidden_entities();
+            d.state
+                .entities
+                .iter()
+                .filter(|(id, e)| {
+                    !hidden.contains(id) && matches!(e.shape, Shape::Sketch { .. })
+                })
+                .map(|(id, _)| *id)
+                .collect()
+        },
     };
 
     let mut out = drawing::Drawing::new(d.name.clone());
