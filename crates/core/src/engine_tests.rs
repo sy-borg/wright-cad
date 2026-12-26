@@ -841,6 +841,8 @@ fn render_offscreen_produces_valid_deterministic_png() {
             background: None,
             path,
             include_hidden: false,
+            entities: None,
+            poses: None,
         }).unwrap() {
             CommandResult::Rendered { width, height, png_base64, path, .. } => (width, height, png_base64, path),
             r => panic!("unexpected result {r:?}"),
@@ -874,13 +876,155 @@ fn render_offscreen_empty_scene_is_fine() {
     match e.execute(Command::RenderOffscreen {
         doc: 1, width: None, height: None, eye: None, target: None,
         up: None, fov_deg: None, ortho: None, background: None, path: None,
-        include_hidden: false,
+        include_hidden: false, entities: None, poses: None,
     }).unwrap() {
         CommandResult::Rendered { width, height, .. } => {
             assert_eq!((width, height), (800, 600));
         },
         r => panic!("unexpected result {r:?}"),
     }
+}
+
+#[test]
+fn render_offscreen_entity_filter_and_pose_overrides_are_render_only() {
+    let mut e = engine();
+    let a = add_box(&mut e, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+    let b = add_box(&mut e, [30.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+    e.execute(Command::Transform {
+        doc: 1,
+        entity: b,
+        translation: Some([num(30.0), num(0.0), num(0.0)]),
+        rotation_deg: Some([num(0.0), num(0.0), num(90.0)]),
+        scale: Some([num(1.0), num(1.0), num(1.0)]),
+        compose: false,
+    })
+    .unwrap();
+    let program_len = match e.execute(Command::GetProgram { doc: 1 }).unwrap() {
+        CommandResult::Program { program, .. } => program.len(),
+        r => panic!("unexpected result {r:?}"),
+    };
+    let before_b = entity_snapshot(&mut e, b);
+    let render = |e: &mut Engine,
+                  entities: Option<Vec<EntityId>>,
+                  poses: Option<BTreeMap<EntityId, RenderPose>>| {
+        e.execute(Command::RenderOffscreen {
+            doc: 1,
+            width: Some(160),
+            height: Some(120),
+            eye: Some([15.0, -80.0, 25.0]),
+            target: Some([15.0, 0.0, 0.0]),
+            up: None,
+            fov_deg: None,
+            ortho: Some(true),
+            background: Some([1.0, 1.0, 1.0, 1.0]),
+            path: None,
+            include_hidden: false,
+            entities,
+            poses,
+        })
+        .unwrap()
+    };
+    let rendered = |result: CommandResult| match result {
+        CommandResult::Rendered { png_base64, entities, poses, .. } => {
+            (png_base64, entities, poses)
+        },
+        r => panic!("unexpected result {r:?}"),
+    };
+
+    let (all_png, all_entities, all_poses) = rendered(render(&mut e, None, None));
+    assert!(all_entities.is_none());
+    assert!(all_poses.is_none());
+
+    // Entity filter: draw one box, and echo the requested ids in sorted order.
+    let (a_png, a_entities, _) = rendered(render(&mut e, Some(vec![a]), None));
+    assert_eq!(a_entities, Some(vec![a]));
+    assert_ne!(a_png, all_png, "entity filter must change the image");
+    let (a_png_2, _, _) = rendered(render(&mut e, Some(vec![a]), None));
+    assert_eq!(a_png, a_png_2, "filtered renders are deterministic");
+    let (both_png, both_entities, _) =
+        rendered(render(&mut e, Some(vec![b, a, a]), None));
+    assert_eq!(both_entities, Some(vec![a, b]));
+    assert_eq!(both_png, all_png, "naming both boxes matches the full render");
+
+    // Pose override: translation replaces only that component; rotation and
+    // scale keep the entity's values. The result echoes the resolved pose.
+    let mut poses = BTreeMap::new();
+    poses.insert(
+        b,
+        RenderPose {
+            translation: Some([0.0, 0.0, 0.0]),
+            rotation_deg: None,
+            scale: None,
+        },
+    );
+    let (posed_png, _, echoed) = rendered(render(&mut e, None, Some(poses)));
+    assert_ne!(posed_png, all_png, "pose override must change the image");
+    let applied = echoed.expect("resolved poses are echoed").remove(&b).unwrap();
+    assert_eq!(applied.translation, Some([0.0, 0.0, 0.0]));
+    assert_eq!(applied.rotation_deg, Some([0.0, 0.0, 90.0]));
+    assert_eq!(applied.scale, Some([1.0, 1.0, 1.0]));
+
+    // Render overrides change no model state or program steps.
+    let (all_again, _, _) = rendered(render(&mut e, None, None));
+    assert_eq!(all_again, all_png, "render must not leave a pose behind");
+    let after_b = entity_snapshot(&mut e, b);
+    assert_eq!(after_b.translation, before_b.translation);
+    assert_eq!(after_b.rotation_deg, before_b.rotation_deg);
+    assert_eq!(after_b.transform, before_b.transform);
+    let program_len_after = match e.execute(Command::GetProgram { doc: 1 }).unwrap() {
+        CommandResult::Program { program, .. } => program.len(),
+        r => panic!("unexpected result {r:?}"),
+    };
+    assert_eq!(program_len_after, program_len);
+
+    // Errors name the bad id / field.
+    let missing = e
+        .execute(Command::RenderOffscreen {
+            doc: 1,
+            width: None,
+            height: None,
+            eye: None,
+            target: None,
+            up: None,
+            fov_deg: None,
+            ortho: None,
+            background: None,
+            path: None,
+            include_hidden: false,
+            entities: Some(vec![999]),
+            poses: None,
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains("has no entity 999"), "{missing}");
+    let mut bad_poses = BTreeMap::new();
+    bad_poses.insert(
+        b,
+        RenderPose {
+            translation: Some([f64::NAN, 0.0, 0.0]),
+            rotation_deg: None,
+            scale: None,
+        },
+    );
+    let bad = e
+        .execute(Command::RenderOffscreen {
+            doc: 1,
+            width: None,
+            height: None,
+            eye: None,
+            target: None,
+            up: None,
+            fov_deg: None,
+            ortho: None,
+            background: None,
+            path: None,
+            include_hidden: false,
+            entities: None,
+            poses: Some(bad_poses),
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(bad.contains("non-finite translation"), "{bad}");
 }
 
 // --- M25: visual verification -------------------------------------------
@@ -904,6 +1048,8 @@ fn render_reference(e: &mut Engine, doc: DocId, view: &str, path: &Path) {
         background: None,
         path: Some(path.to_string_lossy().into_owned()),
         include_hidden: false,
+        entities: None,
+        poses: None,
     })
     .unwrap();
 }
@@ -1191,6 +1337,8 @@ fn compare_render_rejects_blank_references_and_bad_views() {
         background: None,
         path: Some(empty.to_string_lossy().into_owned()),
         include_hidden: false,
+        entities: None,
+        poses: None,
     }) {
         Ok(_) => {},
         Err(_) => panic!("render failed"),
@@ -1211,6 +1359,8 @@ fn compare_render_rejects_blank_references_and_bad_views() {
         background: None,
         path: Some(blank.to_string_lossy().into_owned()),
         include_hidden: false,
+        entities: None,
+        poses: None,
     })
     .unwrap();
     let err = e
@@ -2851,6 +3001,8 @@ fn consumed_boolean_sources_are_hidden_from_queries_and_exports() {
                 background: None,
                 path: None,
                 include_hidden,
+                entities: None,
+                poses: None,
             })
             .unwrap()
         {
@@ -2861,6 +3013,32 @@ fn consumed_boolean_sources_are_hidden_from_queries_and_exports() {
     let default_png = render(&mut e, false);
     let all_png = render(&mut e, true);
     assert_ne!(default_png, all_png, "include_hidden must show the operands");
+    // Naming a hidden operand explicitly draws it without include_hidden.
+    let explicit_png = match e
+        .execute(Command::RenderOffscreen {
+            doc: 1,
+            width: Some(120),
+            height: Some(90),
+            eye: None,
+            target: None,
+            up: None,
+            fov_deg: None,
+            ortho: None,
+            background: None,
+            path: None,
+            include_hidden: false,
+            entities: Some(vec![a]),
+            poses: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Rendered { png_base64, entities, .. } => {
+            assert_eq!(entities, Some(vec![a]));
+            png_base64
+        },
+        r => panic!("unexpected result {r:?}"),
+    };
+    assert_ne!(explicit_png, default_png, "explicit entities include hidden sources");
     e.execute(Command::Delete { doc: 1, entity: a }).unwrap();
     e.execute(Command::Delete { doc: 1, entity: b }).unwrap();
     assert_eq!(render(&mut e, false), default_png);

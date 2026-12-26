@@ -3174,6 +3174,8 @@ class Wright:
         path: str | None = None,
         ortho: bool | None = None,
         include_hidden: bool = False,
+        entities: list[int] | None = None,
+        poses: dict[int, dict[str, tuple[float, float, float]]] | None = None,
     ) -> dict[str, Any]:
         """Headless software render to PNG (base64 in the result).
 
@@ -3181,12 +3183,21 @@ class Wright:
         ``ortho=True`` for a parallel projection — the standard front/top/
         side CAD view, where sizes do not change with depth. Hidden consumed
         boolean sources and construction sketches are skipped unless
-        ``include_hidden=True``. Deterministic: same scene + camera →
-        identical bytes."""
+        ``include_hidden=True``.
+
+        ``entities`` restricts the render to those ids (naming a hidden entity
+        includes it). ``poses`` maps an entity id to render-time
+        ``{"translation": ..., "rotation_deg": ..., "scale": ...}`` overrides;
+        each provided component replaces that placement component for this
+        render only, and omitted components keep the entity's current value.
+        Both are preview-only: not recorded in the program, not saved in
+        ``.wcad``, and ignored by exports and model queries. Deterministic:
+        same scene + camera + overrides → identical bytes."""
         return self._request(
             "render_offscreen", doc=doc, width=width, height=height, eye=eye,
             target=target, up=up, fov_deg=fov_deg, background=background, path=path,
-            ortho=ortho, include_hidden=include_hidden,
+            ortho=ortho, include_hidden=include_hidden, entities=entities,
+            poses=poses,
         )
 
     def set_calibration(

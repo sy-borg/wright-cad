@@ -8,14 +8,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::{
-    Arrangement, Command, CommandResult, DocId, DocInfo, DrawingFormat, EntityId, IdChange, ReferenceImage, Scalar, PROTOCOL_VERSION, SERVER_NAME,
+    Arrangement, Command, CommandResult, DocId, DocInfo, DrawingFormat, EntityId, IdChange, ReferenceImage, RenderPose, Scalar, PROTOCOL_VERSION, SERVER_NAME,
 };
 
 use crate::document::{Config, Document, Param, Shape};
 use crate::{
     append_modeling, arrange_plans, assembly, assembly_solve, check_bounds,
     collect_drawing, compare, diff_documents, drawing_sheet, dxf, exec, execute_modeling,
-    ensure_solid, expr, finish_curve_import, fmt_num, import2d, intersection_sources, measure,
+    ensure_solid, expr, finish_curve_import, fmt_num, import2d, intersection_sources, mat4, measure,
     mesh_import, meshutil, patch_program, pick, primitives, print, read_snapshot, reference_checks,
     refresh_part_program, refs, render, resolve_work_plane, selected_solids, sketch_validation,
     solid_validation, step, stl, suggest_for_entity, surface_sources, svg, threemf, transform_mesh, union_bbox,
@@ -1969,7 +1969,7 @@ impl Engine {
                 })
             },
 
-            Command::RenderOffscreen { doc, width, height, eye, target, up, fov_deg, ortho, background, path, include_hidden } => {
+            Command::RenderOffscreen { doc, width, height, eye, target, up, fov_deg, ortho, background, path, include_hidden, entities, poses } => {
                 let d = self.doc(*doc)?;
                 let (w, h) = (
                     width.unwrap_or(800).clamp(16, 4096),
@@ -1981,13 +1981,75 @@ impl Engine {
                 } else {
                     d.hidden_entities()
                 };
+                let selected: Option<BTreeSet<EntityId>> = match entities {
+                    Some(ids) => {
+                        let mut set = BTreeSet::new();
+                        for id in ids {
+                            if !d.state.entities.contains_key(id) {
+                                return Err(Error::UnknownEntity { doc: *doc, entity: *id });
+                            }
+                            set.insert(*id);
+                        }
+                        Some(set)
+                    },
+                    None => None,
+                };
+                let mut pose_models: BTreeMap<EntityId, wright_protocol::Mat4> = BTreeMap::new();
+                let mut resolved_poses: Option<BTreeMap<EntityId, RenderPose>> = None;
+                if let Some(overrides) = poses {
+                    let mut resolved = BTreeMap::new();
+                    for (id, pose) in overrides {
+                        let e = d
+                            .state
+                            .entities
+                            .get(id)
+                            .ok_or(Error::UnknownEntity { doc: *doc, entity: *id })?;
+                        let translation = pose.translation.unwrap_or(e.translation);
+                        let rotation_deg = pose.rotation_deg.unwrap_or(e.rotation_deg);
+                        let scale = pose.scale.unwrap_or(e.scale);
+                        for (label, value) in [
+                            ("translation", translation),
+                            ("rotation_deg", rotation_deg),
+                            ("scale", scale),
+                        ] {
+                            if value.iter().any(|v| !v.is_finite()) {
+                                return Err(Error::Invalid(format!(
+                                    "render pose for entity {id} has a non-finite {label} (hint: translation, rotation_deg and scale must be finite numbers)"
+                                )));
+                            }
+                        }
+                        let model = mat4::compose(translation, rotation_deg, scale);
+                        meshutil::validate_placed_mesh(
+                            &e.mesh,
+                            &model,
+                            &format!("render pose for entity {id} ('{}')", e.name.trim()),
+                        )?;
+                        pose_models.insert(*id, model);
+                        resolved.insert(
+                            *id,
+                            RenderPose {
+                                translation: Some(translation),
+                                rotation_deg: Some(rotation_deg),
+                                scale: Some(scale),
+                            },
+                        );
+                    }
+                    resolved_poses = Some(resolved);
+                }
 
                 let items: Vec<render::RenderItem<'_>> = d
                     .state
                     .entities
                     .iter()
-                    .filter(|(id, _)| !hidden.contains(id))
-                    .map(|(_, e)| render::RenderItem { mesh: &e.mesh, model: e.transform(), color: e.color })
+                    .filter(|(id, _)| match &selected {
+                        Some(ids) => ids.contains(id),
+                        None => !hidden.contains(id),
+                    })
+                    .map(|(id, e)| render::RenderItem {
+                        mesh: &e.mesh,
+                        model: pose_models.get(id).copied().unwrap_or_else(|| e.transform()),
+                        color: e.color,
+                    })
                     .collect();
 
                 // Camera: explicit eye wins; otherwise auto-frame the
@@ -2025,12 +2087,20 @@ impl Engine {
                     Some(p) => Some(self.workspace.write_bytes(p, &png)?),
                     None => None,
                 };
+                let echoed_entities = entities.as_ref().map(|_| {
+                    selected
+                        .as_ref()
+                        .map(|ids| ids.iter().copied().collect())
+                        .unwrap_or_default()
+                });
                 Ok(CommandResult::Rendered {
                     doc: *doc,
                     width,
                     height,
                     png_base64: render::base64_encode(&png),
                     path: resolved,
+                    entities: echoed_entities,
+                    poses: resolved_poses,
                 })
             },
 

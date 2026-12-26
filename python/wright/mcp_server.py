@@ -615,14 +615,18 @@ export_step{doc,path,entities?,config?} (STEP ISO 10303-21 AP214, world space: a
   reconstructed, and STEP import is not supported — use STL/OBJ/3MF for
   incoming meshes; without entities hidden consumed boolean sources are
   skipped; config renders a named variant; session command),
-render_offscreen{doc,width?,height?,eye?,target?,up?,fov_deg?,ortho?,background?,path?,include_hidden?}
+render_offscreen{doc,width?,height?,eye?,target?,up?,fov_deg?,ortho?,background?,path?,include_hidden?,entities?,poses?}
   (headless PNG; prefer the wright_render tool, which returns the image inline.
   Hidden consumed boolean sources and construction sketches are skipped unless
-  include_hidden:true. `path` is optional; omit it for an inline-only render,
-  or pass a path relative to workspace_root (hosted) / as sent (local).
-  wright_execute mirrors relative saved paths into the local shell workspace
-  (`local_saved_to`). ortho:true gives a parallel projection for front/top/
-  side views).
+  include_hidden:true. entities:[ids] draws only those ids (naming a hidden
+  entity includes it); poses:{id:{translation?,rotation_deg?,scale?}} applies
+  render-time pose overrides, replacing the given placement components for
+  this render only. Both are preview-only: not program steps, not saved in
+  .wcad, and ignored by exports/queries. `path` is optional; omit it for an
+  inline-only render, or pass a path relative to workspace_root (hosted) / as
+  sent (local). wright_execute mirrors relative saved paths into the local
+  shell workspace (`local_saved_to`). ortho:true gives a parallel projection
+  for front/top/side views).
 compare_render{doc,reference?,view?,views?,size?,regions?,tolerance?,min_iou?,volumetric?}
   (score a render against a PNG or STL/OBJ/3MF: silhouette IoU, aspect delta,
   pixel bbox, per-region mismatch, optional volume; views=[{view,reference?}]
@@ -663,8 +667,14 @@ relative path is mirrored into the local shell workspace and reported as
 `local_saved_to`), local_path? to write an explicit host-side copy (relative to
 the shell cwd or WRIGHT_PREVIEW_DIR, or absolute; not sent to the engine),
 include_hidden? to draw consumed boolean sources and construction sketches
-too (omitted by default), or omit path/local_path for an inline-only render.
-Headless software render, deterministic; changes no state."""
+too (omitted by default), entities? to draw only those entity ids (naming a
+hidden entity includes it), poses? mapping entity id to render-time
+{"translation"?, "rotation_deg"?, "scale"?} overrides (each provided component
+replaces that placement component for this render only; omitted components
+keep the current value), or omit path/local_path for an inline-only render.
+entities and poses are preview-only — not program steps, not saved in .wcad,
+and ignored by exports and model queries. Headless software render,
+deterministic for a given scene + camera + overrides; changes no state."""
 
 HELP_DESCRIPTION = """Start here. Wright's quickstart and topic guides, with no
 document or engine call needed. Omit `topic` for the index. Topics: start,
@@ -732,6 +742,23 @@ TOOLS = [
                                "description": "Also write a host-side copy to this path (relative to the shell cwd or WRIGHT_PREVIEW_DIR, or absolute). Not sent to the engine; use this for local image scripts when the engine workspace is remote."},
                 "include_hidden": {"type": "boolean",
                                    "description": "Draw consumed boolean operands and construction sketches too; hidden entities are skipped by default."},
+                "entities": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "Draw only these entity ids; naming a hidden entity includes it. Omit for every visible entity.",
+                },
+                "poses": {
+                    "type": "object",
+                    "description": "Render-only pose overrides keyed by entity id; each provided component replaces that placement component for this render only, omitted components keep the entity's current value. Not recorded in the program or saved in .wcad.",
+                    "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                            "translation": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                            "rotation_deg": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                            "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                        },
+                    },
+                },
             },
             "required": ["doc"],
         },
@@ -1206,6 +1233,10 @@ class McpServer:
         meta = {"doc": r["doc"], "width": r["width"], "height": r["height"], "bytes": len(r["png_base64"])}
         if "path" in r:
             meta["saved_to"] = r["path"]
+        if "entities" in r:
+            meta["entities"] = r["entities"]
+        if "poses" in r:
+            meta["poses"] = r["poses"]
         workspace_root = self._workspace_root_note()
         _attach_local_preview(
             r,

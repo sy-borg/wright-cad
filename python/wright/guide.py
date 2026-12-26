@@ -514,10 +514,15 @@ rebuild it as a parametric sketch instead of only booleaning onto it.
 RENDER = """\
 SEE AND VERIFY
 ==============
-wright_render{doc,width?,height?,eye?,target?,up?,fov_deg?,path?,local_path?,include_hidden?}
+wright_render{doc,width?,height?,eye?,target?,up?,fov_deg?,path?,local_path?,include_hidden?,entities?,poses?}
 returns a PNG inline; omit eye for an auto-framed 3/4 view. Hidden consumed
 boolean sources and construction sketches are skipped unless
-include_hidden:true. `path` is optional:
+include_hidden:true. entities:[ids] draws only those ids (naming a hidden
+entity includes it); poses:{id:{translation?,rotation_deg?,scale?}} applies
+render-time pose overrides, replacing the given placement components for this
+render only (omitted components keep the current value). Both are preview-only:
+not program steps, not saved in .wcad, and ignored by exports/model queries.
+`path` is optional:
 omit it for temporary previews — the PNG is returned inline without writing a
 file. In a hosted workspace engine paths are relative to `workspace_root`
 (reported in tool results and `initialize`), never the shell cwd; absolute

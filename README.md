@@ -168,7 +168,18 @@ drawings and default STL/3MF/STEP/DXF/SVG exports skip them. Explicit
 `entities` always includes a hidden entity, and `render_offscreen` accepts
 `include_hidden:true` to draw the scaffolding. Hidden state is derived, never
 stored, so replay and `.wcad` bytes are unchanged; deleting the Boolean result
-unhides its sources. `delete` cascades transitively through rebuild references
+unhides its sources.
+
+`render_offscreen` also takes `entities:[ids]` to draw only a subset and
+`poses:{id:{translation?,rotation_deg?,scale?}}` for render-time pose
+overrides: each provided component replaces that placement component for this
+render only, and omitted components keep the entity's current value. Both are
+preview-only — not program steps, not saved in `.wcad`, and not seen by
+`validate`, exports or queries — so assembled, exploded and interior previews
+never dirty the recipe. Auto-framing uses the posed subset, and the result
+echoes the drawn entity ids and resolved poses.
+
+`delete` cascades transitively through rebuild references
 (sketch → solid → pattern copy) and returns the removed dependent ids in
 `cascaded`; Boolean results keep their baked mesh and are not cascaded when a
 consumed source is deleted. A crossing adds a `warnings` entry with the first

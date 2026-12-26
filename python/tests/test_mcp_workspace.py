@@ -108,6 +108,22 @@ class McpWorkspaceTest(unittest.TestCase):
         self.assertNotIn("local_path", render_params)
         self.assertNotIn("path", render_params)
 
+    def test_render_forwards_entities_and_poses(self) -> None:
+        server = McpServer()
+        cad = _WorkspaceCad("/project")
+        cad.render_without_path = True
+        server._cad = cad
+        server._tool_render(
+            {
+                "doc": 1,
+                "entities": [2],
+                "poses": {"2": {"translation": [0, 0, 5]}},
+            }
+        )
+        render_params = [p for m, p in cad.requests if m == "render_offscreen"][-1]
+        self.assertEqual(render_params["entities"], [2])
+        self.assertEqual(render_params["poses"], {"2": {"translation": [0, 0, 5]}})
+
     def test_local_mirror_rejects_parent_escape_but_still_returns_image(self) -> None:
         server = McpServer()
         server._cad = _WorkspaceCad("/project")

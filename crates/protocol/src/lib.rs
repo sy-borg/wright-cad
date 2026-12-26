@@ -1518,6 +1518,23 @@ pub enum Command {
         /// finished solids without deleting the operands.
         #[serde(default, skip_serializing_if = "is_false")]
         include_hidden: bool,
+        /// Restrict the render to these entities. Omit for every visible
+        /// entity; naming an entity includes it even when hidden. The result
+        /// echoes the drawn ids in ascending order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entities: Option<Vec<EntityId>>,
+        /// Render-time pose overrides keyed by entity id. Each provided
+        /// component replaces that component of the entity's placement for
+        /// this render only; omitted components keep the entity's current
+        /// value. Preview-only: not recorded in the program, not saved in
+        /// `.wcad`, and not seen by exports or model queries. The result
+        /// echoes the resolved poses.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_render_poses"
+        )]
+        poses: Option<std::collections::BTreeMap<EntityId, RenderPose>>,
     },
 
     /// Bind a reference-image scale to this document (M25). Give either two
@@ -5128,6 +5145,19 @@ pub enum CommandResult {
         /// Set when the command also wrote the PNG to a file.
         #[serde(skip_serializing_if = "Option::is_none")]
         path: Option<String>,
+        /// Entities actually drawn, ascending; present when the request
+        /// restricted the render with `entities`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entities: Option<Vec<EntityId>>,
+        /// Resolved pose overrides applied for this render (omitted
+        /// components filled from the entity); present when the request
+        /// supplied `poses`.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_render_poses"
+        )]
+        poses: Option<std::collections::BTreeMap<EntityId, RenderPose>>,
     },
     /// A reference-image scale was bound to the document (see
     /// [`Command::SetCalibration`]).
@@ -5904,6 +5934,46 @@ pub struct Bbox {
     pub max: Vec3,
 }
 
+/// A render-time pose override (see [`Command::RenderOffscreen`]). Each
+/// provided component replaces that component of the entity's placement for
+/// one render; omitted components keep the entity's current value.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RenderPose {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<Vec3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_deg: Option<Vec3>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<Vec3>,
+}
+
+/// JSON object keys are strings, so parse the entity-id keys explicitly
+/// (serde's derived map visitor expects an integer token and rejects `"2"`).
+fn deserialize_render_poses<'de, D>(
+    deserializer: D,
+) -> Result<Option<std::collections::BTreeMap<EntityId, RenderPose>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw =
+        Option::<std::collections::BTreeMap<String, RenderPose>>::deserialize(deserializer)?;
+    let Some(raw) = raw else { return Ok(None) };
+    let mut poses = std::collections::BTreeMap::new();
+    for (key, pose) in raw {
+        let id = key.parse::<EntityId>().map_err(|_| {
+            serde::de::Error::custom(format!(
+                "render pose key '{key}' is not a non-negative integer entity id"
+            ))
+        })?;
+        if poses.insert(id, pose).is_some() {
+            return Err(serde::de::Error::custom(format!(
+                "duplicate render pose for entity {id}"
+            )));
+        }
+    }
+    Ok(Some(poses))
+}
+
 /// An entity's placement and world bounds, reported before/after a
 /// `transform` so an unintended replacement is immediately visible.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6242,6 +6312,80 @@ mod tests {
         .expect("compose parses");
         match composed {
             Command::Transform { compose, .. } => assert!(compose),
+            other => panic!("unexpected command {other:?}"),
+        }
+    }
+
+    #[test]
+    fn render_offscreen_accepts_entity_filter_and_pose_overrides() {
+        let command: Command = serde_json::from_str(
+            r#"{"method":"render_offscreen","doc":1,"entities":[2,3],
+                "poses":{"2":{"translation":[1,2,3]},
+                         "3":{"rotation_deg":[0,0,90],"scale":[1,1,1]}}}"#,
+        )
+        .expect("render overrides parse");
+        let value = serde_json::to_value(&command).expect("render overrides serialize");
+        assert_eq!(
+            value["poses"]["2"]["translation"],
+            serde_json::json!([1.0, 2.0, 3.0])
+        );
+        assert_eq!(
+            value["poses"]["3"]["rotation_deg"],
+            serde_json::json!([0.0, 0.0, 90.0])
+        );
+        match command {
+            Command::RenderOffscreen { entities, poses, .. } => {
+                assert_eq!(entities, Some(vec![2, 3]));
+                let poses = poses.expect("poses parsed");
+                assert_eq!(poses[&2].translation, Some([1.0, 2.0, 3.0]));
+                assert_eq!(poses[&2].rotation_deg, None);
+                assert_eq!(poses[&3].rotation_deg, Some([0.0, 0.0, 90.0]));
+                assert_eq!(poses[&3].scale, Some([1.0, 1.0, 1.0]));
+            },
+            other => panic!("unexpected command {other:?}"),
+        }
+
+        let mut poses = std::collections::BTreeMap::new();
+        poses.insert(
+            2,
+            RenderPose {
+                translation: Some([4.0, 5.0, 6.0]),
+                rotation_deg: None,
+                scale: None,
+            },
+        );
+        let result = serde_json::to_value(CommandResult::Rendered {
+            doc: 1,
+            width: 10,
+            height: 10,
+            png_base64: String::new(),
+            path: None,
+            entities: Some(vec![2]),
+            poses: Some(poses),
+        })
+        .expect("render result serializes");
+        assert_eq!(
+            result["rendered"]["poses"]["2"]["translation"],
+            serde_json::json!([4.0, 5.0, 6.0])
+        );
+        assert_eq!(result["rendered"]["entities"], serde_json::json!([2]));
+        match serde_json::from_value::<CommandResult>(result).expect("render result round-trips") {
+            CommandResult::Rendered { entities, poses, .. } => {
+                assert_eq!(entities, Some(vec![2]));
+                assert_eq!(poses.unwrap()[&2].translation, Some([4.0, 5.0, 6.0]));
+            },
+            other => panic!("unexpected result {other:?}"),
+        }
+
+        let plain: Command = serde_json::from_str(
+            r#"{"method":"render_offscreen","doc":1}"#,
+        )
+        .expect("plain render parses");
+        match plain {
+            Command::RenderOffscreen { entities, poses, .. } => {
+                assert!(entities.is_none());
+                assert!(poses.is_none());
+            },
             other => panic!("unexpected command {other:?}"),
         }
     }

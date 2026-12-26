@@ -50,6 +50,20 @@ class VisualClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.cad.set_calibration(1, two_points=((0, 0), (1, 1)), a=(0, 0))
 
+    def test_render_offscreen_forwards_entity_filter_and_pose_overrides(self) -> None:
+        self.cad.render_offscreen(
+            2,
+            entities=[1, 3],
+            poses={2: {"translation": (0, 0, 10), "rotation_deg": (0, 0, 90)}},
+        )
+        self.assertEqual(self.last()["method"], "render_offscreen")
+        params = self.last()["params"]
+        self.assertEqual(params["entities"], [1, 3])
+        self.assertEqual(
+            params["poses"],
+            {"2": {"translation": [0, 0, 10], "rotation_deg": [0, 0, 90]}},
+        )
+
     def test_string_views_become_compare_view_objects(self) -> None:
         self.cad.compare_render(
             3,
