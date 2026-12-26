@@ -33,7 +33,7 @@ use wright_protocol::{
 use crate::mat4;
 use crate::meshutil::{bbox_of, bbox_overlaps};
 use crate::vecmath::{cross, try_normalize};
-use crate::{measure, print, rebuild, Document, Error, Result, Shape};
+use crate::{measure, print, rebuild, Document, Entity, Error, Result, Shape};
 
 /// A registered part: its embedded document plus precomputed facts used in
 /// results and BOM rows.
@@ -1194,6 +1194,39 @@ pub fn mate(
     })
 }
 
+fn bom_solid(
+    d: &Document,
+    id: EntityId,
+    e: &Entity,
+) -> (SolidMassProperties, Option<f64>, f64, Option<String>) {
+    let world = crate::transform_mesh(&e.mesh, &e.transform());
+    let props = measure::mesh_mass_properties(&world);
+    let assigned = d.materials().get(&id);
+    let mass = assigned
+        .as_ref()
+        .map(|material| props.volume / 1000.0 * material.density_g_cm3);
+    let cost = match (assigned, mass) {
+        (Some(material), Some(mass)) => mass / 1000.0 * material.cost_per_kg,
+        _ => 0.0,
+    };
+    let solid = SolidMassProperties {
+        entity: id,
+        name: e.name.clone(),
+        kind: e.shape.kind().to_string(),
+        volume: props.volume,
+        surface_area: props.surface_area,
+        centroid: props.centroid,
+        bbox: props.bbox,
+        tris: props.tris,
+        material: assigned.map(|m| m.name.clone()),
+        density_g_cm3: assigned.map(|m| m.density_g_cm3),
+        mass_g: mass,
+        inertia: assigned
+            .map(|m| measure::scale_tensor(props.inertia_unit, m.density_g_cm3 / 1000.0)),
+    };
+    (solid, mass, cost, assigned.map(|m| m.name.clone()))
+}
+
 pub fn bill_of_materials(d: &Document) -> (Vec<BomRow>, AssemblyMassProperties) {
     let mut by_part: BTreeMap<String, Vec<&Instance>> = BTreeMap::new();
     for inst in d.instances().values() {
@@ -1201,44 +1234,27 @@ pub fn bill_of_materials(d: &Document) -> (Vec<BomRow>, AssemblyMassProperties) 
     }
     let mut rows = Vec::with_capacity(by_part.len());
     let mut all_solids = Vec::new();
+    let mut member_ids: BTreeSet<EntityId> = BTreeSet::new();
     for (item, (part_name, instances)) in by_part.iter().enumerate() {
         let mut entities = 0usize;
         let mut volume = 0.0;
         let mut mass_g = 0.0;
         let mut cost = 0.0;
-        let mut materials = std::collections::BTreeSet::new();
+        let mut materials = BTreeSet::new();
         let mut solids = Vec::new();
         for inst in instances {
             for m in &inst.members {
+                member_ids.insert(m.entity);
                 if let Some(e) = d.entities().get(&m.entity) {
                     entities += 1;
-                    let world = crate::transform_mesh(&e.mesh, &e.transform());
-                    let props = measure::mesh_mass_properties(&world);
-                    volume += props.volume;
-                    let assigned = d.materials().get(&m.entity);
-                    let mass = assigned
-                        .as_ref()
-                        .map(|material| props.volume / 1000.0 * material.density_g_cm3);
-                    if let (Some(material), Some(mass)) = (assigned, mass) {
+                    let (solid, mass, solid_cost, material) = bom_solid(d, m.entity, e);
+                    volume += solid.volume;
+                    if let (Some(material), Some(mass)) = (material, mass) {
                         mass_g += mass;
-                        cost += mass / 1000.0 * material.cost_per_kg;
-                        materials.insert(material.name.clone());
+                        cost += solid_cost;
+                        materials.insert(material);
                     }
-                    solids.push(SolidMassProperties {
-                        entity: m.entity,
-                        name: e.name.clone(),
-                        kind: e.shape.kind().to_string(),
-                        volume: props.volume,
-                        surface_area: props.surface_area,
-                        centroid: props.centroid,
-                        bbox: props.bbox,
-                        tris: props.tris,
-                        material: assigned.map(|m| m.name.clone()),
-                        density_g_cm3: assigned.map(|m| m.density_g_cm3),
-                        mass_g: mass,
-                        inertia: assigned
-                            .map(|m| measure::scale_tensor(props.inertia_unit, m.density_g_cm3 / 1000.0)),
-                    });
+                    solids.push(solid);
                 }
             }
         }
@@ -1268,6 +1284,53 @@ pub fn bill_of_materials(d: &Document) -> (Vec<BomRow>, AssemblyMassProperties) 
             instances: instances.iter().map(|i| i.name.clone()).collect(),
         });
     }
+
+    // Plain solids not placed through an instance still belong in the BOM:
+    // each visible, unconsumed solid is a quantity-1 row named after the
+    // entity. Hidden boolean operands and construction sketches are skipped.
+    let hidden = d.hidden_entities();
+    for (&id, e) in d.entities() {
+        if hidden.contains(&id)
+            || member_ids.contains(&id)
+            || matches!(e.shape, Shape::Sketch { .. })
+            || e.mesh.indices.is_empty()
+        {
+            continue;
+        }
+        let (solid, mass, cost, material) = bom_solid(d, id, e);
+        let mut materials = BTreeSet::new();
+        if let Some(name) = &material {
+            materials.insert(name.clone());
+        }
+        let mass_g = mass.unwrap_or(0.0);
+        let solids = vec![solid];
+        let rolled = measure::assemble(&solids);
+        let volume = solids[0].volume;
+        let part = if e.name.trim().is_empty() {
+            format!("solid_{id}")
+        } else {
+            e.name.clone()
+        };
+        all_solids.extend(solids);
+        rows.push(BomRow {
+            item: rows.len() as u32 + 1,
+            part,
+            description: None,
+            quantity: 1,
+            entities: 1,
+            volume,
+            surface_area: rolled.surface_area,
+            centroid: rolled.centroid,
+            center_of_mass: rolled.center_of_mass,
+            material,
+            materials: materials.into_iter().collect(),
+            mass_g,
+            cost,
+            inertia: rolled.inertia,
+            instances: Vec::new(),
+        });
+    }
+
     let assembly = measure::assemble(&all_solids);
     (rows, assembly)
 }
@@ -1969,6 +2032,79 @@ mod tests {
                 assert_eq!(rows[0].entities, 2);
                 assert!((rows[0].volume - 400.0).abs() < 1e-6);
                 assert_eq!(rows[0].instances, vec!["w1", "w2"]);
+            }
+            r => panic!("unexpected {r:?}"),
+        }
+    }
+
+    #[test]
+    fn bom_includes_plain_solids_and_skips_consumed_sources() {
+        let mut e = Engine::new();
+        let doc = create(&mut e, "plain parts");
+        let mut ids = Vec::new();
+        for (name, center) in [("base", [-40.0, 0.0, 5.0]), ("lid", [40.0, 0.0, 5.0])] {
+            let id = match e
+                .execute(Command::AddBox {
+                    doc,
+                    name: name.into(),
+                    center: vec3(center),
+                    size: vec3([10.0, 10.0, 10.0]),
+                    color: None,
+                })
+                .unwrap()
+            {
+                CommandResult::EntityCreated { entity, .. } => entity,
+                r => panic!("unexpected {r:?}"),
+            };
+            e.execute(Command::SetMaterial {
+                doc,
+                entity: id,
+                material: "petg".into(),
+                density_g_cm3: None,
+                cost_per_kg: None,
+            })
+            .unwrap();
+            ids.push(id);
+        }
+        match e.execute(Command::BillOfMaterials { doc }).unwrap() {
+            CommandResult::Bom { rows, total_volume, total_mass_g, assembly, .. } => {
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0].part, "base");
+                assert_eq!(rows[0].item, 1);
+                assert_eq!(rows[0].quantity, 1);
+                assert_eq!(rows[0].entities, 1);
+                assert_eq!(rows[0].material.as_deref(), Some("petg"));
+                assert!((rows[0].volume - 1000.0).abs() < 1e-6);
+                assert_eq!(rows[1].part, "lid");
+                assert_eq!(rows[1].item, 2);
+                assert!((total_volume - 2000.0).abs() < 1e-6);
+                assert!((total_mass_g - 2.54).abs() < 1e-6);
+                assert_eq!(assembly.solids, 2);
+            }
+            r => panic!("unexpected {r:?}"),
+        }
+
+        // A boolean consumes its operands (they become hidden); the BOM must
+        // report only the result, not the hidden sources.
+        let fused = match e
+            .execute(Command::Boolean {
+                doc,
+                op: BooleanOp::Union,
+                entities: ids,
+                name: Some("fused".into()),
+                color: None,
+            })
+            .unwrap()
+        {
+            CommandResult::EntityCreated { entity, .. } => entity,
+            r => panic!("unexpected {r:?}"),
+        };
+        assert_ne!(fused, 0);
+        match e.execute(Command::BillOfMaterials { doc }).unwrap() {
+            CommandResult::Bom { rows, .. } => {
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].part, "fused");
+                assert!((rows[0].volume - 2000.0).abs() < 1e-6);
             }
             r => panic!("unexpected {r:?}"),
         }

@@ -429,8 +429,9 @@ A and B may both move; ground one body or use a datum for a fixed reference.
 Conflicts are reported, never silently won: both mates stay satisfiable-or-not
 in the report.
 
-Ask: bill_of_materials{doc} (quantity, volume, surface area, centroid,
-materials, mass, cost, inertia, plus document totals and an assembly roll-up),
+Ask: bill_of_materials{doc} (rows per part or per loose plain solid: quantity,
+volume, surface area, centroid, materials, mass, cost, inertia, plus document
+totals and an assembly roll-up),
 check_interference{doc,
 instances?,entities?,tolerance?} (pairwise overlap with volume/bbox),
 export_drawing{doc,path,format?:"svg"|"dxf"|"pdf",views?,scale?,

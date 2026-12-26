@@ -1730,12 +1730,13 @@ class Wright:
         )
 
     def bill_of_materials(self, doc: int, full: bool = False) -> Any:
-        """One row per part: item number, quantity, current members, total
-        world volume, surface area, centroid/center of mass, materials, mass in
-        grams, cost and inertia. Rows with a ``set_material`` or
-        ``set_instance_appearance`` assignment carry mass and cost; ``full=True``
-        returns the whole report including the assembly mass-properties
-        roll-up. A session query — changes no state."""
+        """One row per part (and one per loose plain solid): item number,
+        quantity, current members, total world volume, surface area,
+        centroid/center of mass, materials, mass in grams, cost and inertia.
+        Rows with a ``set_material`` or ``set_instance_appearance`` assignment
+        carry mass and cost; hidden boolean operands and construction sketches
+        are skipped; ``full=True`` returns the whole report including the
+        assembly mass-properties roll-up. A session query — changes no state."""
         result = self._request("bill_of_materials", doc=doc)
         return result if full else result["rows"]
 

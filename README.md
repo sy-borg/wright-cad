@@ -818,7 +818,10 @@ quantity, current member count, total world volume, surface area, volume
 centroid, mass-weighted center of mass, material(s), mass, cost and inertia,
 plus the document totals and an assembly mass-properties roll-up; `full=True` in
 the client returns the whole report. Per-instance materials flow straight into
-the rows, so a two-material assembly reports both and their masses.
+the rows, so a two-material assembly reports both and their masses. Plain
+solids that are not placed through instances each get their own quantity-1 row
+named after the entity (hidden boolean operands and construction sketches are
+skipped), so the BOM also works for a simple two-part document.
 `check_interference` checks placed instances against each other by default (or
 explicit `entities`), pruning by AABB and measuring the boolean intersection;
 `ok` is the short answer and each hit carries its volume and world bounds.

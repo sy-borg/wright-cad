@@ -4268,13 +4268,14 @@ pub struct DrawingSheetSpec {
 /// One BOM line (see [`Command::BillOfMaterials`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BomRow {
-    /// Stable item number, assigned in part-name order from 1.
+    /// Stable item number, assigned from 1: instance rows in part-name order,
+    /// then loose plain solids in entity order.
     pub item: u32,
     pub part: String,
     /// The part document's name, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Number of placed instances.
+    /// Number of placed instances (1 for a loose plain solid).
     pub quantity: u32,
     /// Member entities currently present.
     pub entities: usize,
@@ -4303,7 +4304,7 @@ pub struct BomRow {
     /// a density.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inertia: Option<[[f64; 3]; 3]>,
-    /// Instance names, in creation order.
+    /// Instance names, in creation order (empty for a loose plain solid).
     pub instances: Vec<String>,
 }
 

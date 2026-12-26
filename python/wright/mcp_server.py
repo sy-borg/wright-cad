@@ -450,10 +450,12 @@ get_mates{doc} (inspect DOF, grounded/free instances, per-mate errors and
   conflicts without moving anything; session query),
 ground_instance{doc,instance,grounded?=true} (pin/release a body for the system
   solver; by default an instance that is only a fixed side is grounded),
-bill_of_materials{doc} (rows per part: item number, quantity, current
-  entities, total world volume, surface area, centroid/center of mass, materials,
-  mass_g, cost (USD), inertia; the result also carries document totals and the
-  assembly mass-properties roll-up; session query),
+bill_of_materials{doc} (rows per instance part, plus one row per loose plain
+  solid: item number, quantity, current entities, total world volume, surface
+  area, centroid/center of mass, materials, mass_g, cost (USD), inertia; hidden
+  boolean operands and construction sketches are skipped; the result also
+  carries document totals and the assembly mass-properties roll-up; session
+  query),
 check_interference{doc,instances?,entities?,tolerance?=0.001} (pairwise
   volumetric overlap: by default across placed instances; or pass `entities`
   to check specific solids. Returns ok, checked and hits with intersection
