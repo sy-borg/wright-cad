@@ -1601,6 +1601,14 @@ The remaining milestones, in dependency order:
       The cloud side (plan entitlement, one engine connection per client) is
       tracked in the `wright-cloud` roadmap; the wire contract stays
       [`docs/protocol.md`](docs/protocol.md).
+- [ ] **M33 — Configurable display units**: documents gain a units option
+      (`mm`, `inch`, and similar) so lengths are shown in the chosen unit while
+      the engine, program parameters, geometry and `.wcad` stay in canonical
+      millimetres. Conversion is display-only: reports, viewport overlays and
+      drawing/BOM text convert on output, and inputs may accept an explicit unit
+      suffix without changing the stored program. One canonical unit keeps replay
+      deterministic and booleans/fits unchanged; the choice rides along with the
+      document and is reported back to clients.
 - [ ] **Later / UI polish**: a Rust MCP server and PyO3 bindings.
 
 ## Status
