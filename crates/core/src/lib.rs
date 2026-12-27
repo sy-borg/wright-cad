@@ -75,6 +75,7 @@ pub mod workspace;
 
 // Internal modules: documents, the session engine, and the modeling command
 // families. They are re-exported below so the crate root stays the stable API.
+mod display;
 mod document;
 mod engine;
 mod exec;

@@ -30,7 +30,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use wright_protocol::{DocId, DocInfo, EntitySnapshot, Mat4, Mesh, PickHit, Ray, Rgba};
+use wright_protocol::{DocId, DocInfo, EntitySnapshot, LengthUnit, Mat4, Mesh, PickHit, Ray, Rgba};
 use font8x8::UnicodeFonts;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -1376,14 +1376,15 @@ fn document_line(docs: &[DocInfo], doc: Option<DocId>) -> String {
     let info = &docs[index];
     if docs.len() > 1 {
         format!(
-            "doc {}/{}: \"{}\"  #{}   Tab/[ ] switch",
+            "doc {}/{}: \"{}\"  #{}  [{}]   Tab/[ ] switch",
             index + 1,
             docs.len(),
             info.name,
-            doc
+            doc,
+            info.units
         )
     } else {
-        format!("doc 1/1: \"{}\"  #{}", info.name, doc)
+        format!("doc 1/1: \"{}\"  #{}  [{}]", info.name, doc, info.units)
     }
 }
 
@@ -1447,6 +1448,12 @@ fn build_overlay(
     }
 
     // HUD: the selectors as exact JSON, ready to copy into the chat.
+    // Coordinates stay canonical mm in the scene/pick protocol; only the
+    // display line converts to the document's chosen unit.
+    let units = doc
+        .and_then(|id| docs.iter().find(|d| d.doc == id))
+        .map(|d| d.units)
+        .unwrap_or(LengthUnit::Millimeter);
     let scale = 1.5;
     let line_height = 8.0 * scale + 6.0;
     let mut lines: Vec<String> = vec![document_line(docs, doc)];
@@ -1460,8 +1467,13 @@ fn build_overlay(
         },
         PickState::Hit(hit) => {
             lines.push(format!(
-                "picked {} #{}  @ [{:.2}, {:.2}, {:.2}]",
-                hit.name, hit.entity, hit.point[0], hit.point[1], hit.point[2]
+                "picked {} #{}  @ [{:.2}, {:.2}, {:.2}] {}",
+                hit.name,
+                hit.entity,
+                units.from_mm(hit.point[0]),
+                units.from_mm(hit.point[1]),
+                units.from_mm(hit.point[2]),
+                units.as_str()
             ));
             lines.push(format!("face: {}", selector_json(&hit.face)));
             if let Some(edge) = &hit.edge {
@@ -2346,7 +2358,8 @@ mod tests {
         let cam = OrbitCamera::new();
         let size = (800, 600);
         let entities = [box_snapshot(2, "boss")];
-        let docs = [DocInfo { doc: 2, name: "bracket".into(), entity_count: 1 }];
+        let docs =
+            [DocInfo { doc: 2, name: "bracket".into(), entity_count: 1, units: LengthUnit::Millimeter }];
         let on = build_overlay(&entities, &cam, size, true, &PickState::None, &docs, Some(2));
         let off = build_overlay(&entities, &cam, size, false, &PickState::None, &docs, Some(2));
         assert!(!on.is_empty());
@@ -2445,7 +2458,7 @@ mod tests {
     }
 
     fn doc_info(doc: DocId, name: &str) -> DocInfo {
-        DocInfo { doc, name: name.to_string(), entity_count: 0 }
+        DocInfo { doc, name: name.to_string(), entity_count: 0, units: LengthUnit::Millimeter }
     }
 
     #[test]

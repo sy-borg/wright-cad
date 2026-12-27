@@ -9,7 +9,7 @@ use wright_protocol::{
 
 fn engine() -> Engine {
     let mut e = Engine::new();
-    match e.execute(Command::CreateDocument { name: "test".into(), doc: None }).unwrap() {
+    match e.execute(Command::CreateDocument { name: "test".into(), doc: None, units: None }).unwrap() {
         CommandResult::DocumentCreated { doc } => assert_eq!(doc, 1),
         r => panic!("unexpected result {r:?}"),
     }
@@ -1345,7 +1345,7 @@ fn compare_render_rejects_blank_references_and_bad_views() {
     }
     // The render above has the box; make a truly blank one from a second
     // document instead.
-    e.execute(Command::CreateDocument { name: "empty".into(), doc: None }).unwrap();
+    e.execute(Command::CreateDocument { name: "empty".into(), doc: None, units: None }).unwrap();
     let blank = std::env::temp_dir().join("wright_m25_blank.png");
     e.execute(Command::RenderOffscreen {
         doc: 2,
@@ -3677,7 +3677,8 @@ fn save_open_round_trips_a_parametric_document() {
         .execute(Command::OpenDocument { path: path_s.clone(), name: None })
         .unwrap()
     {
-        CommandResult::DocumentOpened { doc, name, commands, params, entities } => {
+        CommandResult::DocumentOpened { doc, name, commands, params, entities, units } => {
+            assert_eq!(units, wright_protocol::LengthUnit::Millimeter);
             assert_eq!(doc, 1, "a fresh engine allocates id 1");
             assert_eq!(name, "test");
             assert_eq!(commands, 14);
@@ -3943,22 +3944,22 @@ fn save_empty_document_round_trips() {
 #[test]
 fn create_document_accepts_an_explicit_id() {
     let mut e = Engine::new();
-    match e.execute(Command::CreateDocument { name: "first".into(), doc: Some(10) }).unwrap() {
+    match e.execute(Command::CreateDocument { name: "first".into(), doc: Some(10), units: None }).unwrap() {
         CommandResult::DocumentCreated { doc } => assert_eq!(doc, 10),
         r => panic!("unexpected result {r:?}"),
     }
     // Automatic allocation must stay clear of explicit ids.
-    match e.execute(Command::CreateDocument { name: "next".into(), doc: None }).unwrap() {
+    match e.execute(Command::CreateDocument { name: "next".into(), doc: None, units: None }).unwrap() {
         CommandResult::DocumentCreated { doc } => assert_eq!(doc, 11),
         r => panic!("unexpected result {r:?}"),
     }
     let err = e
-        .execute(Command::CreateDocument { name: "dup".into(), doc: Some(10) })
+        .execute(Command::CreateDocument { name: "dup".into(), doc: Some(10), units: None })
         .unwrap_err();
     assert!(err.to_string().contains("already exists"), "{err}");
     assert!(err.to_string().contains("list_documents"), "{err}");
     let err = e
-        .execute(Command::CreateDocument { name: "zero".into(), doc: Some(0) })
+        .execute(Command::CreateDocument { name: "zero".into(), doc: Some(0), units: None })
         .unwrap_err();
     assert!(err.to_string().contains("start at 1"), "{err}");
 
@@ -5391,7 +5392,7 @@ fn validate_finds_a_closed_cavity_and_suggests_drainage() {
 #[test]
 fn set_material_feeds_bom_mass_and_cost() {
     let mut e = engine();
-    e.execute(Command::CreateDocument { name: "cube".into(), doc: Some(2) }).unwrap();
+    e.execute(Command::CreateDocument { name: "cube".into(), doc: Some(2), units: None }).unwrap();
     let cube = match e
         .execute(Command::AddBox {
             doc: 2,
@@ -5876,7 +5877,7 @@ fn diff_scene_compares_two_open_documents() {
     let mut e = engine();
     add_box(&mut e, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
 
-    e.execute(Command::CreateDocument { name: "baseline".into(), doc: Some(2) }).unwrap();
+    e.execute(Command::CreateDocument { name: "baseline".into(), doc: Some(2), units: None }).unwrap();
     match e
         .execute(Command::AddBox {
             doc: 2,
@@ -5918,7 +5919,7 @@ fn diff_scene_compares_two_open_documents() {
     }
 
     // Identical revisions compare clean, including the params/program.
-    e.execute(Command::CreateDocument { name: "copy".into(), doc: Some(3) }).unwrap();
+    e.execute(Command::CreateDocument { name: "copy".into(), doc: Some(3), units: None }).unwrap();
     e.execute(Command::AddBox {
         doc: 3,
         name: "box".into(),
@@ -6661,7 +6662,7 @@ fn every_parameter_change_matches_a_cold_replay() {
 #[test]
 fn instance_override_change_matches_a_cold_replay() {
     let mut base = engine();
-    base.execute(Command::CreateDocument { name: "part".into(), doc: Some(2) }).unwrap();
+    base.execute(Command::CreateDocument { name: "part".into(), doc: Some(2), units: None }).unwrap();
     base.execute(Command::SetParameter {
         doc: 2,
         name: "w".into(),
@@ -7974,7 +7975,7 @@ fn a_stale_selector_expectation_is_reported_as_drift() {
 fn diff_scene_names_a_selector_that_binds_differently() {
     let mut e = engine();
     let mut build = |doc: DocId, center: [f64; 3]| {
-        e.execute(Command::CreateDocument { name: format!("doc{doc}"), doc: Some(doc) }).unwrap();
+        e.execute(Command::CreateDocument { name: format!("doc{doc}"), doc: Some(doc), units: None }).unwrap();
         let id = match e
             .execute(Command::AddBox {
                 doc,
@@ -10429,7 +10430,7 @@ fn workspace_engine_confines_file_commands() {
         },
         other => panic!("unexpected initialize result: {other:?}"),
     }
-    e.execute(Command::CreateDocument { name: "confined".into(), doc: None }).unwrap();
+    e.execute(Command::CreateDocument { name: "confined".into(), doc: None, units: None }).unwrap();
     e.execute(Command::AddBox {
         doc: 1,
         name: "box".into(),
@@ -10926,6 +10927,276 @@ fn default_solid_and_sketch_colors_are_consistent_across_paths() {
             assert_eq!(color_of(imported), DEFAULT_SOLID_COLOR);
             assert_eq!(color_of(sketch), DEFAULT_SKETCH_COLOR);
         },
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
+fn display_units_convert_reports_but_not_geometry_or_program() {
+    let mut e = engine();
+    let id = add_box(&mut e, [0.0, 0.0, 12.7], [25.4, 25.4, 25.4]);
+
+    // Default is millimeters.
+    match e.execute(Command::GetUnits { doc: 1 }).unwrap() {
+        CommandResult::Units { doc, units } => {
+            assert_eq!(doc, 1);
+            assert_eq!(units, LengthUnit::Millimeter);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    match e.execute(Command::ListDocuments).unwrap() {
+        CommandResult::Documents { docs } => {
+            assert_eq!(docs[0].units, LengthUnit::Millimeter);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    let before = match e.execute(Command::GetScene { doc: 1 }).unwrap() {
+        CommandResult::Scene { entities, .. } => serde_json::to_string(&entities).unwrap(),
+        r => panic!("unexpected result {r:?}"),
+    };
+
+    match e.execute(Command::SetUnits { doc: 1, units: LengthUnit::Inch }).unwrap() {
+        CommandResult::UnitsSet { doc, units } => {
+            assert_eq!(doc, 1);
+            assert_eq!(units, LengthUnit::Inch);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    match e.execute(Command::GetUnits { doc: 1 }).unwrap() {
+        CommandResult::Units { units, .. } => assert_eq!(units, LengthUnit::Inch),
+        r => panic!("unexpected result {r:?}"),
+    }
+    match e.execute(Command::GetScene { doc: 1 }).unwrap() {
+        CommandResult::Scene { units, entities, .. } => {
+            assert_eq!(units, LengthUnit::Inch);
+            assert_eq!(
+                serde_json::to_string(&entities).unwrap(),
+                before,
+                "scene geometry must stay canonical millimeters"
+            );
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    match e.execute(Command::ListDocuments).unwrap() {
+        CommandResult::Documents { docs } => assert_eq!(docs[0].units, LengthUnit::Inch),
+        r => panic!("unexpected result {r:?}"),
+    }
+    match e.execute(Command::GetProgram { doc: 1 }).unwrap() {
+        CommandResult::Program { units, program, .. } => {
+            assert_eq!(units, LengthUnit::Inch);
+            match &program[0] {
+                Command::AddBox { size, .. } => match &size[0] {
+                    Scalar::Number(v) => assert_eq!(*v, 25.4),
+                    other => panic!("unexpected program scalar {other:?}"),
+                },
+                other => panic!("unexpected program step {other:?}"),
+            }
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // Distance 25.4 mm = 1 in; positions and delta convert too.
+    match e
+        .execute(Command::Measure {
+            doc: 1,
+            a: MeasureTarget::Point { point: [0.0, 0.0, 0.0] },
+            b: Some(MeasureTarget::Point { point: [25.4, 0.0, 0.0] }),
+            plane: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Measured(report) => {
+            assert_eq!(report.units, LengthUnit::Inch);
+            assert!((report.distance.unwrap() - 1.0).abs() < 1e-12);
+            assert_eq!(report.delta.unwrap(), [1.0, 0.0, 0.0]);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // Validation: 25.4 mm cube = 1 in³ and ±0.5 in bbox.
+    match e.execute(Command::Validate { doc: 1, entities: None, min_wall_mm: None, overhang_angle_deg: None, layer_height_mm: None, min_feature_mm: None, bridge_angle_deg: None }).unwrap() {
+        CommandResult::Validated { units, totals, solids, .. } => {
+            assert_eq!(units, LengthUnit::Inch);
+            assert!((totals.volume - 1.0).abs() < 1e-5, "{}", totals.volume);
+            assert!((solids[0].volume - 1.0).abs() < 1e-5);
+            let bbox = solids[0].bbox;
+            assert!((bbox.min[2] - 0.0).abs() < 1e-5, "{bbox:?}");
+            assert!((bbox.max[2] - 1.0).abs() < 1e-5, "{bbox:?}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // Mass properties: volume 1 in³, surface area 6 in², centroid inches.
+    match e
+        .execute(Command::MassProperties {
+            doc: 1,
+            entities: Some(vec![id]),
+            material: None,
+            density_g_cm3: None,
+        })
+        .unwrap()
+    {
+        CommandResult::MassPropertiesMeasured(report) => {
+            assert_eq!(report.units, LengthUnit::Inch);
+            assert!((report.solids[0].volume - 1.0).abs() < 1e-5);
+            assert!((report.solids[0].surface_area - 6.0).abs() < 1e-5);
+            assert!(report.solids[0].mass_g.is_none());
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // BOM converts volume/area but keeps mass and cost untouched.
+    match e.execute(Command::BillOfMaterials { doc: 1 }).unwrap() {
+        CommandResult::Bom { units, total_volume, total_surface_area, .. } => {
+            assert_eq!(units, LengthUnit::Inch);
+            assert!((total_volume - 1.0).abs() < 1e-5);
+            assert!((total_surface_area - 6.0).abs() < 1e-5);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // Fit table (0.40 mm free clearance) displays in inches.
+    match e
+        .execute(Command::Fit {
+            doc: 1,
+            class: FitClass::Free,
+            nominal_mm: Some(25.4),
+            hole_mm: None,
+            material: None,
+            printer_tolerance_mm: None,
+            hole_shrink_mm: Some(0.0),
+            elephant_foot_mm: None,
+        })
+        .unwrap()
+    {
+        CommandResult::FitComputed { report, .. } => {
+            assert_eq!(report.units, LengthUnit::Inch);
+            assert!((report.classes[0].radial_clearance_mm - 0.4 / 25.4).abs() < 1e-12);
+            assert!((report.modeled_hole_mm.unwrap() - (25.4 + 0.8) / 25.4).abs() < 1e-12);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // Undo restores the unit choice without touching the model.
+    e.execute(Command::Undo { doc: 1 }).unwrap();
+    match e.execute(Command::GetUnits { doc: 1 }).unwrap() {
+        CommandResult::Units { units, .. } => assert_eq!(units, LengthUnit::Millimeter),
+        r => panic!("unexpected result {r:?}"),
+    }
+    // Clear resets units too.
+    e.execute(Command::SetUnits { doc: 1, units: LengthUnit::Centimeter }).unwrap();
+    e.execute(Command::ClearDocument { doc: 1 }).unwrap();
+    match e.execute(Command::GetUnits { doc: 1 }).unwrap() {
+        CommandResult::Units { units, .. } => assert_eq!(units, LengthUnit::Millimeter),
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
+fn display_units_round_trip_in_wcad_and_drive_drawing_text() {
+    let mut e = engine();
+    add_box(&mut e, [0.0, 0.0, 12.7], [25.4, 25.4, 25.4]);
+    e.execute(Command::SetUnits { doc: 1, units: LengthUnit::Inch }).unwrap();
+
+    let dir = std::env::temp_dir();
+    let stem = format!("wright_units_{}", std::process::id());
+    let path = dir.join(format!("{stem}.wcad")).to_string_lossy().into_owned();
+    let path2 = dir.join(format!("{stem}_2.wcad")).to_string_lossy().into_owned();
+    let svg = dir.join(format!("{stem}.svg")).to_string_lossy().into_owned();
+
+    e.execute(Command::SaveDocument { doc: 1, path: path.clone(), source: None }).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"units\": \"in\""), "{text}");
+
+    let mut reopened = Engine::new();
+    match reopened.execute(Command::OpenDocument { path: path.clone(), name: None }).unwrap() {
+        CommandResult::DocumentOpened { doc, units, commands, .. } => {
+            assert_eq!(doc, 1);
+            assert_eq!(units, LengthUnit::Inch);
+            assert_eq!(commands, 1);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    match reopened.execute(Command::GetUnits { doc: 1 }).unwrap() {
+        CommandResult::Units { units, .. } => assert_eq!(units, LengthUnit::Inch),
+        r => panic!("unexpected result {r:?}"),
+    }
+    // Save -> open -> save is byte-identical with a non-mm unit.
+    reopened.execute(Command::SaveDocument { doc: 1, path: path2.clone(), source: None }).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&path2).unwrap());
+
+    // Drawing labels use inches and the title block names the unit.
+    reopened
+        .execute(Command::ExportDrawing {
+            doc: 1,
+            path: svg.clone(),
+            format: DrawingFormat::Svg,
+            views: None,
+            scale: None,
+            hidden_lines: None,
+            dimensions: None,
+            balloons: None,
+            bom: None,
+            title: Some("inch block".into()),
+            annotations: None,
+            revisions: None,
+            sheets: None,
+            config: None,
+        })
+        .unwrap();
+    let sheet = std::fs::read_to_string(&svg).unwrap();
+    assert!(sheet.contains("UNITS in"), "{sheet}");
+    assert!(!sheet.contains("UNITS mm"), "{sheet}");
+    assert!(sheet.contains(">1</text>"), "25.4 mm must dimension as 1 in");
+
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(path2);
+    let _ = std::fs::remove_file(svg);
+}
+
+#[test]
+fn length_unit_aliases_and_invalid_units() {
+    assert_eq!(LengthUnit::parse("inch").unwrap(), LengthUnit::Inch);
+    assert_eq!(LengthUnit::parse(" Inches ").unwrap(), LengthUnit::Inch);
+    assert_eq!(LengthUnit::parse("millimeters").unwrap(), LengthUnit::Millimeter);
+    assert_eq!(LengthUnit::parse("metre").unwrap(), LengthUnit::Meter);
+    assert_eq!(LengthUnit::parse("feet").unwrap(), LengthUnit::Foot);
+    assert!(LengthUnit::parse("furlong").unwrap_err().contains("valid: mm"));
+
+    let parsed: Command =
+        serde_json::from_str(r#"{"method":"set_units","doc":1,"units":"inch"}"#).unwrap();
+    match parsed {
+        Command::SetUnits { doc, units } => {
+            assert_eq!(doc, 1);
+            assert_eq!(units, LengthUnit::Inch);
+        },
+        other => panic!("unexpected command {other:?}"),
+    }
+    // Serialization normalizes to the canonical short string.
+    assert_eq!(serde_json::to_value(LengthUnit::Inch).unwrap(), serde_json::json!("in"));
+    let alias: Command =
+        serde_json::from_str(r#"{"method":"set_units","doc":1,"unit":"inch"}"#).unwrap();
+    match alias {
+        Command::SetUnits { units, .. } => assert_eq!(units, LengthUnit::Inch),
+        other => panic!("unexpected command {other:?}"),
+    }
+    let err = serde_json::from_str::<Command>(
+        r#"{"method":"set_units","doc":1,"units":"furlong"}"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("unknown length unit"), "{err}");
+
+    let mut e = Engine::new();
+    e.execute(Command::CreateDocument {
+        name: "inch sheet".into(),
+        doc: Some(5),
+        units: Some(LengthUnit::Inch),
+    })
+    .unwrap();
+    match e.execute(Command::GetUnits { doc: 5 }).unwrap() {
+        CommandResult::Units { units, .. } => assert_eq!(units, LengthUnit::Inch),
         r => panic!("unexpected result {r:?}"),
     }
 }

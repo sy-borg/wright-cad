@@ -894,6 +894,7 @@ pub(crate) fn diff_documents(
 
     SceneDiffReport {
         doc,
+        units: wright_protocol::LengthUnit::Millimeter,
         against,
         against_name,
         changed,

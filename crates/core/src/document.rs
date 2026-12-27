@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::{
     Bbox, BooleanOp, Command, CommandResult, ConfigInfo, DatumInfo, DocId, DocumentSnapshot,
-    EntityId, EntitySnapshot, IdChange, Mat4, MaterialSpec, Mesh, ParamInfo, ProgramOp,
+    EntityId, EntitySnapshot, IdChange, LengthUnit, Mat4, MaterialSpec, Mesh, ParamInfo, ProgramOp,
     ReferenceReport, RevolveAxis, Rgba, SavedParameter, Scalar, SketchElement, SketchPlane,
     SourceDoc, SVec3,
     Vec3, DOCUMENT_FORMAT, DOCUMENT_VERSION, PROTOCOL_VERSION,
@@ -139,6 +139,9 @@ pub(crate) fn check_bounds(name: &str, value: f64, p: &Param) -> Result<()> {
 /// [`Document`] instead, so they can never be captured by history by accident.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DocState {
+    /// Display length unit. Canonical geometry and the program always stay in
+    /// millimeters; this only scales reports, overlays and drawing text.
+    pub(crate) units: LengthUnit,
     pub(crate) next_entity: EntityId,
     pub(crate) next_instance: u64,
     pub(crate) entities: BTreeMap<EntityId, Entity>,
@@ -413,6 +416,11 @@ impl Document {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
+    }
+
+    /// Display length unit for reports, overlays and drawing text.
+    pub(crate) fn units(&self) -> LengthUnit {
+        self.state.units
     }
 
     /// Reset to an empty program and scene, keeping the document id and
@@ -1121,6 +1129,7 @@ impl Document {
             version: DOCUMENT_VERSION,
             protocol: PROTOCOL_VERSION,
             name: self.name.clone(),
+            units: self.state.units,
             parameters: Self::saved_params(&self.state.params),
             program,
             suppressed: self.state.suppressed.iter().copied().collect(),
@@ -1159,6 +1168,7 @@ impl Document {
     pub(crate) fn from_snapshot(snapshot: DocumentSnapshot, id: DocId, name: String) -> Result<Self> {
         let mut d = Document::new(id, name);
         let DocumentSnapshot {
+            units,
             parameters,
             configs,
             active_config,
@@ -1170,6 +1180,7 @@ impl Document {
             program,
             ..
         } = snapshot;
+        d.state.units = units;
         d.state.params = parameters
             .iter()
             .map(|(k, p)| (k.clone(), Document::param_from_saved(p)))

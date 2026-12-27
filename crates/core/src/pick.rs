@@ -217,7 +217,7 @@ mod tests {
 
     fn engine_with_box() -> (Engine, EntityId) {
         let mut e = Engine::new();
-        e.execute(Command::CreateDocument { name: "pick".into(), doc: None }).unwrap();
+        e.execute(Command::CreateDocument { name: "pick".into(), doc: None, units: None }).unwrap();
         let entity = match e
             .execute(Command::AddBox {
                 doc: 1,

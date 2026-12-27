@@ -90,6 +90,11 @@ except the caller:
   boolean. Treat "no response within timeout" as unhealthy, not as "dead".
 - `close_document` removes a document; `clear_document` empties it and keeps
   the id. Ids start at 1 and are never reused within a process.
+- A document may carry a display length unit (`set_units`, default `mm`); the
+  choice is additive metadata persisted in `.wcad` (omitted at `mm`), while
+  program commands, parameters, geometry and report computation stay in
+  canonical millimeters. Report results and scene/document info gained an
+  optional `units` field; older readers ignore it.
 - Expressions, tessellation, and 3MF imports have hard resource bounds;
   exceeding them returns `-32602` and leaves the engine serving.
 

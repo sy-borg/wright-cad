@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::{
     AssemblyMassProperties, Bbox, ClearanceClassInfo, ClearanceReport, ClosestApproach,
-    CommandResult, DocId, EntityId, FitClass, MassPropertiesReport, MeasureReport,
+    CommandResult, DocId, EntityId, FitClass, LengthUnit, MassPropertiesReport, MeasureReport,
     MeasureTarget, MeasureTargetInfo, Mesh, SectionReport, SolidMassProperties, Vec3,
 };
 
@@ -65,6 +65,7 @@ pub fn measure(
 
     let mut report = MeasureReport {
         doc,
+        units: LengthUnit::Millimeter,
         a: a.info.clone(),
         b: b.as_ref().map(|b| b.info.clone()),
         distance: None,
@@ -252,6 +253,7 @@ pub fn mass_properties(
 
     Ok(CommandResult::MassPropertiesMeasured(MassPropertiesReport {
         doc,
+        units: LengthUnit::Millimeter,
         solids,
         assembly,
         material: override_spec.as_ref().map(|m| m.name.clone()),
@@ -391,6 +393,7 @@ pub fn clearance(
 
     Ok(CommandResult::ClearanceMeasured(ClearanceReport {
         doc,
+        units: LengthUnit::Millimeter,
         a,
         a_name: ea.name.clone(),
         b,

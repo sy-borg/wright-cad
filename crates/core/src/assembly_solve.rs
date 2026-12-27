@@ -955,6 +955,7 @@ fn build_report(
 
     Ok(MateSystemReport {
         doc,
+        units: wright_protocol::LengthUnit::Millimeter,
         solved: conflicts.is_empty(),
         dof,
         equations,

@@ -47,7 +47,9 @@ atomically. patch_program inserts/removes/replaces/reorders program steps with a
 dry run that reports surviving and renumbered ids plus a scene diff; suppress
 turns a step off without deleting it for A/B variants; batch{commands,
 atomic:true} rolls a failed multi-command batch back.
-Units: millimeters and degrees. Z is up. Colors are [r,g,b,a] floats 0..1.
+Units: canonical millimeters and degrees; set_units{doc,units} changes the
+display unit (mm/cm/m/in/ft) for reports, drawing text and viewer labels. Z is
+up. Colors are [r,g,b,a] floats 0..1.
 Paths: tool results include `workspace_root` when the engine is confined to a
 hosted project. In that mode every path is RELATIVE to `workspace_root`
 (for example "renders/part.png"), never the shell cwd, and absolute paths or
@@ -167,11 +169,15 @@ New to Wright? Call wright_help{topic:"start"} first; the command reference
 below is also available as short topic guides via wright_help{topic:"..."}.
 Commands: initialize{} (handshake; reports `workspace_root` when confined to a
 hosted project), mcp_manifest{} (the adapter manifest: instructions,
-tool definitions and help guides), list_documents{}, create_document{name,doc?}
-  (doc is an unused id >= 1; omit it to allocate the next one — pass it to
-  create+populate in a single batch), close_document{doc},
+tool definitions and help guides), list_documents{}, create_document{name,doc?,
+  units?} (doc is an unused id >= 1; omit it to allocate the next one — pass
+  it to create+populate in a single batch; units optionally sets the display
+  length unit), close_document{doc},
 clear_document{doc} (reset program/parameters/geometry in place, keeping the
   id and name; undoable),
+set_units{doc,units} (display length unit: mm/cm/m/in/ft, alias inch; geometry,
+  program and saved files stay canonical mm; undoable and saved with the doc),
+get_units{doc} (display unit),
 set_parameter{doc,name,value(number|string expression),description?,min?,max?,
   step?,unit?,derived?} (returns rebuilt/reused geometry-feature counts and
   total program steps. min/max/step/unit describe the knob; derived:true makes
@@ -485,8 +491,8 @@ save_document{doc,path,source?} (writes a .wcad JSON file: the program plus
   remembered on the document, so get_program returns it immediately too),
 open_document{path,name?} (loads a .wcad file as a NEW document and replays it;
   returns doc, name, counts; the stored name is used unless name overrides),
-get_program{doc} (read-only program + effective/base parameters + configs +
-  active_config + datums + embedded source — the complete handoff: the source
+get_program{doc} (read-only program + display units + effective/base
+  parameters + configs + active_config + datums + embedded source — the complete handoff: the source
   is the canonical script; the program is the replayable IR. `suppressed`
   lists step indexes replay skips),
 patch_program{doc,ops,dry_run?} (edit the program in place. Each op is
@@ -654,7 +660,9 @@ SCENE_BBOX_NOTE = (
     "world_bbox = axis-aligned box after translation/rotation_deg/scale; "
     "local_bbox = mesh-local box before placement. Boolean/import results "
     "recenter the local mesh on its own bbox center (stored in translation), "
-    "so local_bbox is centered near [0,0,0]."
+    "so local_bbox is centered near [0,0,0]. Scene geometry is always in "
+    "canonical millimeters; the top-level 'units' field is the document's "
+    "display unit for reports, drawings and labels."
 )
 
 RENDER_DESCRIPTION = """Render the document to a PNG image, returned inline as an
@@ -1211,6 +1219,7 @@ class McpServer:
             entities.append(entry)
         payload = {
             "doc": doc,
+            "units": scene.get("units", "mm"),
             "parameters": params["params"],
             "entities": entities,
             "bbox_note": SCENE_BBOX_NOTE,

@@ -428,7 +428,7 @@ footer{padding:0 0 48px}
 <section id="protocol">
   <div class="wrap">
     <h2>A protocol an agent can learn in a minute</h2>
-    <p class="intro">Line-delimited JSON-RPC 2.0, one request and one response per line. Dimensions are expressions over named parameters, in millimeters and degrees, with Z up.</p>
+    <p class="intro">Line-delimited JSON-RPC 2.0, one request and one response per line. Dimensions are expressions over named parameters, stored in canonical millimeters and degrees, with Z up; <code>set_units</code> converts reports and display text to mm, cm, m, in or ft.</p>
 
     <div class="cols">
       <div>
@@ -481,6 +481,7 @@ footer{padding:0 0 48px}
       <div><h3>Import → parametric</h3><p><code>import_dxf</code>/<code>import_svg</code> turn drawings into constraint-solved sketches; <code>section</code>/<code>project</code> cut or project a solid into sketch geometry; <code>primitives</code> recovers planar faces, cylinder axes/radii and holes; <code>repair_mesh</code> fills holes, fixes winding and removes non-manifold junk. Mesh in → sketch → parametric part out.</p></div>
       <div><h3>2D and STEP output</h3><p><code>export_dxf</code>/<code>export_svg</code> write sketch-local drawings and cutter profiles; <code>export_step</code> writes an honest AP214 faceted B-rep, with open pieces as surface models. STEP import stays out of scope.</p></div>
       <div><h3>Assemblies and drawings</h3><p>Embedded parts, instances with parameter overrides, connectors and mates, BOM and interference checks; <code>export_drawing</code> produces deterministic SVG/DXF/PDF sheets with section, detail and auxiliary views, hatching, feature dimensions and hole callouts, tolerances/GD&amp;T, revisions and multi-sheet output.</p></div>
+      <div><h3>Display units</h3><p><code>set_units</code> chooses mm, cm, m, in/inch or ft for a document. Program, parameters, geometry and <code>.wcad</code> stay canonical millimeters; reports, drawing text and viewer labels convert for display, and the setting is undoable and saved with the document.</p></div>
     </div>
   </div>
 </section>
@@ -585,6 +586,7 @@ python3 -m venv .venv
           <li><b>M27 Sketch and solid vocabulary</b> <span>ellipses, points, text, sketch fillet/chamfer/patterns/booleans, split, offset, thicken, draft, rib, emboss, variable fillets, asymmetric chamfers, holed lofts, twisted/tapered sweeps</span></li>
           <li><b>M28 Assembly maturity</b> <span>system mate solve with DOF and conflicts, gear/rack/cam mates, part refresh, exploded views, per-instance finish, BOM mass roll-up</span></li>
           <li><b>M29 Drawing maturity</b> <span>section, detail and auxiliary views with hatching, feature dimensions and hole callouts, tolerances and GD&amp;T, revisions, multi-sheet SVG/DXF/PDF</span></li>
+          <li><b>M33 Configurable display units</b> <span>mm/cm/m/in/ft display with canonical millimeter storage, converted reports and drawing text, saved and undoable</span></li>
         </ul>
       </div>
       <div>
@@ -606,7 +608,7 @@ python3 -m venv .venv
       <div><small>Project</small><span class="big">Wright CAD</span></div>
       <div><small>Licence</small><a href="https://github.com/sy-borg/wright-cad/blob/master/LICENSE">MIT</a></div>
       <div><small>Source</small><a href="https://github.com/sy-borg/wright-cad">sy-borg/wright-cad</a></div>
-      <div><small>Status</small>Milestone 29 · Drawing maturity</div>
+      <div><small>Status</small>Milestone 33 · Configurable display units</div>
     </div>
   </div>
 </footer>

@@ -103,7 +103,8 @@ Commands, grouped by intent:
 
 - **Documents**: `initialize`, `mcp_manifest` (the engine-declared MCP
   tool/help manifest for remote adapters), `list_documents`, `create_document`,
-  `close_document`, `clear_document` (reset in place, keeping id and name)
+  `close_document`, `clear_document` (reset in place, keeping id and name),
+  `set_units`, `get_units` (display length unit; canonical storage stays mm)
 - **Primitives**: `add_box`, `add_sphere`, `add_cylinder`
 - **Modelling**: `boolean`, `fuse_mesh`, `transform`, `set_color`,
   `set_material`, `delete`, `fillet`, `chamfer`, `split`, `offset_solid`,
@@ -143,10 +144,11 @@ Commands, grouped by intent:
   `compare_render`, `set_calibration`, `save_document`, `open_document`
 - **History**: `undo`, `redo`
 
-`get_program` returns the program, the parameters (effective and base), the
-suppressed step indexes, the named configurations, the named datums and any
-embedded authoring source — the complete handoff for the script-as-source
-workflow.
+`get_program` returns the program, the display units, the parameters
+(effective and base), the suppressed step indexes, the named configurations,
+the named datums and any embedded authoring source — the complete handoff for
+the script-as-source workflow. Program commands and parameter values remain
+canonical millimeters/degrees regardless of the display unit.
 
 `transform{doc,entity,translation?,rotation_deg?,scale?,compose?}` **sets** an
 entity's pose by default: each provided component replaces that field and
@@ -345,8 +347,9 @@ written, and the header timestamp is fixed, so repeated exports are
 byte-identical. STEP **import** is deliberately absent: real STEP files are
 mostly trimmed analytic surfaces, a different kernel problem.
 
-Conventions: millimeters, degrees, RGBA floats. Z is up — primitives are
-axis-aligned and `add_cylinder` extrudes along +Z. Document ids start at 1;
+Conventions: canonical millimeters, degrees, RGBA floats; a document may
+choose a display length unit (`set_units`, display-only). Z is up — primitives
+are axis-aligned and `add_cylinder` extrudes along +Z. Document ids start at 1;
 `create_document` takes an optional explicit `doc`, so create + populate is one
 round trip. Geometry is baked centered on the entity origin; placement is
 `T · Rz · Ry · Rx · S` (extrinsic XYZ rotation). Boolean and mesh-import
@@ -354,10 +357,11 @@ results are recentered on their own bounding-box center: the local mesh is
 shifted to the origin (so its local bbox is centered near `[0,0,0]`) and the
 world center is stored in `translation`. `get_scene` reports the local mesh
 plus a world-space `world_bbox` per entity (the final axis-aligned box after
-translation, rotation and scale); it also carries the derived `hidden` flag for
-consumed boolean operands and construction sketches. `wright_scene` adds a
-`bbox_note` stating the same relationship. A placed part member also carries
-its owning `instance` id and `part` name.
+translation, rotation and scale) and the document's display `units`; geometry
+in the scene stays canonical millimeters. It also carries the derived `hidden`
+flag for consumed boolean operands and construction sketches. `wright_scene`
+adds a `bbox_note` stating the same relationship. A placed part member also
+carries its owning `instance` id and `part` name.
 
 ## The program is the function; the script is the source of truth
 
@@ -415,6 +419,38 @@ advisory (it tells an agent or UI how to move the knob). `derived:true` marks a
 moves, cannot be set directly, and cannot be overridden by a variant. Derived
 parameters are ordered by their dependencies, so a cycle fails with the names
 involved instead of silently keeping whichever value happened to be there.
+
+### Display units
+
+A document has a display length unit, defaulting to `mm`:
+`set_units{doc,units}` accepts `mm`, `cm`, `m`, `in` (alias `inch`) or `ft`,
+`get_units{doc}` reads it, and `list_documents` / `get_scene` / `get_program`
+report it. This is a **presentation choice only**: the program, parameters,
+geometry, meshes, validation math and `.wcad` stay canonical millimeters and
+degrees, so changing units never changes ids, meshes, signatures or replay.
+Reports (`measure`, `mass_properties`, `clearance`, `validate`, `fit`,
+`suggest_orientation`, `arrange`, `bill_of_materials`, `check_interference`,
+`faces`, `edges`, `primitives`, `diff_scene`, mates and `compare_render`) carry
+a `units` field and express their length/area/volume fields in it (mass stays
+grams, angles stay degrees; legacy field names such as `radial_clearance_mm`
+and `printer_tolerance_mm` keep their names for wire compatibility, but their
+values follow `units`). Drawing sheets convert dimension, hole-callout,
+tolerance and GD&T text plus the title-block `UNITS`; the viewer converts pick
+coordinates in its HUD and shows the unit. Geometry-bearing results
+(`get_scene`, `pick`, edge/face selectors) stay canonical millimeters because
+they feed rendering and commands; **command inputs always expect canonical
+mm/degrees** (use expression unit suffixes such as `"25.4mm"` or `"1in"` for
+unit-aware program input). No suffix is needed to *display* in inches:
+
+```python
+cad.set_units(doc, "inch")          # normalized to "in"
+cad.measure(doc, [0, 0, 0], [25.4, 0, 0])["distance"]   # 1.0, units: "in"
+cad.set_units(doc, "mm")            # undoable like any other document edit
+```
+
+The choice is saved in `.wcad` as `"units"` (omitted for millimeters so
+default files keep their exact bytes), survives save/open, is undoable, and
+`clear_document` resets it to `mm`.
 
 ### Variants: one script, a family
 
@@ -1579,6 +1615,19 @@ editing is deliberately not a goal: replay is deterministic and
       width/height; tolerances and GD&T; revision tables; multi-sheet output;
       and PDF export. The existing deterministic sheet writer carries the new
       view types.
+- [x] **M33 — Configurable display units**: documents gain a units option
+      (`mm`, `cm`, `m`, `in`/`inch`, `ft`) via `set_units`/`get_units` so
+      lengths are shown in the chosen unit while the engine, program
+      parameters, geometry and `.wcad` stay in canonical millimetres.
+      Conversion is display-only: measurement/validation/BOM/mass/clearance/
+      fit/orientation/feature reports carry `units` and convert their numeric
+      fields at the command boundary, drawing dimension/hole/tolerance text and
+      the title block convert, and the viewer converts pick coordinates and
+      shows the unit. Explicit unit suffixes in expression inputs still convert
+      to mm/degrees; scene geometry and ready-made selectors stay canonical mm
+      for rendering and command input. The choice is undoable, persisted in
+      the snapshot (omitted at mm for byte-stable default saves), and reported
+      by document/scene/program queries.
 
 ### Next
 
@@ -1601,31 +1650,23 @@ The remaining milestones, in dependency order:
       The cloud side (plan entitlement, one engine connection per client) is
       tracked in the `wright-cloud` roadmap; the wire contract stays
       [`docs/protocol.md`](docs/protocol.md).
-- [ ] **M33 — Configurable display units**: documents gain a units option
-      (`mm`, `inch`, and similar) so lengths are shown in the chosen unit while
-      the engine, program parameters, geometry and `.wcad` stay in canonical
-      millimetres. Conversion is display-only: reports, viewport overlays and
-      drawing/BOM text convert on output. Explicit unit suffixes in expression
-      inputs already convert to mm/degrees (M26); this milestone makes the
-      document's unit the default for display and unsuffixed output. One
-      canonical unit keeps replay deterministic and booleans/fits unchanged; the
-      choice rides along with the document and is reported back to clients.
 - [ ] **Later / UI polish**: a Rust MCP server and PyO3 bindings.
 
 ## Status
 
-Milestone 29 is complete: the drawing sheet is now a production deliverable.
-Section views cut on a plane or datum and hatch the cut face, detail views crop
-and enlarge a circular region with a boundary and scale note, and auxiliary
-views look along an inclined direction. Dimensions are per-feature — the
-controlling planar face and every face-on hole — instead of only the outer
-silhouette, with `Ø… THRU`/`DEPTH` callouts. Annotations carry leaders,
-tolerances and GD&T feature-control frames; revisions feed a revision table and
-the title block; `sheets` writes numbered SVG/DXF files or one multi-page PDF
-from the engine's own deterministic vector writer. The suite is **396 tests**
-(365 core + 6 protocol + 8 server + 17 viewer), covering the solver and
+Milestone 33 is complete: documents have a configurable display length unit
+(`mm`, `cm`, `m`, `in`/`inch`, `ft`) while the program, parameters, geometry
+and `.wcad` stay in canonical millimetres. Reports carry `units` and convert
+for display, drawing dimension/hole/tolerance/title-block text converts,
+viewer pick coordinates and labels convert, and the choice is undoable and
+persisted without changing replay or default save bytes. That builds on the
+M29 drawing deliverable: section, detail and auxiliary views with hatching,
+per-feature dimensions and hole callouts (`Ø… THRU`/`DEPTH`), tolerances and
+GD&T frames, revision tables, and multi-sheet SVG/DXF/PDF output from the
+engine's own deterministic vector writer. The suite is **473 tests** (425 core
++ 12 protocol + 19 server + 17 viewer), covering the solver and
 sketches, solids/booleans/edges, persistence and export, picking and
-script-as-source,
+script-as-source, display-unit conversion and persistence,
 validation and scene diffs, stable face/edge references, incremental rebuilds,
 program patching and suppression, parametric pattern counts, shape leverage,
 interoperability (STL/OBJ/3MF, DXF/SVG import and export, STEP), import →

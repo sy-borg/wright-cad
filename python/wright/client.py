@@ -789,15 +789,21 @@ class Wright:
     def list_documents(self) -> list[dict[str, Any]]:
         return self._request("list_documents")["docs"]
 
-    def create_document(self, name: str = "untitled", doc: int | None = None) -> dict[str, Any]:
+    def create_document(
+        self,
+        name: str = "untitled",
+        doc: int | None = None,
+        units: str | None = None,
+    ) -> dict[str, Any]:
         """Create a document.
 
         Omit ``doc`` to allocate the next id (ids start at 1). Pass an
         explicit unused id (≥ 1) when a single batch should create and then
         address the document: ``create_document("part", doc=10)`` followed by
-        commands with ``doc=10``.
+        commands with ``doc=10``. ``units`` optionally sets the display length
+        unit (``mm``, ``cm``, ``m``, ``in``/``inch``, ``ft``; default ``mm``).
         """
-        return self._request("create_document", name=name, doc=doc)
+        return self._request("create_document", name=name, doc=doc, units=units)
 
     def close_document(self, doc: int) -> dict[str, Any]:
         return self._request("close_document", doc=doc)
@@ -811,12 +817,28 @@ class Wright:
         """
         return self._request("clear_document", doc=doc)
 
+    def set_units(self, doc: int, units: str) -> dict[str, Any]:
+        """Set the document's display length unit (default ``"mm"``).
+
+        Accepts ``mm``, ``cm``, ``m``, ``in`` (alias ``inch``) and ``ft``.
+        Geometry, parameters, the program and the saved ``.wcad`` stay in
+        canonical millimeters; reports and drawing text convert for display
+        and carry a ``units`` field. The setting is saved with the document
+        and is one undo step.
+        """
+        return self._request("set_units", doc=doc, units=units)
+
+    def get_units(self, doc: int) -> str:
+        """Return the document's display length unit (``"mm"``, ``"in"``, ...)."""
+        return self._request("get_units", doc=doc)["units"]
+
     def document(
         self,
         name: str = "untitled",
         *,
         reset: bool = False,
         doc: int | None = None,
+        units: str | None = None,
     ) -> int:
         """Return the id of the document named ``name``, creating it if needed.
 
@@ -826,14 +848,15 @@ class Wright:
         Without ``reset`` an existing document is reused as-is (useful for a
         follow-up step that adds to the previous build).
 
-        ``doc`` is an optional explicit id used only when creating.
+        ``doc`` is an optional explicit id used only when creating;
+        ``units`` optionally sets the display length unit on creation.
         """
         for info in self.list_documents():
             if info["name"] == name:
                 if reset:
                     self.clear_document(info["doc"])
                 return info["doc"]
-        return self.create_document(name, doc=doc)["doc"]
+        return self.create_document(name, doc=doc, units=units)["doc"]
 
     # -- parameters (the agent-authored "function") ---------------------------
 
@@ -2551,6 +2574,11 @@ class Wright:
         sketches that only feed consumed solids; hidden entities stay in the
         scene and replay but are skipped by default in render, validate,
         measure, orientation and exports.
+
+        The result also carries the document's display ``units``. Scene
+        geometry stays canonical millimeters (shared with picking/rendering);
+        reports such as :meth:`measure`, :meth:`validate` and
+        :meth:`bill_of_materials` convert their numeric fields to that unit.
         """
         return self._request("get_scene", doc=doc)
 
@@ -2852,8 +2880,10 @@ class Wright:
     def get_program(self, doc: int) -> dict[str, Any]:
         """Read-only view of the program, parameters and embedded source.
 
-        Returns ``name``, ``params`` (effective), ``base_params``, ``program``
-        (the modeling commands with expression arguments intact),
+        Returns ``name``, ``units`` (display unit; program and parameter values
+        themselves stay canonical mm/degrees), ``params`` (effective),
+        ``base_params``, ``program`` (the modeling commands with expression
+        arguments intact),
         ``suppressed`` (step indexes replay skips), ``configs``,
         ``active_config``, ``datums`` and, when the document was saved with
         one, ``source`` — the authoring script that rode along in the

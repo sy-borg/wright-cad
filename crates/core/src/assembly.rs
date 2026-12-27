@@ -1435,6 +1435,7 @@ pub fn check_interference(
 
     Ok(CommandResult::Interference {
         doc,
+        units: d.units(),
         ok: hits.is_empty(),
         checked,
         tolerance,
@@ -1474,6 +1475,7 @@ mod tests {
             .execute(Command::CreateDocument {
                 name: name.into(),
                 doc: None,
+                units: None,
             })
             .unwrap()
         {

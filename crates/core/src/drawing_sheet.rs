@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::{
     CommandResult, DocId, DrawingAnnotation, DrawingFormat, DrawingRevision, DrawingSheetSpec,
-    DrawingViewSpec, Mat4, Vec3, ViewKind,
+    DrawingViewSpec, LengthUnit, Mat4, Vec3, ViewKind,
 };
 
 use crate::drawing::{self, Curve, CurveKind, Drawing, Role};
@@ -1211,13 +1211,25 @@ fn arrowhead(d: &mut Drawing, layer: usize, tip: [f64; 2], dir: [f64; 2]) {
     }
 }
 
-fn dimension_text(v: f64) -> String {
-    // Two decimals are plenty for a drawing, and trailing zeros are trimmed.
-    let rounded = (v * 100.0).round() / 100.0;
+fn dimension_text(v: f64, unit: LengthUnit) -> String {
+    // Model values are canonical mm; convert only the label. Millimeters keep
+    // two decimals (existing drawing bytes stay stable); other units get
+    // three so inch dimensions like 10 mm -> 0.394 remain useful.
+    let v = unit.from_mm(v);
+    let scale = if unit == LengthUnit::Millimeter { 100.0 } else { 1000.0 };
+    let rounded = (v * scale).round() / scale;
     drawing::number(rounded)
 }
 
-fn horizontal_dimension(d: &mut Drawing, layer: usize, x0: f64, x1: f64, y: f64, value: f64) {
+fn horizontal_dimension(
+    d: &mut Drawing,
+    layer: usize,
+    x0: f64,
+    x1: f64,
+    y: f64,
+    value: f64,
+    unit: LengthUnit,
+) {
     let lo = x0.min(x1);
     let hi = x0.max(x1);
     if hi - lo < 1e-6 {
@@ -1229,12 +1241,20 @@ fn horizontal_dimension(d: &mut Drawing, layer: usize, x0: f64, x1: f64, y: f64,
     line(d, layer, [hi, y - 2.0], [hi, y + 2.0]);
     arrowhead(d, layer, [lo, y], [1.0, 0.0]);
     arrowhead(d, layer, [hi, y], [-1.0, 0.0]);
-    let s = dimension_text(value);
+    let s = dimension_text(value, unit);
     let w = drawing::text_width(&s, 3.0);
     text(d, layer, [(lo + hi) * 0.5 - w * 0.5, y + 1.2], s, 3.0);
 }
 
-fn vertical_dimension(d: &mut Drawing, layer: usize, y0: f64, y1: f64, x: f64, value: f64) {
+fn vertical_dimension(
+    d: &mut Drawing,
+    layer: usize,
+    y0: f64,
+    y1: f64,
+    x: f64,
+    value: f64,
+    unit: LengthUnit,
+) {
     let lo = y0.min(y1);
     let hi = y0.max(y1);
     if hi - lo < 1e-6 {
@@ -1245,7 +1265,7 @@ fn vertical_dimension(d: &mut Drawing, layer: usize, y0: f64, y1: f64, x: f64, v
     line(d, layer, [x - 2.0, hi], [x + 2.0, hi]);
     arrowhead(d, layer, [x, lo], [0.0, 1.0]);
     arrowhead(d, layer, [x, hi], [0.0, -1.0]);
-    let s = dimension_text(value);
+    let s = dimension_text(value, unit);
     let w = drawing::text_width(&s, 3.0);
     text(d, layer, [x - 3.0 - w, (lo + hi) * 0.5 - 1.5], s, 3.0);
 }
@@ -1276,6 +1296,7 @@ fn add_feature_dimensions(
     v: &ViewBuilt,
     reports: &[Option<primitives::Report>],
     scale: f64,
+    unit: LengthUnit,
 ) {
     let dir = v.frame.dir;
     let mut face: Option<(f64, [f64; 2], [f64; 2], f64, f64)> = None;
@@ -1349,17 +1370,17 @@ fn add_feature_dimensions(
         if area >= planar_area * 0.01 && area >= 1.0 && w > 0.5 && h > 0.5 {
             let a = v.sheet_uv(lo);
             let b = v.sheet_uv(hi);
-            horizontal_dimension(out, layer, a[0], b[0], a[1] - DIM_OFFSET, w);
-            vertical_dimension(out, layer, a[1], b[1], a[0] - DIM_OFFSET, h);
-            add_hole_callouts(out, layer, v, holes, scale);
+            horizontal_dimension(out, layer, a[0], b[0], a[1] - DIM_OFFSET, w, unit);
+            vertical_dimension(out, layer, a[1], b[1], a[0] - DIM_OFFSET, h, unit);
+            add_hole_callouts(out, layer, v, holes, scale, unit);
             return;
         }
     }
     {
         let (x, y) = (v.origin[0], v.origin[1]);
-        horizontal_dimension(out, layer, x, x + v.size[0], y - DIM_OFFSET, v.model_size[0]);
-        vertical_dimension(out, layer, y, y + v.size[1], x - DIM_OFFSET, v.model_size[1]);
-        add_hole_callouts(out, layer, v, holes, scale);
+        horizontal_dimension(out, layer, x, x + v.size[0], y - DIM_OFFSET, v.model_size[0], unit);
+        vertical_dimension(out, layer, y, y + v.size[1], x - DIM_OFFSET, v.model_size[1], unit);
+        add_hole_callouts(out, layer, v, holes, scale, unit);
     }
 }
 
@@ -1369,6 +1390,7 @@ fn add_hole_callouts(
     v: &ViewBuilt,
     mut holes: Vec<Hole>,
     scale: f64,
+    unit: LengthUnit,
 ) {
     // Hole callouts to the right of the view, stacked so they cannot collide.
     holes.sort_by(|a, b| {
@@ -1393,12 +1415,12 @@ fn add_hole_callouts(
         let anchor = [center[0] + r * 0.707, center[1] + r * 0.707];
         let text_x = v.origin[0] + v.size[0] + 9.0;
         let callout = if hole.through {
-            format!("Ø{} THRU", dimension_text(hole.radius * 2.0))
+            format!("Ø{} THRU", dimension_text(hole.radius * 2.0, unit))
         } else {
             format!(
                 "Ø{} DEPTH {}",
-                dimension_text(hole.radius * 2.0),
-                dimension_text(hole.depth)
+                dimension_text(hole.radius * 2.0, unit),
+                dimension_text(hole.depth, unit)
             )
         };
         line(out, layer, anchor, [text_x - 2.0, y_text + 1.2]);
@@ -1428,20 +1450,20 @@ fn gdt_symbol(token: &str) -> String {
     }
 }
 
-fn tolerance_text(t: &wright_protocol::DimensionTolerance) -> String {
-    let upper = dimension_text(t.upper.abs());
+fn tolerance_text(t: &wright_protocol::DimensionTolerance, unit: LengthUnit) -> String {
+    let upper = dimension_text(t.upper.abs(), unit);
     match t.lower {
         Some(lower) if (lower - t.upper).abs() < 1e-9 => format!(" ±{upper}"),
-        Some(lower) => format!(" +{upper}/-{}", dimension_text(lower.abs())),
+        Some(lower) => format!(" +{upper}/-{}", dimension_text(lower.abs(), unit)),
         None => format!(" ±{upper}"),
     }
 }
 
-fn add_annotation(d: &mut Drawing, layer: usize, a: &DrawingAnnotation) {
+fn add_annotation(d: &mut Drawing, layer: usize, a: &DrawingAnnotation, unit: LengthUnit) {
     let label = {
         let mut label = a.text.clone();
         if let Some(t) = &a.tolerance {
-            label.push_str(&tolerance_text(t));
+            label.push_str(&tolerance_text(t, unit));
         }
         label
     };
@@ -1451,9 +1473,9 @@ fn add_annotation(d: &mut Drawing, layer: usize, a: &DrawingAnnotation) {
             let symbol = gdt_symbol(&frame.symbol);
             let value = match frame.symbol.trim().to_ascii_lowercase().as_str() {
                 "position" | "pos" | "concentricity" | "concentric" => {
-                    format!("Ø{}", dimension_text(frame.tolerance))
+                    format!("Ø{}", dimension_text(frame.tolerance, unit))
                 }
-                _ => dimension_text(frame.tolerance),
+                _ => dimension_text(frame.tolerance, unit),
             };
             let mut v = vec![symbol, value];
             for d in &frame.datums {
@@ -1533,6 +1555,7 @@ pub fn build(d: &Document, opts: &SheetOptions<'_>) -> Result<(Drawing, usize)> 
     if !scale.is_finite() || scale <= 0.0 {
         return Err(Error::Invalid("drawing scale must be > 0".into()));
     }
+    let unit = d.units();
     // Analytic features feed the per-feature dimensions and hole callouts;
     // compute them once per sheet, not once per view.
     let reports: Vec<Option<primitives::Report>> = items
@@ -1636,7 +1659,7 @@ pub fn build(d: &Document, opts: &SheetOptions<'_>) -> Result<(Drawing, usize)> 
         add_view_label(&mut out, l_note, v);
         let want_dims = specs[vi].dimensions.unwrap_or(dimensions);
         if want_dims && !matches!(v.kind, ViewKind::Iso | ViewKind::Detail) {
-            add_feature_dimensions(&mut out, l_dim, v, &reports, scale);
+            add_feature_dimensions(&mut out, l_dim, v, &reports, scale, unit);
         }
     }
 
@@ -1730,7 +1753,7 @@ pub fn build(d: &Document, opts: &SheetOptions<'_>) -> Result<(Drawing, usize)> 
         if a.text.trim().is_empty() && a.frame.is_none() {
             continue;
         }
-        add_annotation(&mut out, l_note, a);
+        add_annotation(&mut out, l_note, a, unit);
     }
 
     // Content bounds (views, dimensions, labels, balloons, notes).
@@ -1791,7 +1814,13 @@ pub fn build(d: &Document, opts: &SheetOptions<'_>) -> Result<(Drawing, usize)> 
         format!("REV {rev}"),
         3.0,
     );
-    text(&mut out, l_sheet, [tx + 82.0, ty + 2.5], "UNITS mm", 3.0);
+    text(
+        &mut out,
+        l_sheet,
+        [tx + 82.0, ty + 2.5],
+        format!("UNITS {}", unit.as_str()),
+        3.0,
+    );
 
     // BOM table above the title block, right-aligned.
     if bom && !rows.is_empty() {
@@ -2068,6 +2097,7 @@ mod tests {
             .execute(Command::CreateDocument {
                 name: name.into(),
                 doc: None,
+                units: None,
             })
             .unwrap()
         {

@@ -657,13 +657,20 @@ mod tests {
 
     #[test]
     fn create_and_open_notifications_name_the_new_document() {
-        let create = Command::CreateDocument { name: "bracket".into(), doc: None };
+        let create = Command::CreateDocument { name: "bracket".into(), doc: None, units: None };
         let created = CommandResult::DocumentCreated { doc: 7 };
         assert_eq!(notified_doc(&scene_changed(&create, &created)), Some(7));
 
         let open = Command::OpenDocument { path: "/tmp/a.wcad".into(), name: None };
         let opened =
-            CommandResult::DocumentOpened { doc: 8, name: "a".into(), commands: 1, params: 0, entities: 1 };
+            CommandResult::DocumentOpened {
+                doc: 8,
+                name: "a".into(),
+                commands: 1,
+                params: 0,
+                entities: 1,
+                units: wright_protocol::LengthUnit::Millimeter,
+            };
         assert_eq!(notified_doc(&scene_changed(&open, &opened)), Some(8));
     }
 

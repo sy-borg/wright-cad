@@ -40,8 +40,8 @@ COMMAND_GROUPS: "dict[str, tuple[str, ...]]" = {
     ),
     "documents and history": (
         "list_documents", "create_document", "close_document",
-        "clear_document", "get_scene", "get_parameters", "get_program",
-        "list_materials", "undo", "redo",
+        "clear_document", "set_units", "get_units", "get_scene",
+        "get_parameters", "get_program", "list_materials", "undo", "redo",
     ),
     "parameters, variants and datums": (
         "set_parameter", "remove_parameter", "set_config", "remove_config",
@@ -147,6 +147,9 @@ ALIASES = {
     "reload_part": "refresh_part",
     "table": "get_configs",
     "variant": "set_config",
+    "units": "set_units",
+    "unit": "set_units",
+    "display_units": "set_units",
 }
 
 
@@ -157,10 +160,11 @@ WRIGHT: START HERE
 ==================
 Wright CAD is a headless parametric CAD for 3D printing. You drive it with
 bus commands; every command is recorded in a document's program and can be
-replayed. Units are millimeters and degrees, Z is up.
+replayed. Internally lengths are millimeters and angles degrees; set_units
+selects display units (mm/cm/m/in/ft), and Z is up.
 
 The 90% path
-1. create_document{name, doc?}       (doc is an explicit unused id >= 1)
+1. create_document{name, doc?, units?} (doc is an explicit unused id >= 1)
 2. add primitives or sketch -> extrude, with expression dimensions
 3. set_parameter{doc,name,value}     to turn a knob; geometry rebuilds
 4. boolean{doc,op,entities}          to fuse/cut solids (sources kept, auto-hidden)
@@ -307,6 +311,12 @@ PROGRAM, PARAMETERS AND SAVING
 ==============================
 The program is the function; your script is the source of truth. Every
 modeling command is a step in it, so save/open replays deterministically.
+
+Display units: set_units{doc,units:"mm"|"cm"|"m"|"in"|"ft"} (alias "inch")
+changes how measurements, validation/BOM reports, viewer labels and drawing
+text display lengths; get_units{doc} reads it. The program, parameters,
+geometry and .wcad remain canonical millimeters — use unit suffixes in
+expressions ("2in") for unit-aware input.
 
 Parameters: set_parameter{doc,name,value,description?,min?,max?,step?,unit?,
 derived?}. `value` may be a number or an expression ("wall*2", "width/3").
@@ -471,6 +481,9 @@ Do not read dimensions off a render; ask.
     press table with required vs measured radial clearance.
 
 These change no state and are not program steps, so ask freely before cutting.
+Numeric fields are reported in the document's display unit and carry `units`
+(default mm; set_units changes it); command inputs remain canonical mm/degrees,
+so suffix values ("1in") or convert before feeding a report back in.
 """
 
 IMPORT = """\
@@ -533,11 +546,11 @@ allowed, relative to the shell cwd or WRIGHT_PREVIEW_DIR; never sent to the
 engine). `render_offscreen` via wright_execute mirrors too. Orthographic views
 come from render_offscreen (ortho:true) or compare_render's `view`.
 
-wright_scene{doc} is the cheap text check: parameters plus each entity's id,
-name, placement, world_bbox and mesh stats (no raw meshes). Use it before
-referencing ids or positions. world_bbox is the final world AABB after
-translation/rotation_deg/scale; local_bbox is the mesh-local box before
-placement. Boolean/import results recenter the local mesh on its own bbox
+wright_scene{doc} is the cheap text check: display units, parameters plus each
+entity's id, name, placement, world_bbox and mesh stats (no raw meshes). Use it
+before referencing ids or positions. Scene geometry is canonical millimeters;
+world_bbox is the final world AABB after translation/rotation_deg/scale and
+local_bbox is the mesh-local box before placement. Boolean/import results recenter the local mesh on its own bbox
 center (stored in translation), so local_bbox is centered near [0,0,0] even
 when world_bbox is offset or rotated.
 

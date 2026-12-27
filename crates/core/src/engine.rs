@@ -8,7 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::{
-    Arrangement, Command, CommandResult, DocId, DocInfo, DrawingFormat, EntityId, IdChange, ReferenceImage, RenderPose, Scalar, PROTOCOL_VERSION, SERVER_NAME,
+    Arrangement, Command, CommandResult, DocId, DocInfo, DrawingFormat, EntityId, IdChange,
+    ReferenceImage, RenderPose, Scalar, PROTOCOL_VERSION, SERVER_NAME,
 };
 
 use crate::document::{Config, Document, Param, Shape};
@@ -92,7 +93,23 @@ impl Engine {
     }
 
     /// Execute one command and produce its result.
+    ///
+    /// Report results are post-processed at this boundary: lengths, areas and
+    /// volumes are converted to the document's display unit and the report's
+    /// `units` field is filled in. Document state, geometry and the program
+    /// remain canonical millimeters.
     pub fn execute(&mut self, command: Command) -> Result<CommandResult> {
+        let doc = command.doc();
+        let mut result = self.execute_command(command)?;
+        if let Some(doc) = doc {
+            if let Some(d) = self.docs.get(&doc) {
+                crate::display::convert_result(&mut result, d.units());
+            }
+        }
+        Ok(result)
+    }
+
+    fn execute_command(&mut self, command: Command) -> Result<CommandResult> {
         match &command {
             Command::Initialize => Ok(CommandResult::Initialized {
                 protocol_version: PROTOCOL_VERSION,
@@ -115,6 +132,7 @@ impl Engine {
                         doc: d.id,
                         name: d.name.clone(),
                         entity_count: d.state.entities.len(),
+                        units: d.units(),
                     })
                     .collect(),
             }),
@@ -124,7 +142,7 @@ impl Engine {
                 currency: print::CURRENCY.to_string(),
             }),
 
-            Command::CreateDocument { name, doc: wanted } => {
+            Command::CreateDocument { name, doc: wanted, units } => {
                 let doc = match wanted {
                     Some(id) => {
                         if *id == 0 {
@@ -147,7 +165,11 @@ impl Engine {
                         id
                     },
                 };
-                self.docs.insert(doc, Document::new(doc, name.clone()));
+                let mut document = Document::new(doc, name.clone());
+                if let Some(unit) = units {
+                    document.state.units = *unit;
+                }
+                self.docs.insert(doc, document);
                 Ok(CommandResult::DocumentCreated { doc })
             },
 
@@ -165,6 +187,18 @@ impl Engine {
                 }
                 self.calibrations.remove(doc);
                 Ok(CommandResult::Cleared { doc: *doc })
+            },
+
+            Command::SetUnits { doc, units } => {
+                let d = self.doc_mut(*doc)?;
+                d.checkpoint();
+                d.state.units = *units;
+                Ok(CommandResult::UnitsSet { doc: *doc, units: *units })
+            },
+
+            Command::GetUnits { doc } => {
+                let d = self.doc(*doc)?;
+                Ok(CommandResult::Units { doc: *doc, units: d.units() })
             },
 
             // --- mesh import: parse now, record the baked triangles -----
@@ -820,6 +854,7 @@ impl Engine {
                 let hidden = d.hidden_entities();
                 Ok(CommandResult::Scene {
                     doc: *doc,
+                    units: d.units(),
                     entities: d
                         .state
                         .entities
@@ -838,6 +873,7 @@ impl Engine {
                 let total_cost = rows.iter().map(|r| r.cost).sum();
                 Ok(CommandResult::Bom {
                     doc: *doc,
+                    units: d.units(),
                     rows,
                     total_volume,
                     total_surface_area,
@@ -917,6 +953,7 @@ impl Engine {
                 let topology = refs::topology(&world, *entity, 30.0)?;
                 Ok(CommandResult::FacesResolved {
                     doc: *doc,
+                    units: d.units(),
                     entity: *entity,
                     name: e.name.clone(),
                     faces: refs::face_groups(&topology),
@@ -938,6 +975,7 @@ impl Engine {
                 let topology = refs::topology(&world, *entity, min_angle)?;
                 Ok(CommandResult::EdgesResolved {
                     doc: *doc,
+                    units: d.units(),
                     entity: *entity,
                     name: e.name.clone(),
                     min_angle_deg: min_angle,
@@ -956,6 +994,7 @@ impl Engine {
                 let report = primitives::primitives(&world, *entity)?;
                 Ok(CommandResult::Primitives {
                     doc: *doc,
+                    units: d.units(),
                     entity: *entity,
                     name: e.name.clone(),
                     planar_faces: report.planar_faces,
@@ -1282,6 +1321,7 @@ impl Engine {
                 let printable = solids.iter().all(|s| s.printable);
                 Ok(CommandResult::Validated {
                     doc: *doc,
+                    units: d.units(),
                     ok,
                     printable,
                     solids,
@@ -1355,6 +1395,7 @@ impl Engine {
                 }
                 Ok(CommandResult::OrientationSuggested {
                     doc: *doc,
+                    units: d.units(),
                     bed,
                     overhang_angle_deg: settings.overhang_angle_deg,
                     layer_height_mm: settings.layer_height_mm,
@@ -1442,6 +1483,7 @@ impl Engine {
                 });
                 Ok(CommandResult::Arranged {
                     doc: *doc,
+                    units: self.doc(*doc)?.units(),
                     bed,
                     spacing_mm: spacing,
                     placements,
@@ -1797,6 +1839,7 @@ impl Engine {
                     commands: d.state.program.len(),
                     params: d.state.params.len(),
                     entities: d.state.entities.len(),
+                    units: d.units(),
                 };
                 self.next_doc += 1;
                 self.docs.insert(doc, d);
@@ -1808,6 +1851,7 @@ impl Engine {
                 Ok(CommandResult::Program {
                     doc: *doc,
                     name: d.name.clone(),
+                    units: d.units(),
                     params: d.param_infos(),
                     program: d.state.program.clone(),
                     suppressed: d.state.suppressed.iter().copied().collect(),
@@ -2218,6 +2262,7 @@ impl Engine {
                     compare::compare(&items, &options, self.calibrations.get(doc))?;
                 Ok(CommandResult::RenderCompared {
                     doc: *doc,
+                    units: d.units(),
                     views: report.views,
                     iou: report.iou,
                     min_iou: report.min_iou,

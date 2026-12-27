@@ -29,7 +29,11 @@
 //!
 //! * All IDs are small deterministic integers — agents must be able to
 //!   predict and reuse them.
-//! * All lengths are millimeters, angles degrees, colors RGBA floats 0..1.
+//! * All stored lengths are millimeters, angles degrees, colors RGBA floats
+//!   0..1. A document may choose a display unit (`set_units`); report results
+//!   convert their length/area/volume fields to it and carry `units` (legacy
+//!   `_mm` field names are stable identifiers whose values follow `units`).
+//!   Scene geometry, picks and ready-made selectors stay canonical mm.
 //! * Commands are reversible where it makes sense; `undo`/`redo` are
 //!   per-document and restore parameters + program + geometry atomically.
 
@@ -110,6 +114,128 @@ pub type Rgba = [f32; 4];
 pub type Mat4 = [[f32; 4]; 4];
 /// A 3-vector whose components may be expressions over document parameters.
 pub type SVec3 = [Scalar; 3];
+
+/// A length unit for display output. The engine, program, parameters and
+/// `.wcad` files are always canonical millimeters; this option only scales
+/// reports, overlays and drawing text at the presentation boundary.
+///
+/// Wire strings are `"mm"`, `"cm"`, `"m"`, `"in"` and `"ft"`. Longer aliases
+/// (`"inch"`, `"millimeters"`, `"metre"`, ...) are accepted on input and
+/// normalized to the short form on output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LengthUnit {
+    #[default]
+    Millimeter,
+    Centimeter,
+    Meter,
+    Inch,
+    Foot,
+}
+
+impl LengthUnit {
+    pub const ALL: [Self; 5] = [
+        Self::Millimeter,
+        Self::Centimeter,
+        Self::Meter,
+        Self::Inch,
+        Self::Foot,
+    ];
+
+    /// Canonical wire string.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Millimeter => "mm",
+            Self::Centimeter => "cm",
+            Self::Meter => "m",
+            Self::Inch => "in",
+            Self::Foot => "ft",
+        }
+    }
+
+    /// Lengths of one display unit, in canonical millimeters.
+    pub const fn mm_per_unit(self) -> f64 {
+        match self {
+            Self::Millimeter => 1.0,
+            Self::Centimeter => 10.0,
+            Self::Meter => 1000.0,
+            Self::Inch => 25.4,
+            Self::Foot => 304.8,
+        }
+    }
+
+    pub const fn is_millimeter(&self) -> bool {
+        matches!(self, Self::Millimeter)
+    }
+
+    /// Convert a canonical length in mm to display units.
+    pub fn from_mm(self, mm: f64) -> f64 {
+        mm / self.mm_per_unit()
+    }
+
+    /// Convert a canonical area in mm² to display units².
+    pub fn area_from_mm2(self, mm2: f64) -> f64 {
+        let f = self.mm_per_unit();
+        mm2 / (f * f)
+    }
+
+    /// Convert a canonical volume in mm³ to display units³.
+    pub fn volume_from_mm3(self, mm3: f64) -> f64 {
+        let f = self.mm_per_unit();
+        mm3 / (f * f * f)
+    }
+
+    /// Convert a canonical second moment (g·mm²) to g·display-unit².
+    pub fn inertia_from_mm2(self, value: f64) -> f64 {
+        let f = self.mm_per_unit();
+        value / (f * f)
+    }
+
+    /// Parse a unit, accepting the common long aliases.
+    pub fn parse(input: &str) -> Result<Self, String> {
+        match input.trim().to_ascii_lowercase().as_str() {
+            "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => {
+                Ok(Self::Millimeter)
+            },
+            "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => {
+                Ok(Self::Centimeter)
+            },
+            "m" | "meter" | "meters" | "metre" | "metres" => Ok(Self::Meter),
+            "in" | "inch" | "inches" | "\"" => Ok(Self::Inch),
+            "ft" | "foot" | "feet" => Ok(Self::Foot),
+            other => Err(format!(
+                "unknown length unit '{other}' (valid: mm, cm, m, in, ft; aliases: inch, \
+                 millimeters, metre, foot, ...)"
+            )),
+        }
+    }
+}
+
+impl std::fmt::Display for LengthUnit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for LengthUnit {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+    }
+}
+
+impl Serialize for LengthUnit {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for LengthUnit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).map_err(serde::de::Error::custom)
+    }
+}
 
 /// A numeric command argument: a plain number, or an expression string
 /// referencing document parameters (`"wall*2"`, `"plate/2 + 5"`).
@@ -227,6 +353,10 @@ pub enum Command {
         /// commands addressing doc 10. Omit it to allocate the next id.
         #[serde(default)]
         doc: Option<DocId>,
+        /// Optional initial display length unit (default `mm`). Geometry and
+        /// the program stay canonical millimeters.
+        #[serde(default)]
+        units: Option<LengthUnit>,
     },
     CloseDocument { doc: DocId },
     /// Reset a document in place: clear its program, parameters and derived
@@ -234,6 +364,17 @@ pub enum Command {
     /// shared engine use this to make a rerun idempotent without moving the
     /// document id the viewer is following.
     ClearDocument { doc: DocId },
+    /// Set the document's display length unit (default `mm`). The program,
+    /// parameters, geometry and `.wcad` stay in canonical millimeters;
+    /// measurement/validation/BOM reports and drawing text convert for
+    /// display. The setting is durable (saved with the document) and undoable.
+    SetUnits {
+        doc: DocId,
+        #[serde(alias = "unit")]
+        units: LengthUnit,
+    },
+    /// Read the document's display length unit.
+    GetUnits { doc: DocId },
 
     AddBox {
         doc: DocId,
@@ -2253,6 +2394,8 @@ impl Command {
             Command::ClearDocument { doc } => {
                 CommandMeta::session("clear_document", Some(*doc))
             },
+            Command::SetUnits { doc, .. } => CommandMeta::session("set_units", Some(*doc)),
+            Command::GetUnits { doc } => CommandMeta::query("get_units", Some(*doc)),
             Command::AddBox { doc, .. } => CommandMeta::modeling("add_box", *doc),
             Command::AddSphere { doc, .. } => CommandMeta::modeling("add_sphere", *doc),
             Command::AddCylinder { doc, .. } => CommandMeta::modeling("add_cylinder", *doc),
@@ -2458,6 +2601,8 @@ impl Command {
         match self {
             Command::CloseDocument { doc: d }
             | Command::ClearDocument { doc: d }
+            | Command::SetUnits { doc: d, .. }
+            | Command::GetUnits { doc: d }
             | Command::AddBox { doc: d, .. }
             | Command::AddSphere { doc: d, .. }
             | Command::AddCylinder { doc: d, .. }
@@ -2821,7 +2966,8 @@ pub struct FaceGroupInfo {
     pub fingerprint: String,
     /// Exact-geometry fingerprint.
     pub geometry: String,
-    /// Ready to pass as `add_sketch{plane: ...}`.
+    /// Ready to pass as `add_sketch{plane: ...}`. Stays canonical mm even
+    /// when the report's numeric fields use a display unit.
     pub selector: FaceSelector,
 }
 
@@ -2860,7 +3006,8 @@ pub struct EdgeGroupInfo {
     pub fingerprint: String,
     pub geometry: String,
     /// Ready to pass to `fillet`/`chamfer` as `edges` (a fingerprint
-    /// selector binding this logical edge).
+    /// selector binding this logical edge). Stays canonical mm even when the
+    /// report's numeric fields use a display unit.
     pub selector: EdgeFilter,
 }
 
@@ -3373,6 +3520,8 @@ pub struct FitClassInfo {
 /// Result of [`Command::Fit`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FitReport {
+    #[serde(default)]
+    pub units: LengthUnit,
     pub class: FitClass,
     pub radial_clearance_mm: f64,
     pub diametral_clearance_mm: f64,
@@ -3490,6 +3639,9 @@ pub struct SectionReport {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeasureReport {
     pub doc: DocId,
+    /// Unit every length/area/volume field in this report is expressed in.
+    #[serde(default)]
+    pub units: LengthUnit,
     pub a: MeasureTargetInfo,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub b: Option<MeasureTargetInfo>,
@@ -3582,6 +3734,9 @@ pub struct AssemblyMassProperties {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MassPropertiesReport {
     pub doc: DocId,
+    /// Unit every length/area/volume/inertia field is expressed in.
+    #[serde(default)]
+    pub units: LengthUnit,
     pub solids: Vec<SolidMassProperties>,
     pub assembly: AssemblyMassProperties,
     /// The material override used for this report, when one was given.
@@ -3613,6 +3768,9 @@ pub struct ClearanceClassInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClearanceReport {
     pub doc: DocId,
+    /// Unit every length/area/volume field is expressed in.
+    #[serde(default)]
+    pub units: LengthUnit,
     pub a: EntityId,
     pub a_name: String,
     pub b: EntityId,
@@ -3677,6 +3835,9 @@ pub struct EntitySummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SceneDiffReport {
     pub doc: DocId,
+    /// Unit every length/volume field is expressed in.
+    #[serde(default)]
+    pub units: LengthUnit,
     /// The baseline document id, when compared with `against`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub against: Option<DocId>,
@@ -3906,6 +4067,9 @@ pub struct InstanceMove {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MateSystemReport {
     pub doc: DocId,
+    /// Unit every length field is expressed in.
+    #[serde(default)]
+    pub units: LengthUnit,
     /// Every registered mate is satisfied within tolerance.
     pub solved: bool,
     /// Remaining degrees of freedom over the movable participating instances.
@@ -4486,6 +4650,10 @@ pub enum CommandResult {
     DocumentCreated { doc: DocId },
     Closed { doc: DocId },
     Cleared { doc: DocId },
+    /// The document's display unit changed (see [`Command::SetUnits`]).
+    UnitsSet { doc: DocId, units: LengthUnit },
+    /// The document's current display unit (see [`Command::GetUnits`]).
+    Units { doc: DocId, units: LengthUnit },
     EntityCreated {
         doc: DocId,
         entity: EntityId,
@@ -4588,10 +4756,13 @@ pub enum CommandResult {
     /// Bill of materials (see [`Command::BillOfMaterials`]).
     Bom {
         doc: DocId,
+        /// Unit every length/area/volume field in this report is expressed in.
+        #[serde(default)]
+        units: LengthUnit,
         rows: Vec<BomRow>,
-        /// Sum of `rows.volume` (mm³).
+        /// Sum of `rows.volume` (in `units`³).
         total_volume: f64,
-        /// Sum of `rows.surface_area` (mm²).
+        /// Sum of `rows.surface_area` (in `units`²).
         total_surface_area: f64,
         /// Sum of `rows.mass_g`.
         total_mass_g: f64,
@@ -4608,6 +4779,8 @@ pub enum CommandResult {
     /// whose world AABBs overlapped and therefore reached the kernel.
     Interference {
         doc: DocId,
+        #[serde(default)]
+        units: LengthUnit,
         ok: bool,
         checked: usize,
         tolerance: f64,
@@ -4684,6 +4857,8 @@ pub enum CommandResult {
     /// Analytic primitives of one solid (see [`Command::Primitives`]).
     Primitives {
         doc: DocId,
+        #[serde(default)]
+        units: LengthUnit,
         entity: EntityId,
         name: String,
         planar_faces: Vec<FaceGroupInfo>,
@@ -4929,15 +5104,32 @@ pub enum CommandResult {
     Datums { doc: DocId, datums: Vec<DatumInfo> },
     Undone { doc: DocId },
     Redone { doc: DocId },
-    Scene { doc: DocId, entities: Vec<EntitySnapshot> },
+    Scene {
+        doc: DocId,
+        entities: Vec<EntitySnapshot>,
+        /// The document's display unit. Scene geometry (meshes, transforms,
+        /// bboxes) always stays in canonical millimeters so rendering and
+        /// picking share one frame; this is metadata for labels/overlays.
+        #[serde(default)]
+        units: LengthUnit,
+    },
     /// A ray query (see [`Command::Pick`]). `hit` is `None` when the ray
     /// missed every solid; that is a valid answer, not an error.
     Picked { doc: DocId, hit: Option<PickHit> },
     /// Enumerated planar faces (see [`Command::Faces`]).
-    FacesResolved { doc: DocId, entity: EntityId, name: String, faces: Vec<FaceGroupInfo> },
+    FacesResolved {
+        doc: DocId,
+        #[serde(default)]
+        units: LengthUnit,
+        entity: EntityId,
+        name: String,
+        faces: Vec<FaceGroupInfo>,
+    },
     /// Enumerated logical edges (see [`Command::Edges`]).
     EdgesResolved {
         doc: DocId,
+        #[serde(default)]
+        units: LengthUnit,
         entity: EntityId,
         name: String,
         min_angle_deg: f64,
@@ -4949,6 +5141,9 @@ pub enum CommandResult {
     /// checks. The per-entity reports say why.
     Validated {
         doc: DocId,
+        /// Unit every length/area/volume field in this report is expressed in.
+        #[serde(default)]
+        units: LengthUnit,
         /// Mesh-trust answer (see [`Command::Validate`]).
         ok: bool,
         /// Every solid passed the print-specific checks too.
@@ -4969,7 +5164,9 @@ pub enum CommandResult {
     /// Stable orientations (see [`Command::SuggestOrientation`]).
     OrientationSuggested {
         doc: DocId,
-        /// Build plate width (X) and depth (Y) used to center candidates (mm).
+        #[serde(default)]
+        units: LengthUnit,
+        /// Build plate width (X) and depth (Y) used to center candidates.
         bed: [f64; 2],
         overhang_angle_deg: f64,
         layer_height_mm: f64,
@@ -4980,6 +5177,8 @@ pub enum CommandResult {
     /// Bed layout (see [`Command::Arrange`]).
     Arranged {
         doc: DocId,
+        #[serde(default)]
+        units: LengthUnit,
         bed: [f64; 2],
         spacing_mm: f64,
         placements: Vec<Arrangement>,
@@ -5108,10 +5307,16 @@ pub enum CommandResult {
         commands: usize,
         params: usize,
         entities: usize,
+        #[serde(default)]
+        units: LengthUnit,
     },
     Program {
         doc: DocId,
         name: String,
+        /// Display length unit. Program commands and parameter values remain
+        /// canonical mm/degrees (apply a unit suffix in expressions).
+        #[serde(default)]
+        units: LengthUnit,
         params: Vec<ParamInfo>,
         program: Vec<Command>,
         /// Program steps skipped on replay, ascending (see
@@ -5182,6 +5387,8 @@ pub enum CommandResult {
     /// [`Command::CompareRender`]).
     RenderCompared {
         doc: DocId,
+        #[serde(default)]
+        units: LengthUnit,
         views: Vec<RenderViewScore>,
         /// Mean silhouette IoU over the views.
         iou: f64,
@@ -5367,6 +5574,9 @@ pub struct DocInfo {
     pub doc: DocId,
     pub name: String,
     pub entity_count: usize,
+    /// Display length unit (default `mm`). Geometry stays canonical mm.
+    #[serde(default)]
+    pub units: LengthUnit,
 }
 
 /// The on-disk form of a document (`.wcad`, JSON).
@@ -5390,6 +5600,12 @@ pub struct DocumentSnapshot {
     #[serde(default)]
     pub protocol: u32,
     pub name: String,
+    /// Display length unit (default `mm`). Omitted when millimeters, so
+    /// existing files and default saves keep their exact shape. Geometry,
+    /// program commands and parameter values inside the snapshot are always
+    /// canonical millimeters/degrees.
+    #[serde(default, skip_serializing_if = "LengthUnit::is_millimeter")]
+    pub units: LengthUnit,
     /// Current parameter values, sorted by name.
     #[serde(default)]
     pub parameters: std::collections::BTreeMap<String, SavedParameter>,
@@ -6109,7 +6325,7 @@ mod tests {
 
     #[test]
     fn document_lifecycle_and_queries_classify_correctly() {
-        let create = Command::CreateDocument { name: "a".into(), doc: Some(9) };
+        let create = Command::CreateDocument { name: "a".into(), doc: Some(9), units: None };
         assert!(create.is_mutating());
         // The requested id is not an addressed document.
         assert_eq!(create.doc(), None);

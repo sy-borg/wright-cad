@@ -862,6 +862,7 @@ pub fn fit(
         );
     }
     Ok(FitReport {
+        units: wright_protocol::LengthUnit::Millimeter,
         class,
         radial_clearance_mm: radial,
         diametral_clearance_mm: 2.0 * radial,
