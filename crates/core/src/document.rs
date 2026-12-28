@@ -175,6 +175,12 @@ pub(crate) struct DocState {
     /// Print materials by entity id, rebuilt by replaying `set_material`
     /// steps. Derived from the program, never saved separately.
     pub(crate) materials: BTreeMap<EntityId, MaterialSpec>,
+    /// Entity ids removed implicitly by a `delete` cascade. Replaying an
+    /// older saved program may contain an explicit `delete` for one of these
+    /// (a mirror/pattern copy that was not cascaded transitively before);
+    /// treating it as a no-op keeps those documents openable. Derived from
+    /// the program, never saved.
+    pub(crate) cascade_deleted: BTreeSet<EntityId>,
     /// Provenance only: the script that produced this program, if any.
     /// Saved back out with the document; never executed on open.
     pub(crate) source: Option<SourceDoc>,
@@ -961,6 +967,7 @@ impl Document {
         self.state.instances.clear();
         self.state.mates.clear();
         self.state.materials.clear();
+        self.state.cascade_deleted.clear();
         self.state.next_entity = 1;
         self.state.next_instance = 1;
         self.replaying = true;

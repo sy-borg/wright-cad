@@ -130,6 +130,17 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
 
         Command::Delete { doc, entity } => {
             if !d.state.entities.contains_key(entity) {
+                // Older saved programs explicitly deleted a mirror/pattern
+                // copy that a previous delete now removes transitively via
+                // its cascade. Replaying that cleanup step is a no-op; a
+                // genuinely unknown id is still an error.
+                if d.state.cascade_deleted.contains(entity) {
+                    return Ok(CommandResult::Deleted {
+                        doc: *doc,
+                        entity: *entity,
+                        cascaded: Vec::new(),
+                    });
+                }
                 return Err(Error::UnknownEntity { doc: *doc, entity: *entity });
             }
             // Deleting a sketch also removes the solids built from it, and
@@ -171,6 +182,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             }
             let cascaded: Vec<EntityId> =
                 to_remove.into_iter().filter(|id| id != entity).collect();
+            d.state.cascade_deleted.extend(cascaded.iter().copied());
             Ok(CommandResult::Deleted { doc: *doc, entity: *entity, cascaded })
         },
 

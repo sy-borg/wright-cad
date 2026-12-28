@@ -184,7 +184,9 @@ echoes the drawn entity ids and resolved poses.
 `delete` cascades transitively through rebuild references
 (sketch → solid → pattern copy) and returns the removed dependent ids in
 `cascaded`; Boolean results keep their baked mesh and are not cascaded when a
-consumed source is deleted. A crossing adds a `warnings` entry with the first
+consumed source is deleted. Replaying an older program that later explicitly
+deletes an entity already removed by an earlier cascade treats that step as a
+no-op, while genuinely unknown ids still fail. A crossing adds a `warnings` entry with the first
 intersection point and names the input whose world bounding box contains it
 (plus that input's last in-place feature, such as a chamfer or fillet), so a
 later union cannot silently hide a fragile operand. `validate` repeats the same

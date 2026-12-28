@@ -2879,6 +2879,49 @@ fn delete_reports_transitive_cascades_but_keeps_boolean_results() {
 }
 
 #[test]
+fn replay_tolerates_explicit_delete_of_a_cascade_removed_copy() {
+    let mut e = engine();
+    let (s, _) = rect_sketch(&mut e, 10.0, 10.0);
+    let (solid, _, _) = extrude(&mut e, s, num(2.0));
+    let copy = match e
+        .execute(Command::LinearPattern {
+            doc: 1,
+            entities: vec![solid],
+            direction: [num(1.0), num(0.0), num(0.0)],
+            spacing: num(20.0),
+            count: num(2.0),
+            name: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntitiesCreated { entities, .. } => entities[0],
+        r => panic!("unexpected result {r:?}"),
+    };
+    match e.execute(Command::Delete { doc: 1, entity: s }).unwrap() {
+        CommandResult::Deleted { cascaded, .. } => {
+            assert_eq!(cascaded, vec![solid, copy]);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    // Older programs saved before transitive cascades also explicitly delete
+    // the copy afterwards; replaying that cleanup step must be a no-op.
+    match e.execute(Command::Delete { doc: 1, entity: copy }).unwrap() {
+        CommandResult::Deleted { cascaded, .. } => assert!(cascaded.is_empty()),
+        r => panic!("unexpected result {r:?}"),
+    }
+    assert!(matches!(
+        e.execute(Command::Delete { doc: 1, entity: 999 }).unwrap_err(),
+        Error::UnknownEntity { entity: 999, .. }
+    ));
+
+    let (path, path_s) = temp_file("wright_replay_cascade_delete.wcad");
+    e.execute(Command::SaveDocument { doc: 1, path: path_s.clone(), source: None }).unwrap();
+    e.execute(Command::OpenDocument { path: path_s, name: None }).unwrap();
+    assert!(path.exists());
+}
+
+#[test]
 fn consumed_boolean_sources_are_hidden_from_queries_and_exports() {
     let mut e = engine();
     let a = add_box(&mut e, [0.0; 3], [10.0; 3]);
