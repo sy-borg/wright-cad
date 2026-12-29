@@ -1,0 +1,4979 @@
+{
+  "format": "wright-document",
+  "version": 10,
+  "protocol": 1,
+  "name": "AM Radio PCB",
+  "parameters": {},
+  "program": [
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "board-profile",
+      "plane": {
+        "datum": {
+          "plane": "xy",
+          "offset": 0.0
+        }
+      }
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 1,
+      "p1": [
+        3.0,
+        0.0
+      ],
+      "p2": [
+        85.0,
+        0.0
+      ]
+    },
+    {
+      "method": "add_sketch_arc",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        85.0,
+        3.0
+      ],
+      "radius": 3.0,
+      "start_deg": -90.0,
+      "end_deg": 0.0
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 1,
+      "p1": [
+        88.0,
+        3.0
+      ],
+      "p2": [
+        88.0,
+        53.0
+      ]
+    },
+    {
+      "method": "add_sketch_arc",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        85.0,
+        53.0
+      ],
+      "radius": 3.0,
+      "start_deg": 0.0,
+      "end_deg": 90.0
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 1,
+      "p1": [
+        85.0,
+        56.0
+      ],
+      "p2": [
+        3.0,
+        56.0
+      ]
+    },
+    {
+      "method": "add_sketch_arc",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        3.0,
+        53.0
+      ],
+      "radius": 3.0,
+      "start_deg": 90.0,
+      "end_deg": 180.0
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 1,
+      "p1": [
+        0.0,
+        53.0
+      ],
+      "p2": [
+        0.0,
+        3.0
+      ]
+    },
+    {
+      "method": "add_sketch_arc",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        3.0,
+        3.0
+      ],
+      "radius": 3.0,
+      "start_deg": 180.0,
+      "end_deg": 270.0
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        4.5,
+        4.5
+      ],
+      "radius": 1.6
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        83.5,
+        4.5
+      ],
+      "radius": 1.6
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        4.5,
+        51.5
+      ],
+      "radius": 1.6
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        83.5,
+        51.5
+      ],
+      "radius": 1.6
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        5.0,
+        37.0
+      ],
+      "radius": 0.45
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        5.0,
+        34.46
+      ],
+      "radius": 0.45
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        5.0,
+        31.92
+      ],
+      "radius": 0.45
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        5.0,
+        29.38
+      ],
+      "radius": 0.45
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        74.54,
+        51.0
+      ],
+      "radius": 0.45
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        72.0,
+        51.0
+      ],
+      "radius": 0.45
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        63.54,
+        51.0
+      ],
+      "radius": 0.45
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        61.0,
+        51.0
+      ],
+      "radius": 0.45
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        31.0,
+        44.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        41.16,
+        44.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        18.5,
+        28.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        28.66,
+        28.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        50.84,
+        42.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        61.0,
+        42.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        56.73,
+        28.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        56.73,
+        17.84
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        23.0,
+        21.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        30.62,
+        21.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        10.88,
+        16.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        18.5,
+        16.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        37.62,
+        34.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        45.24,
+        34.0
+      ],
+      "radius": 0.4
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        66.0,
+        24.0
+      ],
+      "radius": 0.35
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        68.5,
+        24.0
+      ],
+      "radius": 0.35
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        23.73,
+        34.0
+      ],
+      "radius": 0.3
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        25.0,
+        34.0
+      ],
+      "radius": 0.3
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        26.27,
+        34.0
+      ],
+      "radius": 0.3
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        56.73,
+        34.0
+      ],
+      "radius": 0.3
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        58.0,
+        34.0
+      ],
+      "radius": 0.3
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 1,
+      "center": [
+        59.27,
+        34.0
+      ],
+      "radius": 0.3
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 1,
+      "distance": 1.6,
+      "name": "Substrate - FR4 88x56x1.6",
+      "color": [
+        0.035,
+        0.23,
+        0.13,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Pad J1.1 HOT",
+      "center": [
+        5.0,
+        37.0,
+        1.64
+      ],
+      "size": [
+        1.8,
+        1.8,
+        0.12
+      ],
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 3,
+      "center": [
+        5.0,
+        37.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.9,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad J1.2 HOT",
+      "center": [
+        5.0,
+        34.46,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 4,
+      "center": [
+        5.0,
+        34.46,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.9,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad J1.3 COLD",
+      "center": [
+        5.0,
+        31.92,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 5,
+      "center": [
+        5.0,
+        31.92,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.9,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad J1.4 COLD",
+      "center": [
+        5.0,
+        29.38,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 6,
+      "center": [
+        5.0,
+        29.38,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.9,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Pad J2.1 +1.5V",
+      "center": [
+        74.54,
+        51.0,
+        1.64
+      ],
+      "size": [
+        1.8,
+        1.8,
+        0.12
+      ],
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 7,
+      "center": [
+        74.54,
+        51.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.9,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad J2.2 GND",
+      "center": [
+        72.0,
+        51.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 8,
+      "center": [
+        72.0,
+        51.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.9,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Pad J3.1 VCC",
+      "center": [
+        63.54,
+        51.0,
+        1.64
+      ],
+      "size": [
+        1.8,
+        1.8,
+        0.12
+      ],
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 9,
+      "center": [
+        63.54,
+        51.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.9,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad J3.2 COLL",
+      "center": [
+        61.0,
+        51.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 10,
+      "center": [
+        61.0,
+        51.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.9,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad R1.1 P3",
+      "center": [
+        31.0,
+        44.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 11,
+      "center": [
+        31.0,
+        44.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad R1.2 VCC",
+      "center": [
+        41.16,
+        44.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 12,
+      "center": [
+        41.16,
+        44.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad R2.1 COLD",
+      "center": [
+        18.5,
+        28.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 13,
+      "center": [
+        18.5,
+        28.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad R2.2 P3",
+      "center": [
+        28.66,
+        28.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 14,
+      "center": [
+        28.66,
+        28.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad R3.1 BASE",
+      "center": [
+        50.84,
+        42.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 15,
+      "center": [
+        50.84,
+        42.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad R3.2 COLL",
+      "center": [
+        61.0,
+        42.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 16,
+      "center": [
+        61.0,
+        42.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad R4.1 EMIT",
+      "center": [
+        56.73,
+        28.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 17,
+      "center": [
+        56.73,
+        28.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad R4.2 GND",
+      "center": [
+        56.73,
+        17.84,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 18,
+      "center": [
+        56.73,
+        17.84,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad C1.1 GND",
+      "center": [
+        23.0,
+        21.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 19,
+      "center": [
+        23.0,
+        21.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad C1.2 P3",
+      "center": [
+        30.62,
+        21.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 20,
+      "center": [
+        30.62,
+        21.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad C2.1 GND",
+      "center": [
+        10.88,
+        16.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 21,
+      "center": [
+        10.88,
+        16.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad C2.2 COLD",
+      "center": [
+        18.5,
+        16.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 22,
+      "center": [
+        18.5,
+        16.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad C3.1 P3",
+      "center": [
+        37.62,
+        34.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 23,
+      "center": [
+        37.62,
+        34.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad C3.2 BASE",
+      "center": [
+        45.24,
+        34.0,
+        1.64
+      ],
+      "radius": 0.9,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 24,
+      "center": [
+        45.24,
+        34.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.8,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Pad C4.+ EMIT",
+      "center": [
+        66.0,
+        24.0,
+        1.64
+      ],
+      "size": [
+        1.6,
+        1.6,
+        0.12
+      ],
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 25,
+      "center": [
+        66.0,
+        24.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.7,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad C4.- GND",
+      "center": [
+        68.5,
+        24.0,
+        1.64
+      ],
+      "radius": 0.8,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 26,
+      "center": [
+        68.5,
+        24.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.7,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad U1.1 GND",
+      "center": [
+        23.73,
+        34.0,
+        1.64
+      ],
+      "radius": 0.525,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 27,
+      "center": [
+        23.73,
+        34.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.6,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad U1.2 IN",
+      "center": [
+        25.0,
+        34.0,
+        1.64
+      ],
+      "radius": 0.525,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 28,
+      "center": [
+        25.0,
+        34.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.6,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad U1.3 P3",
+      "center": [
+        26.27,
+        34.0,
+        1.64
+      ],
+      "radius": 0.525,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 29,
+      "center": [
+        26.27,
+        34.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.6,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad Q1.1 EMIT",
+      "center": [
+        56.73,
+        34.0,
+        1.64
+      ],
+      "radius": 0.525,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 30,
+      "center": [
+        56.73,
+        34.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.6,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad Q1.2 BASE",
+      "center": [
+        58.0,
+        34.0,
+        1.64
+      ],
+      "radius": 0.525,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 31,
+      "center": [
+        58.0,
+        34.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.6,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Pad Q1.3 COLL",
+      "center": [
+        59.27,
+        34.0,
+        1.64
+      ],
+      "radius": 0.525,
+      "height": 0.12,
+      "segments": 24,
+      "color": [
+        0.9,
+        0.66,
+        0.27,
+        1.0
+      ]
+    },
+    {
+      "method": "hole",
+      "doc": 1,
+      "entity": 32,
+      "center": [
+        59.27,
+        34.0,
+        1.7000000000000002
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "diameter": 0.6,
+      "depth": null,
+      "counterbore_diameter": null,
+      "counterbore_depth": null,
+      "countersink_angle_deg": null,
+      "segments": 24
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu HOT J1.1-J1.2",
+      "center": [
+        5.0,
+        35.730000000000004,
+        1.625
+      ],
+      "size": [
+        2.539999999999999,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 33,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu HOT J1.2-bus",
+      "center": [
+        9.0,
+        34.46,
+        1.625
+      ],
+      "size": [
+        8.0,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu HOT bus up",
+      "center": [
+        13.0,
+        37.48,
+        1.625
+      ],
+      "size": [
+        6.039999999999999,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 35,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu HOT bus over U1",
+      "center": [
+        19.0,
+        40.5,
+        1.625
+      ],
+      "size": [
+        12.0,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu HOT U1.2 fanout",
+      "center": [
+        25.0,
+        37.25,
+        1.625
+      ],
+      "size": [
+        6.5,
+        0.8,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 37,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu COLD J1.3-J1.4",
+      "center": [
+        5.0,
+        30.65,
+        1.625
+      ],
+      "size": [
+        2.5400000000000027,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 38,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu COLD J1.4-bus",
+      "center": [
+        11.75,
+        29.38,
+        1.625
+      ],
+      "size": [
+        13.5,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu COLD bus to R2",
+      "center": [
+        18.5,
+        28.69,
+        1.625
+      ],
+      "size": [
+        1.379999999999999,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 40,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu COLD bus to C2",
+      "center": [
+        18.5,
+        22.0,
+        1.625
+      ],
+      "size": [
+        12.0,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 41,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu GND C2 drop",
+      "center": [
+        10.88,
+        12.0,
+        1.625
+      ],
+      "size": [
+        8.0,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 42,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu GND U1.1 down",
+      "center": [
+        23.73,
+        33.25,
+        1.625
+      ],
+      "size": [
+        1.5,
+        0.8,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 43,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu GND U1.1 left",
+      "center": [
+        21.965,
+        32.5,
+        1.625
+      ],
+      "size": [
+        3.530000000000001,
+        0.8,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 44,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        180.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu GND U1.1 bus drop",
+      "center": [
+        20.2,
+        20.25,
+        1.625
+      ],
+      "size": [
+        24.5,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 45,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu GND C1 drop",
+      "center": [
+        23.0,
+        14.5,
+        1.625
+      ],
+      "size": [
+        13.0,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 46,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu P3 U1.3 fanout",
+      "center": [
+        26.27,
+        33.0,
+        1.625
+      ],
+      "size": [
+        2.0,
+        0.8,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 47,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu P3 U1.3-bus",
+      "center": [
+        28.635,
+        32.0,
+        1.625
+      ],
+      "size": [
+        4.73,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu P3 bus",
+      "center": [
+        31.0,
+        32.5,
+        1.625
+      ],
+      "size": [
+        23.0,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 49,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu P3 R2.2 stub",
+      "center": [
+        29.83,
+        28.0,
+        1.625
+      ],
+      "size": [
+        2.34,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 50,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        180.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu P3 C3.1",
+      "center": [
+        34.31,
+        34.0,
+        1.625
+      ],
+      "size": [
+        6.619999999999997,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu P3 C1.2 stub",
+      "center": [
+        30.81,
+        21.0,
+        1.625
+      ],
+      "size": [
+        0.379999999999999,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 52,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        180.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu VCC top rail",
+      "center": [
+        57.85,
+        52.9,
+        1.625
+      ],
+      "size": [
+        33.38000000000001,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu VCC R1.2 drop",
+      "center": [
+        41.16,
+        48.45,
+        1.625
+      ],
+      "size": [
+        8.899999999999999,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 54,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu VCC J3.1 drop",
+      "center": [
+        63.54,
+        51.95,
+        1.625
+      ],
+      "size": [
+        1.8999999999999984,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 55,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu VCC J2.1 drop",
+      "center": [
+        74.54,
+        51.95,
+        1.625
+      ],
+      "size": [
+        1.8999999999999984,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 56,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu BASE C3.2 up",
+      "center": [
+        45.24,
+        38.0,
+        1.625
+      ],
+      "size": [
+        8.0,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 57,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu BASE to R3.1",
+      "center": [
+        48.040000000000006,
+        42.0,
+        1.625
+      ],
+      "size": [
+        5.600000000000001,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu BASE to Q1.2",
+      "center": [
+        51.620000000000005,
+        35.8,
+        1.625
+      ],
+      "size": [
+        12.759999999999998,
+        0.8,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu BASE Q1.2 fanout",
+      "center": [
+        58.0,
+        34.9,
+        1.625
+      ],
+      "size": [
+        1.7999999999999972,
+        0.8,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 60,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu COLL Q1.3 stub",
+      "center": [
+        60.135000000000005,
+        34.0,
+        1.625
+      ],
+      "size": [
+        1.7299999999999969,
+        0.8,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu COLL trunk",
+      "center": [
+        61.0,
+        42.5,
+        1.625
+      ],
+      "size": [
+        17.0,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 62,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu EMIT Q1.1 to R4.1",
+      "center": [
+        56.73,
+        31.0,
+        1.625
+      ],
+      "size": [
+        6.0,
+        0.8,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 63,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu EMIT to C4.+",
+      "center": [
+        61.364999999999995,
+        28.0,
+        1.625
+      ],
+      "size": [
+        9.270000000000003,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu EMIT C4.+ drop",
+      "center": [
+        66.0,
+        26.0,
+        1.625
+      ],
+      "size": [
+        4.0,
+        1.0,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 65,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu GND R4.2 drop",
+      "center": [
+        56.73,
+        12.92,
+        1.625
+      ],
+      "size": [
+        9.84,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 66,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu GND C4.- to trunk",
+      "center": [
+        70.25,
+        24.0,
+        1.625
+      ],
+      "size": [
+        3.5,
+        1.2,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu GND trunk",
+      "center": [
+        72.0,
+        29.5,
+        1.625
+      ],
+      "size": [
+        43.0,
+        1.4,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "transform",
+      "doc": 1,
+      "entity": 68,
+      "translation": null,
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": null
+    },
+    {
+      "method": "add_box",
+      "doc": 1,
+      "name": "Cu GND bottom bus",
+      "center": [
+        41.44,
+        8.0,
+        1.625
+      ],
+      "size": [
+        61.12,
+        1.5,
+        0.09000000000000001
+      ],
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 01",
+      "center": [
+        13.0,
+        34.46,
+        1.628
+      ],
+      "radius": 0.5,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 02",
+      "center": [
+        13.0,
+        40.5,
+        1.628
+      ],
+      "radius": 0.5,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 03",
+      "center": [
+        25.0,
+        40.5,
+        1.628
+      ],
+      "radius": 0.45,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 04",
+      "center": [
+        18.5,
+        29.38,
+        1.628
+      ],
+      "radius": 0.6,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 05",
+      "center": [
+        20.2,
+        32.5,
+        1.628
+      ],
+      "radius": 0.4,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 06",
+      "center": [
+        26.27,
+        32.0,
+        1.628
+      ],
+      "radius": 0.4,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 07",
+      "center": [
+        31.0,
+        32.0,
+        1.628
+      ],
+      "radius": 0.5,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 08",
+      "center": [
+        31.0,
+        34.0,
+        1.628
+      ],
+      "radius": 0.6,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 09",
+      "center": [
+        31.0,
+        28.0,
+        1.628
+      ],
+      "radius": 0.5,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 10",
+      "center": [
+        41.16,
+        52.9,
+        1.628
+      ],
+      "radius": 0.6,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 11",
+      "center": [
+        63.54,
+        52.9,
+        1.628
+      ],
+      "radius": 0.6,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 12",
+      "center": [
+        74.54,
+        52.9,
+        1.628
+      ],
+      "radius": 0.6,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 13",
+      "center": [
+        45.24,
+        42.0,
+        1.628
+      ],
+      "radius": 0.5,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 14",
+      "center": [
+        45.24,
+        35.8,
+        1.628
+      ],
+      "radius": 0.4,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 15",
+      "center": [
+        58.0,
+        35.8,
+        1.628
+      ],
+      "radius": 0.4,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 16",
+      "center": [
+        61.0,
+        34.0,
+        1.628
+      ],
+      "radius": 0.5,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 17",
+      "center": [
+        66.0,
+        28.0,
+        1.628
+      ],
+      "radius": 0.5,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 18",
+      "center": [
+        72.0,
+        24.0,
+        1.628
+      ],
+      "radius": 0.7,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 19",
+      "center": [
+        72.0,
+        8.0,
+        1.628
+      ],
+      "radius": 0.75,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 20",
+      "center": [
+        20.2,
+        8.0,
+        1.628
+      ],
+      "radius": 0.5,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 21",
+      "center": [
+        23.0,
+        8.0,
+        1.628
+      ],
+      "radius": 0.6,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 22",
+      "center": [
+        56.73,
+        8.0,
+        1.628
+      ],
+      "radius": 0.75,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_cylinder",
+      "doc": 1,
+      "name": "Cu joint 23",
+      "center": [
+        10.88,
+        8.0,
+        1.628
+      ],
+      "radius": 0.6,
+      "height": 0.09600000000000002,
+      "segments": 24,
+      "color": [
+        0.82,
+        0.42,
+        0.15,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "silk-graphics",
+      "plane": {
+        "datum": {
+          "plane": "xy",
+          "offset": 1.58
+        }
+      }
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        4.5,
+        4.5
+      ],
+      "radius": 2.2
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        4.5,
+        4.5
+      ],
+      "radius": 1.98
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        83.5,
+        4.5
+      ],
+      "radius": 2.2
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        83.5,
+        4.5
+      ],
+      "radius": 1.98
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        4.5,
+        51.5
+      ],
+      "radius": 2.2
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        4.5,
+        51.5
+      ],
+      "radius": 1.98
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        83.5,
+        51.5
+      ],
+      "radius": 2.2
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        83.5,
+        51.5
+      ],
+      "radius": 1.98
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        22.6,
+        34.6
+      ],
+      "p2": [
+        27.4,
+        34.6
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        27.4,
+        34.6
+      ],
+      "p2": [
+        27.4,
+        36.9
+      ]
+    },
+    {
+      "method": "add_sketch_arc",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        25.0,
+        36.9
+      ],
+      "radius": 2.4,
+      "start_deg": 0.0,
+      "end_deg": 180.0
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        22.6,
+        36.9
+      ],
+      "p2": [
+        22.6,
+        34.6
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        22.85,
+        34.85
+      ],
+      "p2": [
+        27.15,
+        34.85
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        27.15,
+        34.85
+      ],
+      "p2": [
+        27.15,
+        36.9
+      ]
+    },
+    {
+      "method": "add_sketch_arc",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        25.0,
+        36.9
+      ],
+      "radius": 2.15,
+      "start_deg": 0.0,
+      "end_deg": 180.0
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        22.85,
+        36.9
+      ],
+      "p2": [
+        22.85,
+        34.85
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        55.6,
+        34.6
+      ],
+      "p2": [
+        60.4,
+        34.6
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        60.4,
+        34.6
+      ],
+      "p2": [
+        60.4,
+        36.9
+      ]
+    },
+    {
+      "method": "add_sketch_arc",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        58.0,
+        36.9
+      ],
+      "radius": 2.4,
+      "start_deg": 0.0,
+      "end_deg": 180.0
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        55.6,
+        36.9
+      ],
+      "p2": [
+        55.6,
+        34.6
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        55.85,
+        34.85
+      ],
+      "p2": [
+        60.15,
+        34.85
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        60.15,
+        34.85
+      ],
+      "p2": [
+        60.15,
+        36.9
+      ]
+    },
+    {
+      "method": "add_sketch_arc",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        58.0,
+        36.9
+      ],
+      "radius": 2.15,
+      "start_deg": 0.0,
+      "end_deg": 180.0
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        55.85,
+        36.9
+      ],
+      "p2": [
+        55.85,
+        34.85
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        33.08,
+        43.0
+      ],
+      "p2": [
+        39.08,
+        43.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        39.08,
+        43.0
+      ],
+      "p2": [
+        39.08,
+        45.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        39.08,
+        45.0
+      ],
+      "p2": [
+        33.08,
+        45.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        33.08,
+        45.0
+      ],
+      "p2": [
+        33.08,
+        43.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        33.28,
+        43.2
+      ],
+      "p2": [
+        38.879999999999995,
+        43.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        38.879999999999995,
+        43.2
+      ],
+      "p2": [
+        38.879999999999995,
+        44.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        38.879999999999995,
+        44.8
+      ],
+      "p2": [
+        33.28,
+        44.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        33.28,
+        44.8
+      ],
+      "p2": [
+        33.28,
+        43.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        20.58,
+        27.0
+      ],
+      "p2": [
+        26.58,
+        27.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        26.58,
+        27.0
+      ],
+      "p2": [
+        26.58,
+        29.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        26.58,
+        29.0
+      ],
+      "p2": [
+        20.58,
+        29.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        20.58,
+        29.0
+      ],
+      "p2": [
+        20.58,
+        27.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        20.78,
+        27.2
+      ],
+      "p2": [
+        26.38,
+        27.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        26.38,
+        27.2
+      ],
+      "p2": [
+        26.38,
+        28.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        26.38,
+        28.8
+      ],
+      "p2": [
+        20.78,
+        28.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        20.78,
+        28.8
+      ],
+      "p2": [
+        20.78,
+        27.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        52.92,
+        41.0
+      ],
+      "p2": [
+        58.92,
+        41.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        58.92,
+        41.0
+      ],
+      "p2": [
+        58.92,
+        43.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        58.92,
+        43.0
+      ],
+      "p2": [
+        52.92,
+        43.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        52.92,
+        43.0
+      ],
+      "p2": [
+        52.92,
+        41.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        53.120000000000005,
+        41.2
+      ],
+      "p2": [
+        58.72,
+        41.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        58.72,
+        41.2
+      ],
+      "p2": [
+        58.72,
+        42.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        58.72,
+        42.8
+      ],
+      "p2": [
+        53.120000000000005,
+        42.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        53.120000000000005,
+        42.8
+      ],
+      "p2": [
+        53.120000000000005,
+        41.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        55.63,
+        19.92
+      ],
+      "p2": [
+        57.83,
+        19.92
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        57.83,
+        19.92
+      ],
+      "p2": [
+        57.83,
+        25.92
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        57.83,
+        25.92
+      ],
+      "p2": [
+        55.63,
+        25.92
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        55.63,
+        25.92
+      ],
+      "p2": [
+        55.63,
+        19.92
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        55.830000000000005,
+        20.12
+      ],
+      "p2": [
+        57.629999999999995,
+        20.12
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        57.629999999999995,
+        20.12
+      ],
+      "p2": [
+        57.629999999999995,
+        25.72
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        57.629999999999995,
+        25.72
+      ],
+      "p2": [
+        55.830000000000005,
+        25.72
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        55.830000000000005,
+        25.72
+      ],
+      "p2": [
+        55.830000000000005,
+        20.12
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        24.51,
+        20.0
+      ],
+      "p2": [
+        29.11,
+        20.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        29.11,
+        20.0
+      ],
+      "p2": [
+        29.11,
+        22.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        29.11,
+        22.0
+      ],
+      "p2": [
+        24.51,
+        22.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        24.51,
+        22.0
+      ],
+      "p2": [
+        24.51,
+        20.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        24.71,
+        20.2
+      ],
+      "p2": [
+        28.91,
+        20.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        28.91,
+        20.2
+      ],
+      "p2": [
+        28.91,
+        21.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        28.91,
+        21.8
+      ],
+      "p2": [
+        24.71,
+        21.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        24.71,
+        21.8
+      ],
+      "p2": [
+        24.71,
+        20.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        12.39,
+        15.0
+      ],
+      "p2": [
+        16.99,
+        15.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        16.99,
+        15.0
+      ],
+      "p2": [
+        16.99,
+        17.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        16.99,
+        17.0
+      ],
+      "p2": [
+        12.39,
+        17.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        12.39,
+        17.0
+      ],
+      "p2": [
+        12.39,
+        15.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        12.59,
+        15.2
+      ],
+      "p2": [
+        16.79,
+        15.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        16.79,
+        15.2
+      ],
+      "p2": [
+        16.79,
+        16.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        16.79,
+        16.8
+      ],
+      "p2": [
+        12.59,
+        16.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        12.59,
+        16.8
+      ],
+      "p2": [
+        12.59,
+        15.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        39.13,
+        33.0
+      ],
+      "p2": [
+        43.73,
+        33.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        43.73,
+        33.0
+      ],
+      "p2": [
+        43.73,
+        35.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        43.73,
+        35.0
+      ],
+      "p2": [
+        39.13,
+        35.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        39.13,
+        35.0
+      ],
+      "p2": [
+        39.13,
+        33.0
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        39.330000000000005,
+        33.2
+      ],
+      "p2": [
+        43.529999999999994,
+        33.2
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        43.529999999999994,
+        33.2
+      ],
+      "p2": [
+        43.529999999999994,
+        34.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        43.529999999999994,
+        34.8
+      ],
+      "p2": [
+        39.330000000000005,
+        34.8
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        39.330000000000005,
+        34.8
+      ],
+      "p2": [
+        39.330000000000005,
+        33.2
+      ]
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        67.25,
+        24.0
+      ],
+      "radius": 3.2
+    },
+    {
+      "method": "add_sketch_circle",
+      "doc": 1,
+      "sketch": 93,
+      "center": [
+        67.25,
+        24.0
+      ],
+      "radius": 2.98
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        63.75,
+        26.49
+      ],
+      "p2": [
+        64.09,
+        26.49
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        64.09,
+        26.49
+      ],
+      "p2": [
+        64.09,
+        26.15
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        64.09,
+        26.15
+      ],
+      "p2": [
+        64.31,
+        26.15
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        64.31,
+        26.15
+      ],
+      "p2": [
+        64.31,
+        26.49
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        64.31,
+        26.49
+      ],
+      "p2": [
+        64.65,
+        26.49
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        64.65,
+        26.49
+      ],
+      "p2": [
+        64.65,
+        26.71
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        64.65,
+        26.71
+      ],
+      "p2": [
+        64.31,
+        26.71
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        64.31,
+        26.71
+      ],
+      "p2": [
+        64.31,
+        27.05
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        64.31,
+        27.05
+      ],
+      "p2": [
+        64.09,
+        27.05
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        64.09,
+        27.05
+      ],
+      "p2": [
+        64.09,
+        26.71
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        64.09,
+        26.71
+      ],
+      "p2": [
+        63.75,
+        26.71
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        63.75,
+        26.71
+      ],
+      "p2": [
+        63.75,
+        26.49
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        69.35,
+        50.075
+      ],
+      "p2": [
+        70.65,
+        50.075
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        70.65,
+        50.075
+      ],
+      "p2": [
+        70.65,
+        50.325
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        70.65,
+        50.325
+      ],
+      "p2": [
+        69.35,
+        50.325
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        69.35,
+        50.325
+      ],
+      "p2": [
+        69.35,
+        50.075
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        75.75,
+        50.075
+      ],
+      "p2": [
+        76.275,
+        50.075
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        76.275,
+        50.075
+      ],
+      "p2": [
+        76.275,
+        49.55
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        76.275,
+        49.55
+      ],
+      "p2": [
+        76.525,
+        49.55
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        76.525,
+        49.55
+      ],
+      "p2": [
+        76.525,
+        50.075
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        76.525,
+        50.075
+      ],
+      "p2": [
+        77.05000000000001,
+        50.075
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        77.05000000000001,
+        50.075
+      ],
+      "p2": [
+        77.05000000000001,
+        50.325
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        77.05000000000001,
+        50.325
+      ],
+      "p2": [
+        76.525,
+        50.325
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        76.525,
+        50.325
+      ],
+      "p2": [
+        76.525,
+        50.85
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        76.525,
+        50.85
+      ],
+      "p2": [
+        76.275,
+        50.85
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        76.275,
+        50.85
+      ],
+      "p2": [
+        76.275,
+        50.325
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        76.275,
+        50.325
+      ],
+      "p2": [
+        75.75,
+        50.325
+      ]
+    },
+    {
+      "method": "add_sketch_line",
+      "doc": 1,
+      "sketch": 93,
+      "p1": [
+        75.75,
+        50.325
+      ],
+      "p2": [
+        75.75,
+        50.075
+      ]
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 93,
+      "distance": 0.06,
+      "name": "Silkscreen - legends",
+      "color": [
+        0.95,
+        0.95,
+        0.9,
+        1.0
+      ]
+    },
+    {
+      "method": "add_sketch",
+      "doc": 1,
+      "name": "silk-text",
+      "plane": {
+        "datum": {
+          "plane": "xy",
+          "offset": 1.58
+        }
+      }
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "J1  ANT/TUNE",
+      "origin": [
+        8.8,
+        48.0
+      ],
+      "height": 2.2,
+      "stroke": 0.22
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "1,2 HOT  3,4 COLD",
+      "origin": [
+        8.8,
+        45.2
+      ],
+      "height": 1.55,
+      "stroke": 0.19
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "ANT 1-4  TUNE 2-3",
+      "origin": [
+        8.8,
+        42.72
+      ],
+      "height": 1.4,
+      "stroke": 0.18
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "1",
+      "origin": [
+        6.6,
+        37.85
+      ],
+      "height": 1.3,
+      "stroke": 0.17
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "2",
+      "origin": [
+        6.6,
+        35.31
+      ],
+      "height": 1.3,
+      "stroke": 0.17
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "3",
+      "origin": [
+        6.6,
+        32.77
+      ],
+      "height": 1.3,
+      "stroke": 0.17
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "4",
+      "origin": [
+        6.6,
+        30.23
+      ],
+      "height": 1.3,
+      "stroke": 0.17
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "U1",
+      "origin": [
+        32.5,
+        39.85
+      ],
+      "height": 1.8,
+      "stroke": 0.21
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "TA7642",
+      "origin": [
+        32.5,
+        37.75
+      ],
+      "height": 1.7,
+      "stroke": 0.2
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "1",
+      "origin": [
+        21.7,
+        33.45
+      ],
+      "height": 1.25,
+      "stroke": 0.17
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "3",
+      "origin": [
+        27.35,
+        33.3
+      ],
+      "height": 1.25,
+      "stroke": 0.17
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "Q1",
+      "origin": [
+        46.5,
+        39.25
+      ],
+      "height": 1.8,
+      "stroke": 0.21
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "2N3904",
+      "origin": [
+        46.5,
+        37.05
+      ],
+      "height": 1.7,
+      "stroke": 0.2
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "R1 1k",
+      "origin": [
+        32.6,
+        45.65
+      ],
+      "height": 1.7,
+      "stroke": 0.21
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "R2",
+      "origin": [
+        24.35,
+        25.0
+      ],
+      "height": 1.6,
+      "stroke": 0.2
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "100K",
+      "origin": [
+        24.35,
+        22.95
+      ],
+      "height": 1.6,
+      "stroke": 0.2
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "C1",
+      "origin": [
+        24.35,
+        18.2
+      ],
+      "height": 1.6,
+      "stroke": 0.2
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "0.1UF",
+      "origin": [
+        24.15,
+        16.3
+      ],
+      "height": 1.4,
+      "stroke": 0.18
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "C2",
+      "origin": [
+        12.2,
+        13.35
+      ],
+      "height": 1.5,
+      "stroke": 0.19
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "10NF",
+      "origin": [
+        12.1,
+        11.55
+      ],
+      "height": 1.4,
+      "stroke": 0.18
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "C3 0.1uF",
+      "origin": [
+        32.2,
+        35.45
+      ],
+      "height": 1.55,
+      "stroke": 0.2
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "R3 100k",
+      "origin": [
+        49.9,
+        43.72
+      ],
+      "height": 1.7,
+      "stroke": 0.21
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "R4 270R",
+      "origin": [
+        45.0,
+        22.5
+      ],
+      "height": 1.7,
+      "stroke": 0.21
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "C4 47uF",
+      "origin": [
+        60.8,
+        16.85
+      ],
+      "height": 1.7,
+      "stroke": 0.21
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "EAR 32R",
+      "origin": [
+        49.2,
+        53.82
+      ],
+      "height": 1.8,
+      "stroke": 0.21
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "BAT 1.5V",
+      "origin": [
+        62.6,
+        53.82
+      ],
+      "height": 1.8,
+      "stroke": 0.21
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "AM RADIO RECEIVER",
+      "origin": [
+        11.5,
+        2.85
+      ],
+      "height": 2.8,
+      "stroke": 0.26
+    },
+    {
+      "method": "add_sketch_text",
+      "doc": 1,
+      "sketch": 95,
+      "text": "TA7642 + 2N3904",
+      "origin": [
+        54.0,
+        3.3
+      ],
+      "height": 1.85,
+      "stroke": 0.21
+    },
+    {
+      "method": "extrude",
+      "doc": 1,
+      "sketch": 95,
+      "distance": 0.06,
+      "name": "Silkscreen - labels",
+      "color": [
+        0.95,
+        0.95,
+        0.9,
+        1.0
+      ]
+    }
+  ],
+  "source": {
+    "language": "python",
+    "text": "#!/usr/bin/env python3\n\"\"\"Build the AM Radio PCB (TA7642 + 2N3904) with Wright CAD.\n\nThis script is the canonical recipe for the project.  Run it against the\nproject's wright engine, e.g.\n\n    WRIGHT_PORT=56661 python scripts/build_am_radio_pcb.py\n\nThe PCB is a single-sided, top-copper, all-through-hole 88 x 56 mm board.\nLayer stack (z, mm):\n    0.00 .. 1.60   FR4 substrate with rounded corners and all drills\n    1.60 .. 1.67   copper traces / copper joints (0.07 mm for visibility)\n    1.60 .. 1.70   tinned pads (annular, drilled through)\n    1.60 .. 1.64   white silkscreen graphics and text\n\nAll dimensions are millimetres.  Coordinates are board-local: origin at the\nlower-left corner, +X right, +Y up, +Z out of the top face.\n\"\"\"\nfrom __future__ import annotations\n\nimport argparse\nimport math\nimport os\nimport sys\nfrom pathlib import Path\n\n# Make the local Wright Python client importable when the repo is checked out.\n_WRIGHT_PY = \"/home/sa/src/wright-cad/python\"\nif Path(_WRIGHT_PY).is_dir() and _WRIGHT_PY not in sys.path:\n    sys.path.insert(0, _WRIGHT_PY)\nfrom wright import Wright  # noqa: E402\n\n# ---------------------------------------------------------------------------\n# Geometry constants\n# ---------------------------------------------------------------------------\nBOARD_NAME = \"AM Radio PCB\"\nBOARD_W, BOARD_H = 88.0, 56.0\nBOARD_T = 1.6\nCORNER_R = 3.0\nCOPPER_T = 0.07\nPAD_T = 0.10\nSILK_T = 0.04\n\n# Colours (linear RGBA in 0..1): green solder-mask/substrate, bare copper,\n# gold/tin pads, white silkscreen.\nCOL_BOARD = [0.035, 0.23, 0.13, 1.0]\nCOL_COPPER = [0.82, 0.42, 0.15, 1.0]\nCOL_PAD = [0.90, 0.66, 0.27, 1.0]\nCOL_SILK = [0.95, 0.95, 0.90, 1.0]\n\n# Copper/pad/silk solids start 20 um inside the substrate.  That avoids\n# coplanar bottom faces on the board top (which z-fight in the renderer) while\n# keeping the visible layer tops at 1.67 / 1.70 / 1.64 mm.\nEMBED = 0.02\nZ_OVERLAY_BOTTOM = BOARD_T - EMBED\nZ_BOARD_TOP = BOARD_T\nZ_COPPER_C = Z_OVERLAY_BOTTOM + (COPPER_T + EMBED) / 2.0\nZ_PAD_C = Z_OVERLAY_BOTTOM + (PAD_T + EMBED) / 2.0\nZ_PAD_TOP = BOARD_T + PAD_T\n\n# Mounting holes: non-plated 3.2 mm holes at the four corners.\nMOUNT_HOLES = [(4.5, 4.5), (83.5, 4.5), (4.5, 51.5), (83.5, 51.5)]\nMOUNT_DRILL = 3.2\n\n# ---------------------------------------------------------------------------\n# Component footprints / pads\n# ---------------------------------------------------------------------------\n# Pad tuple: (name, x, y, shape, size_mm, drill_mm, group)\n# shape is \"round\" or \"square\"; size is diameter for round / side for square.\nPADS: list[tuple[str, float, float, str, float, float, str]] = []\n\n\ndef pad(name, x, y, shape=\"round\", size=1.8, drill=0.8, group=\"\"):\n    PADS.append((name, float(x), float(y), shape, float(size), float(drill), group))\n\n\n# --- Connectors -------------------------------------------------------------\n# J1: 4-pin 2.54 mm tank header on the left edge.  Pins 1-2 = TANK_HOT,\n# pins 3-4 = TANK_COLD.  Antenna coil across 1+4, tuning capacitor across 2+3.\nJ1_Y = [37.00, 34.46, 31.92, 29.38]\npad(\"J1.1 HOT\", 5.0, J1_Y[0], \"square\", 1.8, 0.9, \"J1\")\npad(\"J1.2 HOT\", 5.0, J1_Y[1], \"round\", 1.8, 0.9, \"J1\")\npad(\"J1.3 COLD\", 5.0, J1_Y[2], \"round\", 1.8, 0.9, \"J1\")\npad(\"J1.4 COLD\", 5.0, J1_Y[3], \"round\", 1.8, 0.9, \"J1\")\n\n# J2: battery header on the top edge, pin 1 square = +1.5 V, pin 2 = GND.\npad(\"J2.1 +1.5V\", 74.54, 51.0, \"square\", 1.8, 0.9, \"J2\")\npad(\"J2.2 GND\", 72.00, 51.0, \"round\", 1.8, 0.9, \"J2\")\n\n# J3: earphone header on the top edge, pin 1 square = VCC, pin 2 = collector.\npad(\"J3.1 VCC\", 63.54, 51.0, \"square\", 1.8, 0.9, \"J3\")\npad(\"J3.2 COLL\", 61.00, 51.0, \"round\", 1.8, 0.9, \"J3\")\n\n# --- Axial resistors and capacitors (10.16 mm / 7.62 mm lead spacing) -------\npad(\"R1.1 P3\", 31.00, 44.00, \"round\", 1.8, 0.8, \"R1\")\npad(\"R1.2 VCC\", 41.16, 44.00, \"round\", 1.8, 0.8, \"R1\")\npad(\"R2.1 COLD\", 18.50, 28.00, \"round\", 1.8, 0.8, \"R2\")\npad(\"R2.2 P3\", 28.66, 28.00, \"round\", 1.8, 0.8, \"R2\")\npad(\"R3.1 BASE\", 50.84, 42.00, \"round\", 1.8, 0.8, \"R3\")\npad(\"R3.2 COLL\", 61.00, 42.00, \"round\", 1.8, 0.8, \"R3\")\npad(\"R4.1 EMIT\", 56.73, 28.00, \"round\", 1.8, 0.8, \"R4\")\npad(\"R4.2 GND\", 56.73, 17.84, \"round\", 1.8, 0.8, \"R4\")\npad(\"C1.1 GND\", 23.00, 21.00, \"round\", 1.8, 0.8, \"C1\")\npad(\"C1.2 P3\", 30.62, 21.00, \"round\", 1.8, 0.8, \"C1\")\npad(\"C2.1 GND\", 10.88, 16.00, \"round\", 1.8, 0.8, \"C2\")\npad(\"C2.2 COLD\", 18.50, 16.00, \"round\", 1.8, 0.8, \"C2\")\npad(\"C3.1 P3\", 37.62, 34.00, \"round\", 1.8, 0.8, \"C3\")\npad(\"C3.2 BASE\", 45.24, 34.00, \"round\", 1.8, 0.8, \"C3\")\n\n# --- C4: 47 uF radial electrolytic, 2.5 mm lead spacing ---------------------\npad(\"C4.+ EMIT\", 66.00, 24.00, \"square\", 1.6, 0.7, \"C4\")\npad(\"C4.- GND\", 68.50, 24.00, \"round\", 1.6, 0.7, \"C4\")\n\n# --- TO-92 devices: flat side facing the bottom edge, pins 1-2-3 left-to-right\n# U1 TA7642: 1 = GND, 2 = RF input, 3 = output/supply (P3).\nfor idx, (x, net) in enumerate([(23.73, \"GND\"), (25.00, \"IN\"), (26.27, \"P3\")], start=1):\n    pad(f\"U1.{idx} {net}\", x, 34.00, \"round\", 1.05, 0.60, \"U1\")\n# Q1 2N3904: 1 = emitter, 2 = base, 3 = collector.\nfor idx, (x, net) in enumerate([(56.73, \"EMIT\"), (58.00, \"BASE\"), (59.27, \"COLL\")], start=1):\n    pad(f\"Q1.{idx} {net}\", x, 34.00, \"round\", 1.05, 0.60, \"Q1\")\n\n# ---------------------------------------------------------------------------\n# Top-copper routing: (x1, y1, x2, y2, width, name)\n# ---------------------------------------------------------------------------\nTRACES: list[tuple[float, float, float, float, float, str]] = [\n    # TANK_HOT: J1.1-J1.2 link -> bus at x=13 -> over U1 -> down into U1.2.\n    # Approaching U1.2 from above keeps the tank hot side clear of the U1.1\n    # ground drop and all P3 copper.\n    (5.00, 37.00, 5.00, 34.46, 1.0, \"HOT J1.1-J1.2\"),\n    (5.00, 34.46, 13.00, 34.46, 1.2, \"HOT J1.2-bus\"),\n    (13.00, 34.46, 13.00, 40.50, 1.0, \"HOT bus up\"),\n    (13.00, 40.50, 25.00, 40.50, 1.0, \"HOT bus over U1\"),\n    (25.00, 40.50, 25.00, 34.00, 0.8, \"HOT U1.2 fanout\"),\n    # TANK_COLD: J1.3-J1.4 link -> downstream to C2 and R2\n    (5.00, 31.92, 5.00, 29.38, 1.0, \"COLD J1.3-J1.4\"),\n    (5.00, 29.38, 18.50, 29.38, 1.2, \"COLD J1.4-bus\"),\n    (18.50, 29.38, 18.50, 28.00, 1.2, \"COLD bus to R2\"),\n    (18.50, 28.00, 18.50, 16.00, 1.2, \"COLD bus to C2\"),\n    (10.88, 16.00, 10.88, 8.00, 1.2, \"GND C2 drop\"),\n    # U1 pin 1 (GND): drops beside U1, steps left around R2, then down to bus\n    (23.73, 34.00, 23.73, 32.50, 0.8, \"GND U1.1 down\"),\n    (23.73, 32.50, 20.20, 32.50, 0.8, \"GND U1.1 left\"),\n    (20.20, 32.50, 20.20, 8.00, 1.0, \"GND U1.1 bus drop\"),\n    (23.00, 21.00, 23.00, 8.00, 1.2, \"GND C1 drop\"),\n    # P3 node: U1.3 -> P3 bus; bus feeds R1.1, R2.2, C1.2 and C3.1\n    (26.27, 34.00, 26.27, 32.00, 0.8, \"P3 U1.3 fanout\"),\n    (26.27, 32.00, 31.00, 32.00, 1.0, \"P3 U1.3-bus\"),\n    (31.00, 44.00, 31.00, 21.00, 1.2, \"P3 bus\"),\n    (31.00, 28.00, 28.66, 28.00, 1.0, \"P3 R2.2 stub\"),\n    (31.00, 34.00, 37.62, 34.00, 1.0, \"P3 C3.1\"),\n    (31.00, 21.00, 30.62, 21.00, 1.2, \"P3 C1.2 stub\"),\n    # VCC top rail and drops\n    (41.16, 52.90, 74.54, 52.90, 1.2, \"VCC top rail\"),\n    (41.16, 52.90, 41.16, 44.00, 1.2, \"VCC R1.2 drop\"),\n    (63.54, 52.90, 63.54, 51.00, 1.2, \"VCC J3.1 drop\"),\n    (74.54, 52.90, 74.54, 51.00, 1.2, \"VCC J2.1 drop\"),\n    # BASE: C3.2 -> R3.1 and Q1.2.  Q1.2 is approached from above the pin row\n    # so the base trace never crosses the emitter drop at x=56.73.\n    (45.24, 34.00, 45.24, 42.00, 1.0, \"BASE C3.2 up\"),\n    (45.24, 42.00, 50.84, 42.00, 1.0, \"BASE to R3.1\"),\n    (45.24, 35.80, 58.00, 35.80, 0.8, \"BASE to Q1.2\"),\n    (58.00, 35.80, 58.00, 34.00, 0.8, \"BASE Q1.2 fanout\"),\n    # COLL: Q1.3 -> R3.2 trunk -> J3.2\n    (59.27, 34.00, 61.00, 34.00, 0.8, \"COLL Q1.3 stub\"),\n    (61.00, 34.00, 61.00, 51.00, 1.2, \"COLL trunk\"),\n    # EMIT: Q1.1 -> R4.1 -> C4.+ ; R4.2 and C4.- to GND\n    (56.73, 34.00, 56.73, 28.00, 0.8, \"EMIT Q1.1 to R4.1\"),\n    (56.73, 28.00, 66.00, 28.00, 1.0, \"EMIT to C4.+\"),\n    (66.00, 28.00, 66.00, 24.00, 1.0, \"EMIT C4.+ drop\"),\n    (56.73, 17.84, 56.73, 8.00, 1.2, \"GND R4.2 drop\"),\n    (68.50, 24.00, 72.00, 24.00, 1.2, \"GND C4.- to trunk\"),\n    # GND trunk and bottom bus\n    (72.00, 51.00, 72.00, 8.00, 1.4, \"GND trunk\"),\n    (10.88, 8.00, 72.00, 8.00, 1.5, \"GND bottom bus\"),\n]\n\n# Copper-only joint discs at corners and tees: (x, y, diameter)\nJOINTS: list[tuple[float, float, float]] = [\n    (13.00, 34.46, 1.0), (13.00, 40.50, 1.0), (25.00, 40.50, 0.9),\n    (18.50, 29.38, 1.2),\n    (20.20, 32.50, 0.8),\n    (26.27, 32.00, 0.8), (31.00, 32.00, 1.0),\n    (31.00, 34.00, 1.2), (31.00, 28.00, 1.0),\n    (41.16, 52.90, 1.2), (63.54, 52.90, 1.2), (74.54, 52.90, 1.2),\n    (45.24, 42.00, 1.0), (45.24, 35.80, 0.8), (58.00, 35.80, 0.8),\n    (61.00, 34.00, 1.0),\n    (66.00, 28.00, 1.0),\n    (72.00, 24.00, 1.4), (72.00, 8.00, 1.5),\n    (20.20, 8.00, 1.0), (23.00, 8.00, 1.2), (56.73, 8.00, 1.5), (10.88, 8.00, 1.2),\n]\n\n# ---------------------------------------------------------------------------\n# Silkscreen text: (text, x, y, height, stroke)\n# ---------------------------------------------------------------------------\nTEXT: list[tuple[str, float, float, float, float]] = [\n    # Left: tank connector legend\n    (\"J1  ANT/TUNE\", 8.8, 48.0, 2.2, 0.22),\n    (\"1,2 HOT  3,4 COLD\", 8.8, 45.20, 1.55, 0.19),\n    (\"ANT 1-4  TUNE 2-3\", 8.8, 42.72, 1.40, 0.18),\n    (\"1\", 6.6, 37.85, 1.3, 0.17),\n    (\"2\", 6.6, 35.31, 1.3, 0.17),\n    (\"3\", 6.6, 32.77, 1.3, 0.17),\n    (\"4\", 6.6, 30.23, 1.3, 0.17),\n    # Active devices (U1 stacked just right of the P3 bus)\n    (\"U1\", 32.5, 39.85, 1.8, 0.21),\n    (\"TA7642\", 32.5, 37.75, 1.7, 0.20),\n    (\"1\", 21.7, 33.45, 1.25, 0.17),\n    (\"3\", 27.35, 33.3, 1.25, 0.17),\n    (\"Q1\", 46.5, 39.25, 1.8, 0.21),\n    (\"2N3904\", 46.5, 37.05, 1.7, 0.20),\n    # Resistor / capacitor value labels (kept clear of every copper trace)\n    (\"R1 1k\", 32.6, 45.65, 1.7, 0.21),\n    (\"R2\", 24.35, 25.00, 1.6, 0.20),\n    (\"100K\", 24.35, 22.95, 1.6, 0.20),\n    (\"C1\", 24.35, 18.20, 1.6, 0.20),\n    (\"0.1UF\", 24.15, 16.30, 1.4, 0.18),\n    (\"C2\", 12.2, 13.35, 1.5, 0.19),\n    (\"10NF\", 12.1, 11.55, 1.4, 0.18),\n    (\"C3 0.1uF\", 32.2, 35.45, 1.55, 0.20),\n    (\"R3 100k\", 49.9, 43.72, 1.7, 0.21),\n    (\"R4 270R\", 45.0, 22.50, 1.7, 0.21),\n    (\"C4 47uF\", 60.8, 16.85, 1.7, 0.21),\n    # Top connectors (above the VCC rail)\n    (\"EAR 32R\", 49.2, 53.82, 1.8, 0.21),\n    (\"BAT 1.5V\", 62.6, 53.82, 1.8, 0.21),\n    # Bottom title strip\n    (\"AM RADIO RECEIVER\", 11.5, 2.85, 2.8, 0.26),\n    (\"TA7642 + 2N3904\", 54.0, 3.30, 1.85, 0.21),\n]\n\n\ndef text_width(s: str, h: float, stroke: float) -> float:\n    \"\"\"Exact advance width of the built-in stroke font, outline included.\"\"\"\n    n = len(s)\n    return ((5.0 * (n - 1) + 4.0) / 6.0) * h + stroke\n\n\n# ---------------------------------------------------------------------------\n# Builder\n# ---------------------------------------------------------------------------\nclass Builder:\n    def __init__(self, cad: Wright, doc: int):\n        self.cad = cad\n        self.doc = doc\n        self.count = 0\n        self.ids: dict[str, int] = {}\n\n    def call(self, method: str, **params):\n        params.setdefault(\"doc\", self.doc)\n        out = self.cad.call(method, params)\n        self.count += 1\n        return out\n\n    # -- sketches ------------------------------------------------------------\n    def add_sketch(self, name: str, z: float = 0.0) -> int:\n        plane = {\"datum\": {\"plane\": \"xy\", \"offset\": z}}\n        out = self.call(\"add_sketch\", name=name, plane=plane)\n        return int(out[\"entity\"])\n\n    def line(self, sk: int, p1, p2, construction: bool = False):\n        return self.call(\"add_sketch_line\", sketch=sk, p1=list(p1), p2=list(p2),\n                         construction=construction)\n\n    def loop(self, sk: int, pts):\n        for i in range(len(pts)):\n            self.line(sk, pts[i], pts[(i + 1) % len(pts)])\n\n    def circle(self, sk: int, cx, cy, r):\n        return self.call(\"add_sketch_circle\", sketch=sk, center=[cx, cy], radius=r)\n\n    def arc(self, sk: int, cx, cy, r, a0, a1):\n        return self.call(\"add_sketch_arc\", sketch=sk, center=[cx, cy], radius=r,\n                         start_deg=a0, end_deg=a1)\n\n    def text(self, sk: int, s: str, x: float, y: float, h: float, stroke: float):\n        return self.call(\"add_sketch_text\", sketch=sk, text=s, origin=[x, y],\n                         height=h, stroke=stroke)\n\n    # -- solids --------------------------------------------------------------\n    def extrude(self, sk: int, distance: float, name: str, color):\n        out = self.call(\"extrude\", sketch=sk, distance=distance, name=name, color=color)\n        self.ids[name] = int(out[\"entity\"])\n        return int(out[\"entity\"])\n\n    def box(self, name: str, cx, cy, zc, w, l, h, color):\n        out = self.call(\"add_box\", name=name, center=[cx, cy, zc], size=[w, l, h],\n                        color=color)\n        return int(out[\"entity\"])\n\n    def cylinder(self, name: str, cx, cy, zc, r, h, color, segments=24):\n        out = self.call(\"add_cylinder\", name=name, center=[cx, cy, zc], radius=r,\n                        height=h, segments=segments, color=color)\n        return int(out[\"entity\"])\n\n    def transform(self, entity: int, **kwargs):\n        return self.call(\"transform\", entity=entity, **kwargs)\n\n\ndef build_board(b: Builder) -> int:\n    sk = b.add_sketch(\"board-profile\", 0.0)\n    w, h, r = BOARD_W, BOARD_H, CORNER_R\n    # CCW rounded-rectangle outer loop\n    b.line(sk, (r, 0), (w - r, 0))\n    b.arc(sk, w - r, r, r, -90, 0)\n    b.line(sk, (w, r), (w, h - r))\n    b.arc(sk, w - r, h - r, r, 0, 90)\n    b.line(sk, (w - r, h), (r, h))\n    b.arc(sk, r, h - r, r, 90, 180)\n    b.line(sk, (0, h - r), (0, r))\n    b.arc(sk, r, r, r, 180, 270)\n    # Mounting holes\n    for cx, cy in MOUNT_HOLES:\n        b.circle(sk, cx, cy, MOUNT_DRILL / 2.0)\n    # Every through-hole pad gets a drilled hole in the substrate\n    for name, x, y, shape, size, drill, group in PADS:\n        b.circle(sk, x, y, drill / 2.0)\n    return b.extrude(sk, BOARD_T, \"Substrate - FR4 88x56x1.6\", COL_BOARD)\n\n\ndef build_pads(b: Builder):\n    for name, x, y, shape, size, drill, group in PADS:\n        ph = PAD_T + EMBED\n        if shape == \"round\":\n            e = b.cylinder(f\"Pad {name}\", x, y, Z_PAD_C, size / 2.0, ph, COL_PAD)\n        else:\n            e = b.box(f\"Pad {name}\", x, y, Z_PAD_C, size, size, ph, COL_PAD)\n        # Drill the pad in place -> annular ring or drilled square pad\n        b.call(\"hole\", entity=e, center=[x, y, Z_PAD_TOP], normal=[0, 0, 1],\n               diameter=drill, segments=24)\n\n\ndef build_copper(b: Builder):\n    for i, (x1, y1, x2, y2, width, name) in enumerate(TRACES):\n        dx, dy = x2 - x1, y2 - y1\n        length = math.hypot(dx, dy)\n        ang = math.degrees(math.atan2(dy, dx))\n        cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0\n        e = b.box(f\"Cu {name}\", cx, cy, Z_COPPER_C, length, width, COPPER_T + EMBED, COL_COPPER)\n        if abs(ang) > 1e-9:\n            b.transform(e, rotation_deg=[0.0, 0.0, ang])\n    # Joint discs are 6 um taller than the trace boxes so coplanar overlaps do\n    # not z-fight in the renderer.\n    jh = COPPER_T + EMBED + 0.006\n    for i, (x, y, dia) in enumerate(JOINTS):\n        b.cylinder(f\"Cu joint {i + 1:02d}\", x, y, Z_OVERLAY_BOTTOM + jh / 2.0, dia / 2.0, jh,\n                   COL_COPPER, segments=24)\n\n\n# -- silkscreen drawing helpers ---------------------------------------------\ndef rect_loop(b: Builder, sk: int, x0, y0, x1, y1):\n    b.loop(sk, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])\n\n\ndef silk_filled_rect(b: Builder, sk: int, x0, y0, x1, y1):\n    rect_loop(b, sk, x0, y0, x1, y1)\n\n\ndef silk_stroke_rect(b: Builder, sk: int, x0, y0, x1, y1, w=0.20):\n    rect_loop(b, sk, x0, y0, x1, y1)\n    rect_loop(b, sk, x0 + w, y0 + w, x1 - w, y1 - w)\n\n\ndef silk_annulus(b: Builder, sk: int, cx, cy, r_outer, w=0.22):\n    b.circle(sk, cx, cy, r_outer)\n    b.circle(sk, cx, cy, r_outer - w)\n\n\ndef silk_plus(b: Builder, sk: int, cx, cy, arm=0.65, t=0.25):\n    \"\"\"Plus sign as ONE non-self-intersecting cross polygon.\"\"\"\n    h, q = arm, t / 2.0\n    b.loop(sk, [\n        (cx - h, cy - q), (cx - q, cy - q), (cx - q, cy - h), (cx + q, cy - h),\n        (cx + q, cy - q), (cx + h, cy - q), (cx + h, cy + q), (cx + q, cy + q),\n        (cx + q, cy + h), (cx - q, cy + h), (cx - q, cy + q), (cx - h, cy + q),\n    ])\n\n\ndef silk_minus(b: Builder, sk: int, cx, cy, arm=0.65, t=0.25):\n    silk_filled_rect(b, sk, cx - arm, cy - t / 2.0, cx + arm, cy + t / 2.0)\n\n\ndef silk_d_outline(b: Builder, sk: int, cx, bottom, half_w, cy, stroke=0.25):\n    \"\"\"TO-92 outline: flat side at y=bottom, semicircular top about (cx, cy).\"\"\"\n    # outer loop\n    b.line(sk, (cx - half_w, bottom), (cx + half_w, bottom))\n    b.line(sk, (cx + half_w, bottom), (cx + half_w, cy))\n    b.arc(sk, cx, cy, half_w, 0, 180)\n    b.line(sk, (cx - half_w, cy), (cx - half_w, bottom))\n    # inner loop (stroke inset)\n    hi = half_w - stroke\n    bi = bottom + stroke\n    b.line(sk, (cx - hi, bi), (cx + hi, bi))\n    b.line(sk, (cx + hi, bi), (cx + hi, cy))\n    b.arc(sk, cx, cy, hi, 0, 180)\n    b.line(sk, (cx - hi, cy), (cx - hi, bi))\n\n\ndef build_silk_graphics(b: Builder) -> int:\n    sk = b.add_sketch(\"silk-graphics\", Z_OVERLAY_BOTTOM)\n    # Mounting-hole keep-out rings\n    for cx, cy in MOUNT_HOLES:\n        silk_annulus(b, sk, cx, cy, 2.2, 0.22)\n    # TO-92 bodies (flat side faces the bottom edge)\n    silk_d_outline(b, sk, 25.00, 34.60, 2.40, 36.90, 0.25)\n    silk_d_outline(b, sk, 58.00, 34.60, 2.40, 36.90, 0.25)\n    # Axial resistor / capacitor body outlines\n    silk_stroke_rect(b, sk, 33.08, 43.00, 39.08, 45.00, 0.20)   # R1\n    silk_stroke_rect(b, sk, 20.58, 27.00, 26.58, 29.00, 0.20)   # R2\n    silk_stroke_rect(b, sk, 52.92, 41.00, 58.92, 43.00, 0.20)   # R3\n    silk_stroke_rect(b, sk, 55.63, 19.92, 57.83, 25.92, 0.20)   # R4 (vertical)\n    silk_stroke_rect(b, sk, 24.51, 20.00, 29.11, 22.00, 0.20)   # C1\n    silk_stroke_rect(b, sk, 12.39, 15.00, 16.99, 17.00, 0.20)   # C2\n    silk_stroke_rect(b, sk, 39.13, 33.00, 43.73, 35.00, 0.20)   # C3\n    # C4 radial electrolytic can\n    silk_annulus(b, sk, 67.25, 24.00, 3.20, 0.22)\n    silk_plus(b, sk, 64.20, 26.60, 0.45, 0.22)                  # C4 + mark\n    # Battery polarity marks next to J2\n    silk_minus(b, sk, 70.00, 50.20, 0.65, 0.25)\n    silk_plus(b, sk, 76.40, 50.20, 0.65, 0.25)\n    return b.extrude(sk, SILK_T + EMBED, \"Silkscreen - legends\", COL_SILK)\n\n\ndef build_silk_text(b: Builder) -> int:\n    sk = b.add_sketch(\"silk-text\", Z_OVERLAY_BOTTOM)\n    for s, x, y, h, stroke in TEXT:\n        b.text(sk, s, x, y, h, stroke)\n    return b.extrude(sk, SILK_T + EMBED, \"Silkscreen - labels\", COL_SILK)\n\n\ndef check_text_layout():\n    \"\"\"Sanity-check that every label sits inside the board (read-only).\"\"\"\n    problems = []\n    for s, x, y, h, stroke in TEXT:\n        w = text_width(s, h, stroke)\n        x1 = x + w\n        y0, y1 = y - 0.08 * h, y + 1.08 * h\n        if x1 > BOARD_W - 1.0 or x < 1.0 or y0 < 0.8 or y1 > BOARD_H - 0.2:\n            problems.append((s, x, y, x1, y0, y1))\n    return problems\n\n\ndef connect(port: int | None) -> Wright:\n    if port is None:\n        port = os.environ.get(\"WRIGHT_PORT\")\n    if port:\n        return Wright.connect(host=\"127.0.0.1\", port=int(port), publish=False)\n    return Wright.open()\n\n\ndef main():\n    ap = argparse.ArgumentParser(description=__doc__)\n    ap.add_argument(\"--port\", type=int, default=None, help=\"wright TCP engine port\")\n    ap.add_argument(\"--no-exports\", action=\"store_true\", help=\"skip STL/3MF/STEP exports\")\n    args = ap.parse_args()\n\n    problems = check_text_layout()\n    if problems:\n        print(\"Text layout warnings:\", *problems, sep=\"\\n  \")\n\n    cad = connect(args.port)\n    cad.initialize()\n    # Close the old scratch document if this is a rebuild over it\n    for d in cad.list_documents():\n        if d.get(\"name\") == \"scratch-test\":\n            cad.call(\"close_document\", {\"doc\": d[\"doc\"]})\n    doc = cad.document(BOARD_NAME, reset=True, doc=1)\n    b = Builder(cad, doc)\n\n    board_e = build_board(b)\n    build_pads(b)\n    build_copper(b)\n    silk_g = build_silk_graphics(b)\n    silk_t = build_silk_text(b)\n\n    print(f\"Built doc {doc}: {b.count} commands, {len(cad.get_scene(doc)['entities'])} entities\")\n    print(f\"  substrate={board_e} silk_graphics={silk_g} silk_text={silk_t}\")\n\n    # Embed this script as the canonical source recipe\n    source_text = Path(__file__).read_text(encoding=\"utf-8\")\n    cad.call(\"save_document\", {\"doc\": doc, \"path\": \"am_radio_pcb.wcad\",\n                               \"source\": {\"language\": \"python\", \"text\": source_text}})\n    print(\"Saved am_radio_pcb.wcad\")\n\n    if not args.no_exports:\n        # Full coloured multi-part build and neutral exchange formats\n        for method, path in [\n            (\"export_3mf\", \"exports/am_radio_pcb.3mf\"),\n            (\"export_stl\", \"exports/am_radio_pcb.stl\"),\n            (\"export_step\", \"exports/am_radio_pcb.step\"),\n        ]:\n            try:\n                r = cad.call(method, {\"doc\": doc, \"path\": path})\n                print(f\"{method}: {path} ({r.get('bytes', '?')} bytes)\")\n            except Exception as exc:  # noqa: BLE001\n                print(f\"{method} failed: {exc}\")\n        # Board-only STL (drilled substrate, no copper/silk solids)\n        try:\n            r = cad.call(\"export_stl\", {\"doc\": doc, \"path\": \"exports/am_radio_pcb_board.stl\",\n                                        \"entities\": [board_e]})\n            print(f\"export_stl board-only: exports/am_radio_pcb_board.stl ({r.get('bytes', '?')} bytes)\")\n        except Exception as exc:  # noqa: BLE001\n            print(f\"board-only STL failed: {exc}\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  }
+}
