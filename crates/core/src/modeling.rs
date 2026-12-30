@@ -189,7 +189,8 @@ pub(crate) fn resolve_mirror_plane(d: &Document, plane: &MirrorPlane) -> Result<
         },
         MirrorPlane::Custom { origin, normal } => {
             let origin = d.resolve3(origin)?;
-            let frame = plane::custom_frame(origin, *normal, None)?;
+            let normal = d.resolve3(normal)?;
+            let frame = plane::custom_frame(origin, normal, None)?;
             Ok((frame.origin, frame.normal))
         },
     }

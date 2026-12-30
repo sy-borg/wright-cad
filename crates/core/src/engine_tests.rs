@@ -2295,7 +2295,7 @@ fn face_plane(entity: EntityId, normal: [f64; 3]) -> SketchPlane {
     SketchPlane::Face {
         entity,
         near: None,
-        normal: Some(normal),
+        normal: Some([num(normal[0]), num(normal[1]), num(normal[2])]),
         angle_tol_deg: None,
         expect: None,
     }
@@ -3399,8 +3399,8 @@ fn custom_plane_projects_an_in_plane_x_axis() {
         "tilted",
         SketchPlane::Custom {
             origin: [num(1.0), num(2.0), num(3.0)],
-            normal: [1.0, 0.0, 1.0],
-            x_axis: Some([2.0, 0.0, -2.0]),
+            normal: [num(1.0), num(0.0), num(1.0)],
+            x_axis: Some([num(2.0), num(0.0), num(-2.0)]),
         },
     );
     let f = sketch_frame(&mut e, s);
@@ -3408,6 +3408,39 @@ fn custom_plane_projects_an_in_plane_x_axis() {
     let inv = 1.0 / 2.0f64.sqrt();
     assert!(close_to(f.normal, [inv, 0.0, inv], 1e-9), "{:?}", f.normal);
     assert!(close_to(f.x_axis, [inv, 0.0, -inv], 1e-9), "{:?}", f.x_axis);
+}
+
+#[test]
+fn custom_plane_vectors_accept_expressions_and_follow_knobs() {
+    let mut e = engine();
+    set_param(&mut e, "h", 3.0);
+    set_param(&mut e, "tilt", 1.0);
+    let s = add_sketch_on(
+        &mut e,
+        "parametric",
+        SketchPlane::Custom {
+            origin: [num(0.0), num(0.0), Scalar::Expression("h".into())],
+            normal: [
+                Scalar::Expression("tilt".into()),
+                num(0.0),
+                num(1.0),
+            ],
+            x_axis: Some([
+                Scalar::Expression("2*tilt".into()),
+                num(0.0),
+                Scalar::Expression("-2*tilt".into()),
+            ]),
+        },
+    );
+    let f = sketch_frame(&mut e, s);
+    assert!(close_to(f.origin, [0.0, 0.0, 3.0], 1e-9), "{:?}", f.origin);
+    let inv = 1.0 / 2.0f64.sqrt();
+    assert!(close_to(f.normal, [inv, 0.0, inv], 1e-9), "{:?}", f.normal);
+    assert!(close_to(f.x_axis, [inv, 0.0, -inv], 1e-9), "{:?}", f.x_axis);
+
+    set_param(&mut e, "h", 7.0);
+    let f = sketch_frame(&mut e, s);
+    assert!(close_to(f.origin, [0.0, 0.0, 7.0], 1e-9), "{:?}", f.origin);
 }
 
 #[test]
@@ -3562,7 +3595,7 @@ fn near_selects_between_parallel_faces() {
         SketchPlane::Face {
             entity: fused,
             near: Some([num(0.0), num(0.0), num(20.0)]),
-            normal: Some([0.0, 0.0, 1.0]),
+            normal: Some([num(0.0), num(0.0), num(1.0)]),
             angle_tol_deg: None,
             expect: None,
         },
@@ -3626,7 +3659,7 @@ fn bad_sketch_planes_are_rejected_with_hints() {
             name: "bad".into(),
             plane: Some(SketchPlane::Custom {
                 origin: [num(0.0), num(0.0), num(0.0)],
-                normal: [0.0; 3],
+                normal: [num(0.0), num(0.0), num(0.0)],
                 x_axis: None,
             }),
         })
@@ -3640,7 +3673,7 @@ fn bad_sketch_planes_are_rejected_with_hints() {
             plane: Some(SketchPlane::Face {
                 entity: box_id,
                 near: None,
-                normal: Some([0.0, 0.0, 1.0]),
+                normal: Some([num(0.0), num(0.0), num(1.0)]),
                 angle_tol_deg: Some(0.0),
                 expect: None,
             }),
@@ -6609,7 +6642,7 @@ fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
                 entities: vec![1],
                 plane: MirrorPlane::Custom {
                     origin: [num(0.0), num(0.0), num(0.0)],
-                    normal: [1.0, 0.0, 0.0],
+                    normal: [num(1.0), num(0.0), num(0.0)],
                 },
                 name: None,
                 color: None,
@@ -6968,7 +7001,7 @@ fn patterns_and_mirror_create_the_expected_copies() {
             entities: vec![source],
             plane: MirrorPlane::Custom {
                 origin: [num(0.0), num(0.0), num(0.0)],
-                normal: [1.0, 0.0, 0.0],
+                normal: [num(1.0), num(0.0), num(0.0)],
             },
             name: None,
             color: None,
@@ -7125,6 +7158,63 @@ fn shell_and_hole_reshape_in_place_and_replay() {
         })
         .unwrap_err();
     assert!(err.to_string().contains("too thick"), "{err}");
+}
+
+#[test]
+fn a_thin_helical_ribbon_sweep_validates_clean() {
+    let mut e = engine();
+    let s = new_sketch(&mut e, "ribbon");
+    for (p, q) in [
+        ((-1.0, -4.0), (1.0, -4.0)),
+        ((1.0, -4.0), (1.0, 4.0)),
+        ((1.0, 4.0), (-1.0, 4.0)),
+        ((-1.0, 4.0), (-1.0, -4.0)),
+    ] {
+        line(&mut e, s, p, q);
+    }
+    let ribbon = match e
+        .execute(Command::Sweep {
+            doc: 1,
+            sketch: s,
+            path: SweepPath::Helix {
+                origin: None,
+                axis: None,
+                radius: num(39.8),
+                pitch: num(250.0),
+                turns: num(0.54),
+                hand: Hand::Right,
+                segments_per_turn: Some(144),
+            },
+            segments: None,
+            twist_deg: None,
+            scale_end: None,
+            name: Some("ribbon".into()),
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::SolidBuilt { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    match e
+        .execute(Command::Validate {
+            doc: 1,
+            entities: Some(vec![ribbon]),
+            min_wall_mm: None,
+            overhang_angle_deg: None,
+            layer_height_mm: None,
+            min_feature_mm: None,
+            bridge_angle_deg: None,
+        })
+        .unwrap()
+    {
+        CommandResult::Validated { ok, solids, .. } => {
+            assert!(ok, "{:?}", solids[0]);
+            assert_eq!(solids[0].self_intersections, 0);
+            assert_eq!(solids[0].non_manifold_edges, 0);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
 }
 
 #[test]
@@ -8204,7 +8294,7 @@ fn hole_mirror_and_face_sketch_report_references() {
             entities: vec![id],
             plane: MirrorPlane::Custom {
                 origin: [num(20.0), num(0.0), num(0.0)],
-                normal: [1.0, 0.0, 0.0],
+                normal: [num(1.0), num(0.0), num(0.0)],
             },
             name: None,
             color: None,
@@ -8226,7 +8316,7 @@ fn hole_mirror_and_face_sketch_report_references() {
             plane: Some(SketchPlane::Face {
                 entity: id,
                 near: None,
-                normal: Some([0.0, 0.0, 1.0]),
+                normal: Some([num(0.0), num(0.0), num(1.0)]),
                 angle_tol_deg: None,
                 expect: None,
             }),

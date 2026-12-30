@@ -1813,7 +1813,8 @@ class Wright:
           same normal; the sketch origin is ``near`` projected onto the
           chosen face, or the face center when omitted;
         * ``{"origin": [x, y, z], "normal": [x, y, z], "x_axis": [...]}`` —
-          an explicit plane (``x_axis`` is optional and projected in-plane);
+          an explicit plane (``x_axis`` is optional and projected in-plane;
+          vector components may be expressions over parameters);
         * ``{"named": "deck"}`` — a named datum plane defined with
           :meth:`set_datum`.
 
@@ -2440,9 +2441,11 @@ class Wright:
 
         ``path`` is a list of world-space points, ``{"points": [...],
         "closed": false}``, or a helix ``{"radius": 12, "pitch": 8, "turns":
-        3, "hand": "right"}``. The profile is re-oriented at every station,
-        so the sketch supplies the cross-section and its in-plane X, while the
-        path supplies the placement. A helix path makes a spring.
+        3, "hand": "right"}``. The profile frame is parallel-transported along
+        the path, starting from the sketch's in-plane X projected onto the
+        first tangent; a closed polyline joins back without a twisted seam.
+        A helix path makes a spring, and a self-intersecting result is rejected
+        with a hint instead of returning a broken solid.
         """
         return self._request(
             "sweep", doc=doc, sketch=sketch, path=_sweep_path_payload(path),

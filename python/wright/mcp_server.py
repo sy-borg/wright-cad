@@ -183,8 +183,11 @@ set_parameter{doc,name,value(number|string expression),description?,min?,max?,
   total program steps. min/max/step/unit describe the knob; derived:true makes
   the value a read-only expression that follows its inputs. Expressions support
   + - * / %, comparisons, &&/||, unit suffixes (mm/in/deg/...), constants
-  pi/tau/e and deterministic functions sin cos tan asin acos atan atan2 sqrt
-  abs min max clamp if floor ceil round sign pow hypot rad deg),
+  pi=3.14159/tau=2*pi/e and deterministic functions sin cos tan asin acos atan
+  atan2 sqrt abs min max clamp if floor ceil round sign pow hypot rad deg.
+  Angles are degrees (sin(30)=0.5, sin(90)=1); pi is the circle constant
+  (2*pi*r), not a half turn; rad(x) converts degrees to radians and deg(x) is
+  an identity marker),
 remove_parameter{doc,name}, get_parameters{doc},
 set_config{doc,name,overrides?:{param:value|expr},suppressed?:[step,...],
   description?} (define/update a design-table row; does not apply it),
@@ -222,7 +225,9 @@ fuse_mesh{doc,entities:[ids],name?,color?} (EXPLICIT opt-in: rebuild one or
   disappear, inside-out shells become solid and correctly wound cavities stay
   empty. It retriangulates, which is why import never does it automatically.
   Creates a NEW entity and keeps the sources; reports shells_before, shells and
-  single_shell. Open input is rejected — run repair_mesh first),
+  single_shell. It classifies winding rather than performing a general mesh
+  repair, so validate the result: residual self-intersections can remain.
+  Open input is rejected — run repair_mesh first),
 import_dxf{doc,path,name?,plane?,scale?,auto_constraints?} (read an ASCII DXF
   (LINE/CIRCLE/ARC/POLYLINE/LWPOLYLINE) into a SKETCH; $INSUNITS converts to
   mm, plane is a sketch plane (default XY); records an add_sketch_curves step
@@ -235,8 +240,8 @@ add_sketch_curves{doc,name,elements,constraints?,plane?} (low-level baked
   sketch step; elements carry ids and use the wire sketch-element shape),
 section{doc,entity,plane?,name?} (cut a solid/imported mesh with a plane and
   return a new SKETCH of closed loops ready to extrude; plane is
-  {datum:{plane:"xy"|"xz"|"yz",offset?}} or {custom:{origin,normal,x_axis?}},
-  default XY. Modeling step, replays),
+  {datum:{plane:"xy"|"xz"|"yz",offset?}} or {custom:{origin,normal,x_axis?}}
+  whose vectors may be expressions, default XY. Modeling step, replays),
 project{doc,entity,plane?,min_angle_deg?,name?} (project boundary/sharp/
   silhouette edges onto a plane as a sketch outline; plane normal is the view
   direction. Modeling step),
@@ -306,9 +311,11 @@ add_sketch{doc,name,plane?} (empty 2D sketch; plane may be omitted for the XY
     {datum:{plane:"xy"|"xz"|"yz",offset?}} — a standard datum plane
       (xy: X=+X,Y=+Y,normal=+Z; xz: X=+X,Y=+Z,normal=-Y;
        yz: X=+Y,Y=+Z,normal=+X; offset shifts along the normal),
-    {custom:{origin:[x,y,z],normal:[x,y,z],x_axis?:[x,y,z]}} — any plane,
+    {custom:{origin:[x,y,z],normal:[x,y,z],x_axis?:[x,y,z]}} — any plane
+      (components may be parameter expressions),
     {face:{entity:id,normal?:[x,y,z],near?:[x,y,z],angle_tol_deg?}} — a planar
-      face of an existing solid; normal is the OUTWARD face normal, near picks
+      face of an existing solid (normal/near may be expressions); normal is the
+      OUTWARD face normal, near picks
       between parallel faces and becomes the sketch origin (projected onto the
       face; face center when omitted), omit normal to take the largest face. Positive
       extrude adds material in front of the face, negative cuts into the body
@@ -374,7 +381,8 @@ circular_pattern{doc,entities,count,center?=[0,0,0],axis?=[0,0,1],angle_deg?=360
   name?,color?} (copies rotate with the pattern and share the angle evenly;
   count may be an expression),
 mirror{doc,entities,plane,name?,color?} (plane is {datum:{plane:"xy"|"xz"|"yz",
-  offset?}} or {custom:{origin,normal}}; one reflected copy per source),
+  offset?}} or {custom:{origin,normal}} with expressions allowed; one
+  reflected copy per source),
 split{doc,entity,plane,name?,color?} (cut a solid with a plane; the source
   keeps its id as the positive half and a new entity gets the negative half),
 offset_solid{doc,entity,distance} (surface offset in place: positive grows,
@@ -396,8 +404,10 @@ shell{doc,entity,thickness,open?,angle_tol_deg?} (hollow IN PLACE; `open` is a
   entry face adds a warnings entry immediately matching validate), sweep{doc,
   sketch,path,segments?,name?,color?} (path is
   {polyline:{points:[[x,y,z],...],closed?}} or {helix:{radius,pitch,turns,
-  hand?:"right"|"left",origin?,axis?,segments_per_turn?}}; the profile plane is
-  re-oriented along the path; twist_deg and scale_end taper/twist it),
+  hand?:"right"|"left",origin?,axis?,segments_per_turn?}}; the profile frame is
+  parallel-transported along the path, a closed polyline joins back without a
+  twisted seam, twist_deg and scale_end taper/twist it, and a self-intersecting
+  skin is rejected with an actionable error),
 loft{doc,sketches:[ids],segments?,name?,color?} (outer loops and holes, with
   matching topology across profiles),
 thread{doc,major_diameter,minor_diameter?,pitch,length,hand?:"right"|"left",

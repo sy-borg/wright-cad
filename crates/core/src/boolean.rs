@@ -130,11 +130,12 @@ fn mesh_gl64(mesh: &Mesh) -> MeshGL64 {
 ///
 /// This is the explicit "make this import printable" step. Unlike [`boolean`],
 /// it accepts geometry the exact engine cannot: one mesh may contain several
-/// closed shells that overlap or penetrate, and a shell may intersect itself.
-/// The robust pipeline rebuilds the surface from winding numbers, so overlaps
-/// merge, interior walls disappear, inside-out bodies become solid and
-/// correctly wound cavities remain empty. The result is a fresh, paired
-/// manifold mesh suitable for slicing.
+/// closed shells that overlap or penetrate. The robust pipeline rebuilds the
+/// surface from winding numbers, so overlaps merge, interior walls disappear,
+/// inside-out bodies become solid and correctly wound cavities remain empty.
+/// It reclassifies winding rather than performing a general self-crossing
+/// surface repair; callers should validate the result and check for residual
+/// self-intersections. The result is a fresh, paired manifold mesh suitable for slicing.
 ///
 /// This changes triangle counts and retriangulates, which is why import never
 /// calls it automatically. Open or non-orientable input is rejected with a

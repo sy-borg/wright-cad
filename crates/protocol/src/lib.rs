@@ -2176,9 +2176,11 @@ pub enum Command {
     },
 
     /// Sweep a closed sketch profile along a 3D path into a printable solid.
-    /// The profile plane is re-oriented at every path station, so a sketch on
-    /// XY works for a path that runs in any direction. A helix path turns the
-    /// same command into a spring, a worm or a screw thread.
+    /// The profile frame is parallel-transported along the path, so a sketch
+    /// on XY works for a path that runs or twists in any direction without
+    /// flipping the profile. A helix path turns the same command into a
+    /// spring, a worm or a screw thread. A skin that self-intersects is
+    /// rejected with an actionable error instead of returning broken geometry.
     Sweep {
         doc: DocId,
         sketch: EntityId,
@@ -4571,8 +4573,9 @@ pub enum MirrorPlane {
     },
     /// A named datum plane defined with `set_datum`.
     Named { name: String },
-    /// Any plane given by an origin and a non-zero normal.
-    Custom { origin: SVec3, normal: [f64; 3] },
+    /// Any plane given by an origin and a non-zero normal. Components may be
+    /// expressions over document parameters.
+    Custom { origin: SVec3, normal: SVec3 },
 }
 
 /// How [`Command::SketchPattern`] repeats sketch elements.
@@ -5915,13 +5918,15 @@ pub enum SketchPlane {
     /// Any plane given by a world-space origin and normal. The sketch's
     /// local +X is derived (world +X projected onto the plane, or world +Y
     /// when the plane is nearly perpendicular to X) unless `x_axis` is
-    /// given; it is projected onto the plane either way.
+    /// given; it is projected onto the plane either way. All vector
+    /// components may be expressions over document parameters.
     Custom {
         origin: SVec3,
-        /// Non-zero plane normal (does not need to be unit length).
-        normal: [f64; 3],
+        /// Non-zero plane normal (does not need to be unit length). May be
+        /// expressions.
+        normal: SVec3,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        x_axis: Option<[f64; 3]>,
+        x_axis: Option<SVec3>,
     },
     /// A planar face of an existing solid. The sketch normal is the face's
     /// outward normal, so a positive extrude adds material in front of the
@@ -5941,9 +5946,9 @@ pub enum SketchPlane {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         near: Option<SVec3>,
         /// Required outward normal of the face (world space). Omit to pick
-        /// the largest matching face.
+        /// the largest matching face. May be expressions.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        normal: Option<[f64; 3]>,
+        normal: Option<SVec3>,
         /// Angular tolerance for `normal`, in degrees (default 1).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         angle_tol_deg: Option<f64>,
@@ -5976,13 +5981,14 @@ pub enum WorkPlane {
     },
     /// A named datum plane defined with `set_datum`.
     Named { name: String },
-    /// Any plane given by a world-space origin and normal.
+    /// Any plane given by a world-space origin and normal. Components may be
+    /// expressions over document parameters.
     Custom {
         origin: SVec3,
         /// Non-zero plane normal (does not need to be unit length).
-        normal: [f64; 3],
+        normal: SVec3,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        x_axis: Option<[f64; 3]>,
+        x_axis: Option<SVec3>,
     },
 }
 

@@ -221,7 +221,7 @@ Primitives (world-space placement, all sizes in mm):
   add_box{doc,name,center,size}
   add_sphere{doc,name,center,radius,segments?}
   add_cylinder{doc,name,center,radius,height,segments?}   extrudes along +Z
-Every numeric field accepts an expression over parameters: "wall*2", "pi/4".
+Every numeric field accepts an expression over parameters: "wall*2", "r*pi".
 
 Combine: boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],
 name?,color?}. It creates a NEW entity; sources are kept for replay but
@@ -272,8 +272,9 @@ center, and face:{entity,normal,near} selects one explicitly; an ambiguous
 entry face adds a warnings entry immediately, matching validate), split,
 offset_solid, draft, emboss, thicken, rib.
 Repeat: linear_pattern/circular_pattern (count INCLUDES the original), mirror.
-Carry a profile: sweep (polyline or helix); blend profiles: loft; cut threads:
-thread.
+Carry a profile: sweep (polyline or helix, parallel-transport frame, twist/
+taper; a self-intersecting skin is rejected with a hint); blend profiles: loft;
+cut threads: thread.
 
 Undo the last command with undo{doc}; redo{doc} restores it.
 """
@@ -285,7 +286,7 @@ A sketch is a 2D constraint-solved drawing placed in 3D by its entity
 transform. Create it with add_sketch{doc,name,plane?}; plane may be omitted
 (XY at the origin) or:
   {datum:{plane:"xy"|"xz"|"yz",offset?}}   standard datum plane
-  {custom:{origin,normal,x_axis?}}          any plane
+  {custom:{origin,normal,x_axis?}}          any plane (components may be expressions)
   {face:{entity:id,normal?,near?}}          a planar face of a solid
 A face sketch's normal is the OUTWARD face normal: positive extrude adds a
 boss, negative extrude cuts into the body (then boolean difference removes it).
@@ -324,9 +325,11 @@ expressions ("2in") for unit-aware input.
 Parameters: set_parameter{doc,name,value,description?,min?,max?,step?,unit?,
 derived?}. `value` may be a number or an expression ("wall*2", "width/3").
 Expressions support + - * / %, comparisons, &&/||, unit suffixes (mm/in/deg),
-pi/tau/e and sin cos tan asin acos atan atan2 sqrt abs min max clamp if floor
-ceil round sign pow hypot rad deg. derived:true makes a read-only value that
-follows its inputs. set_parameter reports rebuilt vs reused features and any
+constants pi=3.14159 and tau=2*pi, e, and sin cos tan asin acos atan atan2
+sqrt abs min max clamp if floor ceil round sign pow hypot rad deg. Angles are
+degrees: sin(30)=0.5, sin(90)=1; pi is the circle constant (2*pi*r), not a
+half turn. rad(180)/pi=1; deg(x) is an identity marker (deg(atan(1))=45).
+derived:true makes a read-only value that follows its inputs. set_parameter reports rebuilt vs reused features and any
 renumbered entity ids.
 
 Variants: set_config{doc,name,overrides:{param:value|expr},suppressed?:[step]}
@@ -513,7 +516,9 @@ overlaps merge into one shell, interior walls vanish, inside-out shells become
 solid and correctly wound cavities stay empty. It creates a NEW entity and
 keeps the sources; delete them once the fused result is right. Open input is
 rejected — run repair_mesh first. The result reports shells_before, shells and
-single_shell, so check that the overlap actually collapsed.
+single_shell, so check that the overlap actually collapsed. It is a
+winding-number reclassification, not a general repairer: validate the result
+because residual self-intersections inside a self-crossing shell may remain.
 
 2D drawings: import_dxf / import_svg{doc,path,name?,plane?,scale?,
 auto_constraints?} bring LINE/CIRCLE/ARC/POLYLINE (or SVG paths) in as a

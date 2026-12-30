@@ -263,7 +263,11 @@ mod tests {
                 plane: Some(wright_protocol::SketchPlane::Face {
                     entity: hit.face.entity,
                     near: Some([num(hit.face.near[0]), num(hit.face.near[1]), num(hit.face.near[2])]),
-                    normal: Some(hit.face.normal),
+                    normal: Some([
+                        num(hit.face.normal[0]),
+                        num(hit.face.normal[1]),
+                        num(hit.face.normal[2]),
+                    ]),
                     angle_tol_deg: None,
                     expect: None,
                 }),

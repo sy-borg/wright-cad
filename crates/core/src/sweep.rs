@@ -1,24 +1,22 @@
 //! Sweeps: a closed sketch profile carried along a 3D path.
 //!
-//! The solid is the union of one prism per path segment. Each prism is the
-//! normalized profile extruded along its segment, oriented so the profile
-//! plane is perpendicular to the path. Overlapping prisms union cleanly, so a
-//! bend does not need a miter and a helix needs no special-casing: the helix is
-//! just a path generator.
+//! The solid is a skin: one copy of the normalized profile at every path
+//! station, joined by quad strips and capped at the open ends. Each station
+//! frame is carried along the path by parallel transport (the shortest
+//! rotation between consecutive tangents), so a twisting 3D polyline or helix
+//! keeps a coherent profile instead of flipping over. A closed path joins
+//! back to the first station; the residual parallel-transport holonomy is
+//! spread evenly around the loop so the seam stays untwisted.
 //!
 //! This is deliberately the same machinery for a polyline and a helix, which
 //! is what makes a spring, a worm and the ridge of a screw thread one shape.
 //! The `thread` feature goes further and sweeps a V-profile with a pitch
 //! advance around the axis directly; a generic sweep is the flexible tool.
 
-use manifold_rust::linalg::{Mat3x4, Vec2, Vec3 as MVec3};
-use manifold_rust::manifold::Manifold;
-
 use wright_protocol::{Hand, Mesh, Scalar, SweepPath, Vec3};
 
-use crate::boolean::from_manifold;
 use crate::vecmath::{add, cross, dot, mul, normalize, sub};
-use crate::{solid, Error};
+use crate::{boolean, solid, Error};
 
 /// Re-exported from [`crate::plane::in_plane_x`] for callers that only need
 /// the sweep path helpers.
@@ -120,6 +118,46 @@ pub fn sweep(
     sweep_tapered(loops, x_ref, path, 0.0, 1.0)
 }
 
+/// Rotate `v` about the unit `axis` by `angle` radians (Rodrigues).
+fn rotate_about(v: Vec3, axis: Vec3, angle: f64) -> Vec3 {
+    let (s, c) = angle.sin_cos();
+    add(
+        add(mul(v, c), mul(cross(axis, v), s)),
+        mul(axis, dot(axis, v) * (1.0 - c)),
+    )
+}
+
+/// Carry a unit in-plane X from one tangent to the next by the shortest
+/// rotation that maps `prev_dir` onto `dir` (parallel transport). `prev_x` is
+/// assumed perpendicular to `prev_dir`; the result is perpendicular to `dir`
+/// up to normalisation.
+fn transport_x(prev_dir: Vec3, prev_x: Vec3, dir: Vec3) -> Vec3 {
+    let cos = dot(prev_dir, dir).clamp(-1.0, 1.0);
+    if cos > 1.0 - 1e-12 {
+        return prev_x;
+    }
+    if cos < -1.0 + 1e-12 {
+        // A 180 degree reversal about prev_x keeps X fixed and flips Y/dir.
+        return prev_x;
+    }
+    let axis = normalize(cross(prev_dir, dir));
+    rotate_about(prev_x, axis, cos.acos())
+}
+
+fn orthogonal_x(candidate: Vec3, tangent: Vec3) -> Vec3 {
+    let mut x = sub(candidate, mul(tangent, dot(candidate, tangent)));
+    if dot(x, x).sqrt() < 1e-9 {
+        x = in_plane_x(tangent);
+    }
+    normalize(x)
+}
+
+fn signed_angle_about(from: Vec3, to: Vec3, axis: Vec3) -> f64 {
+    let s = dot(cross(from, to), axis);
+    let c = dot(from, to).clamp(-1.0, 1.0);
+    s.atan2(c)
+}
+
 /// Sweep with an optional twist (total degrees) and end scale. The profile is
 /// rotated and scaled at each station, so a sweep can become a twisted or
 /// tapered blade.
@@ -142,13 +180,6 @@ pub fn sweep_tapered(
         return Err(Error::Invalid("sweep twist_deg must be finite".into()));
     }
     let polys = solid::normalize(loops)?;
-    // Total path length, for the twist/taper fraction.
-    let mut total = 0.0;
-    for pair in path.windows(2) {
-        let d = sub(pair[1], pair[0]);
-        total += dot(d, d).sqrt();
-    }
-    let mut along = 0.0;
     let x_ref = normalize(x_ref);
     if dot(x_ref, x_ref) < 0.5 {
         return Err(Error::Invalid(
@@ -156,67 +187,205 @@ pub fn sweep_tapered(
         ));
     }
 
-    let mut acc: Option<Manifold> = None;
-    for pair in path.windows(2) {
-        let dir = normalize(sub(pair[1], pair[0]));
-        let len = dot(sub(pair[1], pair[0]), sub(pair[1], pair[0])).sqrt();
-        if len < 1e-9 {
+    // Drop repeated consecutive points, then detect a closed loop by the
+    // duplicated endpoint that `path_points` appends (or that the caller
+    // supplied directly).
+    let mut pts: Vec<Vec3> = Vec::with_capacity(path.len());
+    for &p in path {
+        if pts.last().is_some_and(|q| dot(sub(*q, p), sub(*q, p)).sqrt() < 1e-9) {
             continue;
         }
-        let frac = if total > 1e-12 { (along + len * 0.5) / total } else { 0.0 };
-        along += len;
-        let scale = 1.0 + (scale_end - 1.0) * frac;
-        let (sin_t, cos_t) = (twist_deg * frac).to_radians().sin_cos();
-        let station: manifold_rust::types::Polygons = polys
-            .iter()
-            .map(|poly| {
-                poly.iter()
-                    .map(|p| {
-                        Vec2::new(
-                            (p.x * cos_t - p.y * sin_t) * scale,
-                            (p.x * sin_t + p.y * cos_t) * scale,
-                        )
-                    })
-                    .collect()
-            })
-            .collect();
-        if dot(dir, dir) < 0.5 {
-            continue;
-        }
-        // Project the sketch's world X onto the plane normal to this segment.
-        let mut x = sub(x_ref, mul(dir, dot(x_ref, dir)));
-        if dot(x, x).sqrt() < 1e-9 {
-            x = in_plane_x(dir);
-        }
-        let x = normalize(x);
-        let y = cross(dir, x);
-        let prism = Manifold::extrude(&station, len, 0, 0.0, Vec2::new(1.0, 1.0));
-        if prism.num_tri() == 0 {
+        pts.push(p);
+    }
+    if pts.len() < 2 {
+        return Err(Error::Invalid(
+            "sweep path needs at least 2 distinct points".into(),
+        ));
+    }
+    let closed = dot(sub(pts[0], *pts.last().unwrap()), sub(pts[0], *pts.last().unwrap())).sqrt()
+        < 1e-9;
+    if closed {
+        pts.pop();
+        if pts.len() < 3 {
             return Err(Error::Invalid(
-                "sweep produced no geometry (hint: the profile must enclose area)".into(),
+                "closed sweep path needs at least 3 distinct points".into(),
             ));
         }
-        let transform = Mat3x4::from_cols(
-            MVec3::new(x[0], x[1], x[2]),
-            MVec3::new(y[0], y[1], y[2]),
-            MVec3::new(dir[0], dir[1], dir[2]),
-            MVec3::new(pair[0][0], pair[0][1], pair[0][2]),
-        );
-        let placed = prism.transform(&transform);
-        acc = Some(match acc {
-            Some(acc) => acc.union(&placed),
-            None => placed,
-        });
     }
-    let Some(result) = acc else {
-        return Err(Error::Invalid(
-            "sweep path has no non-zero segment".into(),
-        ));
+    let n = pts.len();
+    let segment_count = if closed { n } else { n - 1 };
+    let mut dirs: Vec<Vec3> = Vec::with_capacity(segment_count);
+    let mut lens: Vec<f64> = Vec::with_capacity(segment_count);
+    for i in 0..segment_count {
+        let d = sub(pts[(i + 1) % n], pts[i]);
+        let len = dot(d, d).sqrt();
+        if len < 1e-12 {
+            return Err(Error::Invalid("sweep path has a zero-length segment".into()));
+        }
+        dirs.push(normalize(d));
+        lens.push(len);
+    }
+    let total: f64 = lens.iter().sum();
+
+    // Tangent at each station: the segment direction at the open ends, and the
+    // normalized average at interior vertices / the closed-loop seam.
+    let tangents: Vec<Vec3> = (0..n)
+        .map(|i| {
+            let candidate = if closed {
+                let prev = dirs[(i + n - 1) % n];
+                let next = dirs[i];
+                let sum = add(prev, next);
+                if dot(sum, sum) < 1e-12 { next } else { normalize(sum) }
+            } else if i == 0 {
+                dirs[0]
+            } else if i == n - 1 {
+                dirs[segment_count - 1]
+            } else {
+                let sum = add(dirs[i - 1], dirs[i]);
+                if dot(sum, sum) < 1e-12 { dirs[i] } else { normalize(sum) }
+            };
+            normalize(candidate)
+        })
+        .collect();
+
+    // Rotation-minimising frame: start with the sketch X projected onto the
+    // first station plane, then carry X by parallel transport. Projecting the
+    // fixed sketch X at every station (the old behaviour) twists the profile
+    // whenever the path turns toward it, folding helix and polyline sweeps.
+    let mut xs: Vec<Vec3> = Vec::with_capacity(n);
+    xs.push(orthogonal_x(x_ref, tangents[0]));
+    for i in 1..n {
+        let carried = transport_x(tangents[i - 1], xs[i - 1], tangents[i]);
+        xs.push(orthogonal_x(carried, tangents[i]));
+    }
+    if closed {
+        // Parallel transport around a 3D loop can return rotated by a
+        // holonomy angle. Spread that error evenly so station 0 still meets
+        // station n-1 without a twisted seam.
+        let carried = transport_x(tangents[n - 1], xs[n - 1], tangents[0]);
+        let carried = orthogonal_x(carried, tangents[0]);
+        let delta = signed_angle_about(carried, xs[0], tangents[0]);
+        if delta.abs() > 1e-12 {
+            for i in 1..n {
+                let angle = delta * (i as f64 / n as f64);
+                xs[i] = orthogonal_x(rotate_about(xs[i], tangents[i], angle), tangents[i]);
+            }
+        }
+    }
+
+    // Cumulative arc length per station drives twist and taper.
+    let mut along = vec![0.0; n];
+    for i in 1..n {
+        along[i] = along[i - 1] + lens[i - 1];
+    }
+    let frac_at = |i: usize| if total > 1e-12 { along[i] / total } else { 0.0 };
+
+    let cap_tris = manifold_rust::polygon::triangulate(&polys, -1.0, true);
+    let contours: Vec<(usize, usize)> = {
+        let mut out = Vec::with_capacity(polys.len());
+        let mut offset = 0usize;
+        for poly in &polys {
+            if poly.len() < 3 {
+                return Err(Error::Invalid(
+                    "sweep profile contour needs at least 3 points".into(),
+                ));
+            }
+            out.push((offset, poly.len()));
+            offset += poly.len();
+        }
+        out
     };
-    if result.num_tri() == 0 {
+    let n_cross: usize = contours.iter().map(|(_, len)| *len).sum();
+
+    let mut mesh = Mesh::default();
+    mesh.positions.reserve(n * n_cross);
+    mesh.normals.reserve(n * n_cross);
+    for (i, station) in pts.iter().enumerate() {
+        let tangent = tangents[i];
+        let x = xs[i];
+        let y = normalize(cross(tangent, x));
+        let frac = frac_at(i);
+        let scale = 1.0 + (scale_end - 1.0) * frac;
+        let (sin_t, cos_t) = (twist_deg * frac).to_radians().sin_cos();
+        for poly in &polys {
+            for p in poly {
+                let u = (p.x * cos_t - p.y * sin_t) * scale;
+                let v = (p.x * sin_t + p.y * cos_t) * scale;
+                let pos = add(add(*station, mul(x, u)), mul(y, v));
+                mesh.positions.push([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+                mesh.normals.push([0.0; 3]);
+            }
+        }
+    }
+
+    let index = |station: usize, contour_offset: usize, point: usize| -> u32 {
+        (station * n_cross + contour_offset + point) as u32
+    };
+    let side_pairs = if closed { n } else { n - 1 };
+    for k in 0..side_pairs {
+        let k2 = (k + 1) % n;
+        for &(offset, len) in &contours {
+            for j in 0..len {
+                let jp = (j + len - 1) % len;
+                let this = index(k2, offset, j);
+                let last = index(k2, offset, jp);
+                let this_below = index(k, offset, j);
+                let last_below = index(k, offset, jp);
+                mesh.indices.extend_from_slice(&[
+                    this,
+                    last,
+                    this_below,
+                    last,
+                    last_below,
+                    this_below,
+                ]);
+            }
+        }
+    }
+    if !closed {
+        let base = ((n - 1) * n_cross) as u32;
+        for tri in cap_tris {
+            let (a, b, c) = (tri.x as u32, tri.y as u32, tri.z as u32);
+            // Bottom faces -tangent, top faces +tangent.
+            mesh.indices.extend_from_slice(&[a, c, b]);
+            mesh.indices.extend_from_slice(&[base + a, base + b, base + c]);
+        }
+    }
+    if mesh.indices.is_empty() {
         return Err(Error::Invalid("sweep produced no geometry".into()));
     }
-    Ok(from_manifold(&result))
+
+    let mut mesh = boolean::validate_mesh(&mesh).map_err(|e| {
+        Error::Invalid(format!(
+            "sweep produced a non-manifold skin: {e} (hint: narrow the profile or smooth the path)"
+        ))
+    })?;
+    let (mut intersections, mut points) = crate::validate::self_intersection_report(&mesh);
+    if intersections > 0 {
+        // A coarse helix can graze its neighbouring coil (for example when the
+        // pitch equals the wire diameter). Rebuild the skin by winding number
+        // to resolve the overlap; if crossings remain, reject with a hint.
+        if let Ok(rebuilt) = boolean::fuse(&[mesh.clone()]) {
+            let (rebuilt_intersections, rebuilt_points) =
+                crate::validate::self_intersection_report(&rebuilt);
+            if rebuilt_intersections < intersections {
+                intersections = rebuilt_intersections;
+                points = rebuilt_points;
+                mesh = rebuilt;
+            }
+        }
+    }
+    if intersections > 0 {
+        let at = points
+            .first()
+            .map(|p| format!("near ({:.2}, {:.2}, {:.2})", p[0], p[1], p[2]))
+            .unwrap_or_else(|| "unknown location".into());
+        return Err(Error::Invalid(format!(
+            "sweep self-intersects ({intersections} triangle pair(s) {at}); hint: the profile is \
+             too large for the path curvature — narrow it or use more segments"
+        )));
+    }
+    Ok(mesh)
 }
 
 /// A helix path used by the thread builder: stations along the helix with the
@@ -286,6 +455,43 @@ mod tests {
         let check = crate::validate::check_solid(&m);
         assert!(check.watertight && check.non_manifold_edges == 0, "{check:?}");
         assert!(check.volume > 0.0);
+    }
+
+    #[test]
+    fn a_thin_ribbon_on_a_long_helix_has_no_self_intersections() {
+        // Regression from the AEROFLOW 76 bottle cage: projecting the fixed
+        // sketch X onto every helix station twisted the ribbon until adjacent
+        // prisms crossed. A transport frame keeps the profile coherent.
+        let path = helix_stations([0.0; 3], [0.0, 0.0, 1.0], 39.8, 250.0, 0.54, Hand::Right, 144);
+        let ribbon = vec![vec![
+            [-1.0, -4.0],
+            [1.0, -4.0],
+            [1.0, 4.0],
+            [-1.0, 4.0],
+        ]];
+        let m = sweep(&ribbon, [1.0, 0.0, 0.0], &path).unwrap();
+        let check = crate::validate::check_solid(&m);
+        assert!(check.watertight, "{check:?}");
+        assert_eq!(check.non_manifold_edges, 0, "{check:?}");
+        assert_eq!(check.self_intersections, 0, "{check:?}");
+    }
+
+    #[test]
+    fn a_touching_coil_helix_resolves_into_a_clean_solid() {
+        // Pitch equals the wire diameter: a coarse polyline coil grazes its
+        // neighbouring turn. The skin is rebuilt by winding number instead of
+        // being returned with crossings.
+        let mut circle = Vec::new();
+        for i in 0..32 {
+            let t = i as f64 * std::f64::consts::TAU / 32.0;
+            circle.push([2.0 * t.cos(), 2.0 * t.sin()]);
+        }
+        let path = helix_stations([0.0; 3], [0.0, 0.0, 1.0], 6.0, 4.0, 1.0, Hand::Right, 6);
+        let m = sweep(&[circle], [1.0, 0.0, 0.0], &path).unwrap();
+        let check = crate::validate::check_solid(&m);
+        assert!(check.watertight, "{check:?}");
+        assert_eq!(check.non_manifold_edges, 0, "{check:?}");
+        assert_eq!(check.self_intersections, 0, "{check:?}");
     }
 
     #[test]

@@ -294,10 +294,13 @@ that rebuilds the material by winding number: overlapping shells merge into one
 surface, interior walls disappear, an inside-out body still counts as solid,
 and a correctly wound cavity stays empty. It creates a new entity and keeps
 the sources, exactly like `boolean`; `shells_before`, `shells` and
-`single_shell` report whether the overlap actually collapsed. Open input is
-rejected with a hint to run `repair_mesh` first, and import never fuses
-automatically — retriangulating a design that merely looks overlapping must
-stay a deliberate step.
+`single_shell` report whether the overlap actually collapsed. This is a
+winding-number reclassification, not a general mesh boolean: it merges
+overlapping closed shells, but it cannot guarantee repair of a badly
+self-crossing surface (run `validate` and check `self_intersections`). Open
+input is rejected with a hint to run `repair_mesh` first, and import never
+fuses automatically — retriangulating a design that merely looks overlapping
+must stay a deliberate step.
 
 ### Import → parametric (M22)
 
@@ -388,7 +391,7 @@ The expression grammar stays small, deterministic and safe:
 
 - arithmetic `+ - * / %`, parentheses, unary `+`/`-`/`!`
 - comparisons `== != < <= > >=`, logical `&&`/`||`
-- constants `pi` (a half turn, 180°), `tau` (360°), `e`, `true`, `false`
+- constants `pi` (3.14159...), `tau` (2π), `e`, `true`, `false`
 - functions `sin cos tan asin acos atan atan2 sqrt abs min max clamp if
   floor ceil round sign pow hypot rad deg`
 - unit suffixes on numbers: `mm cm dm m um nm in ft mil thou "` convert to
@@ -399,7 +402,12 @@ The expression grammar stays small, deterministic and safe:
 There is no assignment, no string syntax and no name lookup outside the
 parameter table, so expressions cannot inject anything. Errors are
 agent-shaped: a typo lists the valid parameter names and a bad function lists
-the available ones. Angles are degrees (`sin(30)` = 0.5, `sin(pi/2)` = 1).
+the available ones. Angles are degrees and trig takes/returns degrees
+(`sin(30)` = 0.5, `sin(90)` = 1); `pi`/`tau` are ordinary circle constants for
+formulas like `atan(2*pi*r/pitch)`. `rad(x)` converts degrees to radians
+(`rad(180)/pi` = 1) and `deg(x)` is an identity marker because `atan`/`asin`/
+`acos` already return degrees, so `deg(atan(1))` = 45. Do not wrap a degree
+argument in `rad()` for trig: write `cos(60)`, not `cos(rad(60))`.
 
 Resource bounds are part of the safety contract: expressions reject nesting
 deeper than 128, AST depth over 256, and more than 4096 syntax nodes, and every
@@ -619,6 +627,8 @@ cad.suppress(doc, [3], suppress=False)
 The last form uses a named datum plane from `set_datum` (see
 [Variants](#variants-one-script-a-family)); its origin, normal and in-plane X
 come from the datum, so the sketch follows a parameter-driven work plane.
+Custom sketch, section/project and mirror planes accept expressions in their
+`origin`, `normal` and `x_axis` components too, so they follow the knobs.
 
 Each datum frame is right-handed, and the sketch's local +Z is its outward
 normal: `xy` has X=+X, Y=+Y, normal=+Z; `xz` has X=+X, Y=+Z, normal=-Y; `yz` has
@@ -712,9 +722,14 @@ knob still replays them.
   face explicitly when needed.
 - **Sweep and helix.** `sweep{sketch, path, twist_deg?, scale_end?}` carries a
   closed profile along a polyline or a helix (`radius`, `pitch`, `turns`,
-  `hand?`, `origin?`, `axis?`, `segments_per_turn?`); the profile plane
-  re-orients at every station, `twist_deg` rotates the profile along the sweep
-  and `scale_end` tapers it.
+  `hand?`, `origin?`, `axis?`, `segments_per_turn?`). The profile frame is
+  parallel-transported (rotation-minimising) along the path, starting from the
+  sketch's world X projected onto the first tangent; a closed polyline joins
+  back to its first station with the holonomy spread around the loop.
+  `twist_deg` rotates the profile along the sweep and `scale_end` tapers it.
+  A result that would self-intersect (for example a profile wider than the
+  path curvature) is rejected with an actionable error instead of returning a
+  broken solid.
 - **Loft.** `loft{sketches, segments?}` morphs between two or more closed
   profiles. Profiles are resampled to a common vertex count and aligned, so a
   square lofts smoothly into a circle; each sketch may sit on a different plane.

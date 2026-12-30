@@ -31,10 +31,13 @@ pub(crate) fn resolve_sketch_plane(
         SketchPlane::Named { name } => (d.resolve_datum_frame(name)?, None),
         SketchPlane::Custom { origin, normal, x_axis } => {
             let origin = d.resolve3(origin)?;
-            (plane::custom_frame(origin, *normal, *x_axis)?, None)
+            let normal = d.resolve3(normal)?;
+            let x_axis = x_axis.as_ref().map(|v| d.resolve3(v)).transpose()?;
+            (plane::custom_frame(origin, normal, x_axis)?, None)
         },
         SketchPlane::Face { entity, near, normal, angle_tol_deg, expect } => {
             let near = near.as_ref().map(|v| d.resolve3(v)).transpose()?;
+            let normal = normal.as_ref().map(|v| d.resolve3(v)).transpose()?;
             let e = d
                 .state.entities
                 .get(entity)
@@ -52,10 +55,10 @@ pub(crate) fn resolve_sketch_plane(
                 )));
             }
             let world = transform_mesh(&e.mesh, &e.transform());
-            let frame = plane::face_frame(&world, near, *normal, *angle_tol_deg, *entity)?;
+            let frame = plane::face_frame(&world, near, normal, *angle_tol_deg, *entity)?;
             let topology = refs::topology(&world, *entity, 30.0)?;
             let report =
-                refs::match_faces(&topology, near, *normal, *angle_tol_deg, expect.as_ref());
+                refs::match_faces(&topology, near, normal, *angle_tol_deg, expect.as_ref());
             (frame, Some(report))
         },
     };
@@ -76,7 +79,10 @@ pub(crate) fn resolve_work_plane(d: &Document, plane: Option<&WorkPlane>) -> Res
         },
         WorkPlane::Named { name } => d.resolve_datum_frame(name),
         WorkPlane::Custom { origin, normal, x_axis } => {
-            plane::custom_frame(d.resolve3(origin)?, *normal, *x_axis)
+            let origin = d.resolve3(origin)?;
+            let normal = d.resolve3(normal)?;
+            let x_axis = x_axis.as_ref().map(|v| d.resolve3(v)).transpose()?;
+            plane::custom_frame(origin, normal, x_axis)
         },
     }
 }

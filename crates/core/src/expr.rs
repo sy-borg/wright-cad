@@ -23,10 +23,12 @@
 //! A numeric literal may carry a unit suffix. Lengths convert to millimetres
 //! (`mm`, `cm`, `dm`, `m`, `um`/`µm`, `nm`, `in`, `ft`, `mil`/`thou`, `"`)
 //! and angles to **degrees** (`deg`, `°`, `rad`, `turn`), the engine's base
-//! units. Trigonometry therefore takes and returns degrees: `sin(30)` is 0.5
-//! and `sin(pi/2*1rad)` uses the full-circle convention below. `pi` is a half
-//! turn (180) and `tau` a full turn (360), so `sin(pi/2)` = 1. Use `rad(x)`
-//! if you prefer to convert an angle in radians explicitly.
+//! units. Trigonometry therefore takes and returns degrees: `sin(30)` is 0.5,
+//! and `sin(1rad)` is `sin(57.2958°)` = 0.8415. `pi` is the circle constant
+//! 3.14159... and `tau` is 2π; use them for circumference/area formulas such
+//! as `atan(2*pi*r/pitch)`, not as degree-valued angles (`sin(90)` = 1).
+//! `rad(x)` converts degrees to radians (`rad(180)/pi` = 1); `deg(x)` is an
+//! identity marker because the engine's native angle unit is already degrees.
 //!
 //! ## Functions
 //!
@@ -654,9 +656,11 @@ fn bool_num(v: bool) -> f64 {
 
 fn constant(name: &str) -> Option<f64> {
     match name {
-        // Angles are degrees, so a half turn is 180 and a full turn 360.
-        "pi" => Some(180.0),
-        "tau" => Some(360.0),
+        // Standard circle constants, independent of the degree-valued trig
+        // functions. Do not make pi a half turn here: `2*pi*r` is a
+        // circumference formula, not an angle.
+        "pi" => Some(std::f64::consts::PI),
+        "tau" => Some(std::f64::consts::TAU),
         "e" => Some(std::f64::consts::E),
         "true" => Some(1.0),
         "false" => Some(0.0),
@@ -797,11 +801,14 @@ fn call(
             }
             values[0].clamp(values[1], values[2])
         },
-        // `rad(x)` converts radians to degrees; `deg(x)` is the identity,
-        // so both read naturally in an angle formula.
+        // Engine angles are degrees. `rad(x)` converts a degree value to
+        // radians (standard radians(deg)); `deg(x)` is an identity marker
+        // because `asin`/`acos`/`atan`/`atan2` already return degrees, so
+        // `deg(atan(1))` = 45. Trig itself takes degrees: write `cos(60)`,
+        // not `cos(rad(60))`.
         "rad" => {
             one(1)?;
-            values[0].to_degrees()
+            values[0].to_radians()
         },
         "deg" => {
             one(1)?;
@@ -889,7 +896,14 @@ mod tests {
         assert_eq!(eval("clamp(12, 0, 10)", &p).unwrap(), 10.0);
         assert!((eval("sin(angle)", &p).unwrap() - 0.5).abs() < 1e-12);
         assert!((eval("cos(60)", &p).unwrap() - 0.5).abs() < 1e-12);
-        assert!((eval("sin(pi/2)", &p).unwrap() - 1.0).abs() < 1e-12);
+        assert!((eval("sin(90)", &p).unwrap() - 1.0).abs() < 1e-12);
+        // pi is the circle constant, not a half turn in degrees.
+        assert!((eval("pi", &p).unwrap() - std::f64::consts::PI).abs() < 1e-12);
+        assert!((eval("tau", &p).unwrap() - std::f64::consts::TAU).abs() < 1e-12);
+        assert!((eval("atan(1)", &p).unwrap() - 45.0).abs() < 1e-12);
+        assert!((eval("atan(2*pi*1/(2*pi))", &p).unwrap() - 45.0).abs() < 1e-12);
+        assert!((eval("deg(atan(1))", &p).unwrap() - 45.0).abs() < 1e-12);
+        assert!((eval("rad(180)/pi", &p).unwrap() - 1.0).abs() < 1e-12);
         assert_eq!(eval("if(n > 3, 10, 20)", &p).unwrap(), 10.0);
         assert_eq!(eval("if(n == 4 && angle < 45, 1, 0)", &p).unwrap(), 1.0);
         assert_eq!(eval("if(!(n == 4), 1, 0)", &p).unwrap(), 0.0);
@@ -908,6 +922,7 @@ mod tests {
         assert_eq!(eval("100thou", &p).unwrap(), 2.54);
         assert!((eval("sin(45deg)", &p).unwrap() - (0.5f64).sqrt()).abs() < 1e-12);
         assert!((eval("sin(0.7853981633974483rad)", &p).unwrap() - (0.5f64).sqrt()).abs() < 1e-12);
+        assert!((eval("sin(1rad)", &p).unwrap() - 1.0f64.sin()).abs() < 1e-12);
         assert!((eval("sin(0.25turn)", &p).unwrap() - 1.0).abs() < 1e-12);
         assert_eq!(eval("2.5e1mm", &p).unwrap(), 25.0);
         // A unit never swallows a longer identifier.
@@ -925,6 +940,7 @@ mod tests {
                 .collect::<BTreeSet<_>>()
         );
         assert!(dependencies("sin(pi/2)").unwrap().is_empty());
+        assert!(dependencies("atan(2*pi*r/pitch)").unwrap().len() == 2);
     }
 
     #[test]
