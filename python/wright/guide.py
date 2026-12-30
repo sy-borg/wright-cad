@@ -229,9 +229,12 @@ automatically hidden once consumed (along with sketches that only feed them).
 get_scene reports hidden:true; validate, render, measure, orientation and
 default exports skip hidden entities, while render_offscreen include_hidden
 or explicit entities includes them. For difference the first entity is the
-base. A boolean result is swept for self-intersections immediately; warnings
-name the input whose bbox contains the first crossing point and its last
-in-place feature (for example a chamfer/fillet distance). delete removes
+base. A boolean result is swept for self-intersections and degenerate triangles
+immediately; a crossing warning names the input whose bbox contains the first
+crossing point and its last in-place feature (for example a chamfer/fillet
+distance), while a degenerate-triangle warning usually means a coplanar flush
+face (extend the feature past the surface and trim it flush with a cutter;
+validate tolerates it and leaves ok true). delete removes
 dependents transitively and reports their ids in `cascaded`; boolean results
 are not cascaded when a source is deleted.
 
@@ -356,7 +359,9 @@ non-manifold edges, degenerate triangles, self-intersections, signed volume,
 bbox and thinnest wall. Without entities it skips hidden consumed boolean
 sources/construction sketches (reported as skipped_hidden); naming entities
 checks them explicitly. A Boolean solid's self-intersection warning names the
-suspect operand (world-bbox containment) and its last in-place feature.
+suspect operand (world-bbox containment) and its last in-place feature; a
+degenerate-triangle warning points at coplanar flush faces and suggests
+overshooting then trimming flush, without changing ok.
 Thin-wall, minimum-feature and overhang warnings name the nearest leaf source
 surface (entity, defining step and sketch). Add print parameters to get a
 printability report: overhang_angle_deg, layer_height_mm, min_feature_mm,

@@ -161,7 +161,11 @@ returned by `suggest_orientation` is absolute and replaces the current pose
 (apply it with a plain `transform`, not `compose:true`).
 
 `boolean{doc,op,entities}` creates a new entity from world-space operands and
-sweeps the result for self-intersections immediately. Sources stay in the scene
+sweeps the result for self-intersections and degenerate triangles immediately;
+a crossing adds a warning naming the suspect input, and a degenerate triangle
+(usually a coplanar/coincident face, e.g. a boss or standoff top flush with its
+target surface) adds a warning suggesting extending the feature slightly past
+the surface and trimming it flush with a cutter. Sources stay in the scene
 and program for parametric replay, but are automatically **hidden** once
 consumed (a construction sketch that only feeds consumed solids hides too):
 `get_scene` marks them `hidden:true`, while `validate`, `render_offscreen`,
@@ -989,7 +993,9 @@ manifold, free of self-intersections, has positive signed volume and meets
 `min_wall_mm`. The self-intersection sweep ignores tangent seams and
 sub-resolution slivers; minimum wall treats sub-0.05 mm contact as numerical
 noise. For a Boolean entity the self-intersection warning names the suspect
-operand (by world bbox containment) and its last in-place feature. Thin-wall,
+operand (by world bbox containment) and its last in-place feature; a
+degenerate-triangle warning suggests the overshoot-and-trim workaround for
+coplanar flush faces and does not change `ok`. Thin-wall,
 minimum-feature and overhang warnings name the nearest leaf source surface
 (the closest Boolean operand, with its defining step such as `extrude at step
 12 from sketch 3 'lip'` and last in-place edit), so a sliver at a junction

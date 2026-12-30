@@ -1138,6 +1138,14 @@ impl Engine {
                                 detail
                             ));
                         }
+                        if report.degenerate_tris > 0 && matches!(e.shape, Shape::Boolean { .. }) {
+                            warnings.push(format!(
+                                "solid {} '{}' has {}",
+                                report.entity,
+                                report.name,
+                                validate::describe_degenerate_triangles(report.degenerate_tris)
+                            ));
+                        }
                         if report.volume <= 0.0 {
                             warnings.push(format!(
                                 "solid {} '{}' has non-positive signed volume ({:.3} mm^3; hint: \

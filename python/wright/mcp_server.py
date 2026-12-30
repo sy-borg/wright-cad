@@ -260,9 +260,11 @@ boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],name?,color?}
   only feed them: get_scene reports hidden:true, while render, validate,
   measure, orientation and default exports skip them (render include_hidden
   or explicit entities includes them). Boolean entities replay parametrically;
-  the result is swept for self-intersections immediately, warnings name the
-  input whose world bbox contains the first crossing and that input's last
-  in-place feature, e.g. a chamfer/fillet distance),
+  the result is swept for self-intersections and degenerate triangles
+  immediately, warnings name the input whose world bbox contains the first
+  crossing and that input's last in-place feature, e.g. a chamfer/fillet
+  distance; a degenerate-triangle warning means a coplanar flush face,
+  suggesting overshooting and trimming flush with a cutter),
 fillet{doc,entity,radius,radius_end?,extent?,edges?,min_angle_deg?,dry_run?}
   (rounds the selected sharp edges of a solid IN PLACE — the entity keeps its
   id, name, color and transform; radius may be an expression, so a knob
@@ -540,7 +542,9 @@ validate{doc,entities?,min_wall_mm?,overhang_angle_deg?,layer_height_mm?,
   Returns ok (mesh trust), printable (print checks), per-entity reports, totals,
   skipped_hidden, warnings and references. A Boolean solid's self-intersection
   warning names the suspect operand by world-bbox containment and its last
-  in-place feature. Thin-wall, minimum-feature and overhang warnings name the
+  in-place feature; a degenerate-triangle warning suggests overshooting and
+  trimming flush for coplanar faces, without changing ok. Thin-wall,
+  minimum-feature and overhang warnings name the
   nearest leaf source surface (entity, defining step and sketch), and overhang
   warnings list each region's location.
   Print warnings appear only when a print parameter is supplied. Each stored

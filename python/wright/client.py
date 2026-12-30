@@ -1310,10 +1310,13 @@ class Wright:
         solid without deleting anything. For ``difference`` the first id is the
         base.
 
-        The result is swept for self-intersections immediately. If any cross,
-        the result carries a ``warnings`` entry naming the input whose world
-        bounding box contains the first intersection and that input's last
-        in-place feature (for example a chamfer or fillet size).
+        The result is swept for self-intersections and degenerate triangles
+        immediately. If any cross, the result carries a ``warnings`` entry
+        naming the input whose world bounding box contains the first
+        intersection and that input's last in-place feature (for example a
+        chamfer or fillet size). A degenerate zero-area triangle (usually a
+        coplanar/coincident face, such as a flush boss top) adds a warning
+        suggesting the overshoot-and-trim workaround.
         """
         return self._request(
             "boolean", doc=doc, op=op, entities=entities, name=name, color=color
@@ -2652,7 +2655,9 @@ class Wright:
         warnings appear when any print parameter is supplied, so a plain
         modeling check stays quiet about a scene that is not bed-aligned.
         For a Boolean solid, the self-intersection warning names the suspect
-        operand by world-bbox containment and its last in-place feature.
+        operand by world-bbox containment and its last in-place feature; a
+        degenerate-triangle warning suggests the overshoot-and-trim workaround
+        for coplanar flush faces and does not change ``ok``.
         Thin-wall, minimum-feature and overhang warnings name the nearest leaf
         source surface (entity, defining step and sketch), and overhang
         warnings list each region's location.

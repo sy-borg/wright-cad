@@ -14,29 +14,38 @@ use wright_protocol::{
 };
 
 /// Warn immediately when a boolean result (not just a later `validate`) has
-/// self-intersecting surfaces, naming the input whose bbox contains the first
-/// crossing point and that input's last in-place feature.
-fn boolean_intersection_warnings(
+/// self-intersecting surfaces or degenerate triangles. A crossing names the
+/// input whose bbox contains the first crossing point and that input's last
+/// in-place feature.
+fn boolean_mesh_warnings(
     d: &Document,
     entities: &[EntityId],
     local_mesh: &Mesh,
     center: Vec3,
 ) -> Vec<String> {
+    let mut warnings = Vec::new();
     let (count, local_points) = validate::self_intersection_report(local_mesh);
-    if count == 0 {
-        return Vec::new();
+    if count > 0 {
+        let points: Vec<Vec3> = local_points
+            .iter()
+            .map(|p| [p[0] + center[0], p[1] + center[1], p[2] + center[2]])
+            .collect();
+        let sources = intersection_sources(d, entities);
+        warnings.push(format!(
+            "boolean result self-intersects in {count} triangle pair(s); {} (hint: the kernel \
+             emitted a crossing surface; inspect that input's last feature or test a nearby \
+             chamfer/fillet size)",
+            validate::describe_self_intersections(&points, &sources)
+        ));
     }
-    let points: Vec<Vec3> = local_points
-        .iter()
-        .map(|p| [p[0] + center[0], p[1] + center[1], p[2] + center[2]])
-        .collect();
-    let sources = intersection_sources(d, entities);
-    vec![format!(
-        "boolean result self-intersects in {count} triangle pair(s); {} (hint: the kernel emitted \
-         a crossing surface; inspect that input's last feature or test a nearby chamfer/fillet \
-         size)",
-        validate::describe_self_intersections(&points, &sources)
-    )]
+    let degenerate = validate::degenerate_triangle_count(local_mesh);
+    if degenerate > 0 {
+        warnings.push(format!(
+            "boolean result has {}",
+            validate::describe_degenerate_triangles(degenerate)
+        ));
+    }
+    warnings
 }
 
 
@@ -95,7 +104,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
 
             let center = cached.center.unwrap_or([0.0; 3]);
             let placement = placement_at(center);
-            let warnings = boolean_intersection_warnings(d, entities, &cached.mesh, center);
+            let warnings = boolean_mesh_warnings(d, entities, &cached.mesh, center);
             let (id, _, _) = insert_cached_entity(
                 d,
                 Shape::Boolean { op: *op, entities: entities.clone() },

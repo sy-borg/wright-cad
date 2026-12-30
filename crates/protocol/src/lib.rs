@@ -4662,7 +4662,8 @@ pub enum CommandResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reference: Option<ReferenceReport>,
         /// Advisory diagnostics raised at command time (for example a boolean
-        /// result with a self-intersection, naming the suspect input).
+        /// result with a self-intersection naming the suspect input, or a
+        /// degenerate triangle from coplanar faces).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
     },

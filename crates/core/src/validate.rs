@@ -80,6 +80,41 @@ pub fn self_intersection_report(mesh: &Mesh) -> (usize, Vec<Vec3>) {
     self_intersections(&triangles, &positions)
 }
 
+fn triangle_is_degenerate(positions: &[[f64; 3]], tri: &[u32]) -> bool {
+    let (p0, p1, p2) = (
+        positions[tri[0] as usize],
+        positions[tri[1] as usize],
+        positions[tri[2] as usize],
+    );
+    let n = cross(sub(p1, p0), sub(p2, p0));
+    dot(n, n) < 1e-24
+}
+
+/// Focused degenerate-triangle count for command-time diagnostics, matching
+/// `check_solid`'s `degenerate_tris` without running the rest of the trust
+/// check. Works in whatever space `mesh` is in.
+pub fn degenerate_triangle_count(mesh: &Mesh) -> usize {
+    let (positions, welded) = match edges::weld(mesh) {
+        Ok(pair) => pair,
+        Err(_) => return 0,
+    };
+    welded
+        .chunks_exact(3)
+        .filter(|tri| triangle_is_degenerate(&positions, tri))
+        .count()
+}
+
+/// Shared wording for degenerate-triangle diagnostics in boolean warnings and
+/// `validate`.
+pub fn describe_degenerate_triangles(count: usize) -> String {
+    format!(
+        "{count} degenerate triangle(s) (zero area after welding; usually a \
+         coplanar/coincident face, e.g. a boss or standoff top flush with its target \
+         surface. validate tolerates them, but if a later boolean needs a clean mesh \
+         extend the feature slightly past the surface and trim it flush with a cutter)"
+    )
+}
+
 /// Format the first self-intersection point and which source bounding boxes
 /// contain it. With one matching input that input is named as the suspect;
 /// otherwise every candidate is listed so the caller can narrow it down.
@@ -250,13 +285,7 @@ pub fn check_solid(mesh: &Mesh) -> MeshCheck {
     let mut degenerate_tris = 0usize;
     for tri in welded.chunks_exact(3) {
         let (i0, i1, i2) = (tri[0], tri[1], tri[2]);
-        let (p0, p1, p2) = (
-            positions[i0 as usize],
-            positions[i1 as usize],
-            positions[i2 as usize],
-        );
-        let n = cross(sub(p1, p0), sub(p2, p0));
-        if dot(n, n) < 1e-24 {
+        if triangle_is_degenerate(&positions, tri) {
             degenerate_tris += 1;
         }
         for (a, b) in [(i0, i1), (i1, i2), (i2, i0)] {
