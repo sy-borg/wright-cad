@@ -2599,8 +2599,18 @@ class Wright:
         """
         return self._request("batch", commands=commands, atomic=atomic)
 
-    def get_scene(self, doc: int, meshes: bool = True) -> dict[str, Any]:
+    def get_scene(
+        self,
+        doc: int,
+        meshes: bool = True,
+        include_hidden: bool = True,
+    ) -> dict[str, Any]:
         """Scene snapshot: entities with transforms, colors and meshes.
+
+        With ``meshes=False`` each entity carries ``mesh_stats``
+        (``verts``/``tris``/``local_bbox``) instead of the raw ``mesh`` arrays.
+        With ``include_hidden=False`` derived-hidden boolean operands and
+        construction sketches are omitted.
 
         Each entity's ``mesh`` is entity-local (geometry is baked around the
         entity origin; boolean/import results are recentered on their bbox
@@ -2616,7 +2626,12 @@ class Wright:
         reports such as :meth:`measure`, :meth:`validate` and
         :meth:`bill_of_materials` convert their numeric fields to that unit.
         """
-        return self._request("get_scene", doc=doc)
+        return self._request(
+            "get_scene",
+            doc=doc,
+            include_meshes=meshes,
+            include_hidden=include_hidden,
+        )
 
     # -- stable references ---------------------------------------------------
 

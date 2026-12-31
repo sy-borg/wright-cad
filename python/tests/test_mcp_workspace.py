@@ -40,7 +40,27 @@ class _WorkspaceCad:
         if method == "list_documents":
             return {"result": "documents", "docs": []}
         if method == "get_scene":
-            return {"result": "scene", "doc": 1, "entities": []}
+            entity = {
+                "id": 1,
+                "name": "body",
+                "translation": [0, 0, 0],
+                "rotation_deg": [0, 0, 0],
+                "scale": [1, 1, 1],
+                "world_bbox": {"min": [0, 0, 0], "max": [10, 20, 30]},
+                "color": [0.8, 0.8, 0.8, 1],
+            }
+            if params.get("include_meshes", True):
+                entity["mesh"] = {
+                    "positions": [[0, 0, 0], [10, 20, 30]],
+                    "indices": [0, 1, 0],
+                }
+            else:
+                entity["mesh_stats"] = {
+                    "verts": 2,
+                    "tris": 1,
+                    "local_bbox": {"min": [0, 0, 0], "max": [10, 20, 30]},
+                }
+            return {"result": "scene", "doc": 1, "entities": [entity]}
         if method == "get_parameters":
             return {"result": "parameters", "params": {}}
         if method == "render_offscreen":
@@ -239,6 +259,82 @@ class McpWorkspaceTest(unittest.TestCase):
         self.assertEqual(entity["world_bbox"]["min"], [59.63, 28.98, 0])
         self.assertAlmostEqual(entity["local_bbox"][0][0], -50.37)
         self.assertEqual(payload["bbox_note"], SCENE_BBOX_NOTE)
+
+    def test_scene_requests_mesh_summary_without_raw_meshes(self) -> None:
+        server = McpServer()
+        cad = _WorkspaceCad("/project")
+        server._cad = cad
+        result = server._tool_scene({"doc": 1})
+        payload = json.loads(result["content"][0]["text"])
+        scene_params = [p for m, p in cad.requests if m == "get_scene"][-1]
+        self.assertIs(scene_params.get("include_meshes"), False)
+        entity = payload["entities"][0]
+        self.assertNotIn("mesh", entity)
+        self.assertEqual(entity["verts"], 2)
+        self.assertEqual(entity["tris"], 1)
+        self.assertEqual(entity["local_bbox"], {"min": [0, 0, 0], "max": [10, 20, 30]})
+
+    def test_scene_accepts_engine_mesh_stats_directly(self) -> None:
+        class _SummaryCad:
+            shared = False
+            generation = 0
+
+            def call(self, method: str, params: dict | None = None) -> dict:
+                if method == "get_scene":
+                    return {
+                        "doc": 1,
+                        "entities": [
+                            {
+                                "id": 1,
+                                "name": "body",
+                                "translation": [0, 0, 0],
+                                "rotation_deg": [0, 0, 0],
+                                "scale": [1, 1, 1],
+                                "world_bbox": {"min": [0, 0, 0], "max": [1, 1, 1]},
+                                "color": [1, 1, 1, 1],
+                                "mesh_stats": {
+                                    "verts": 8,
+                                    "tris": 12,
+                                    "local_bbox": {"min": [-1, -1, -1], "max": [1, 1, 1]},
+                                },
+                            }
+                        ],
+                    }
+                if method == "get_parameters":
+                    return {"params": {}}
+                raise AssertionError(f"unexpected method {method}")
+
+        server = McpServer()
+        server._cad = _SummaryCad()
+        result = server._tool_scene({"doc": 1})
+        payload = json.loads(result["content"][0]["text"])
+        entity = payload["entities"][0]
+        self.assertEqual(entity["verts"], 8)
+        self.assertEqual(entity["tris"], 12)
+        self.assertEqual(entity["local_bbox"], {"min": [-1, -1, -1], "max": [1, 1, 1]})
+
+    def test_scene_falls_back_to_legacy_mesh_only_response(self) -> None:
+        server = McpServer()
+        server._cad = _WorkspaceCad("/project")
+        # Simulate an older engine that ignores include_meshes and returns mesh.
+        original_call = server._cad.call
+
+        def legacy_call(method: str, params: dict | None = None) -> dict:
+            if method == "get_scene":
+                response = original_call("get_scene", {**(params or {}), "include_meshes": True})
+                for entity in response["entities"]:
+                    entity.pop("mesh_stats", None)
+                return response
+            return original_call(method, params)
+
+        server._cad.call = legacy_call  # type: ignore[method-assign]
+        result = server._tool_scene({"doc": 1})
+        payload = json.loads(result["content"][0]["text"])
+        entity = payload["entities"][0]
+        self.assertNotIn("mesh", entity)
+        self.assertEqual(entity["verts"], 2)
+        self.assertEqual(entity["tris"], 1)
+        self.assertIsNotNone(entity["local_bbox"])
 
     def test_local_engine_omits_workspace_root(self) -> None:
         server = McpServer()

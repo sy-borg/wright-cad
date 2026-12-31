@@ -177,6 +177,20 @@ drawings and default STL/3MF/STEP/DXF/SVG exports skip them. Explicit
 stored, so replay and `.wcad` bytes are unchanged; deleting the Boolean result
 unhides its sources.
 
+`get_scene{doc, include_meshes?, include_hidden?}` projects the scene for the
+caller without changing the document. Both flags default to `true`, so
+`get_scene{doc}` returns the full existing scene (all entities, all raw
+`mesh` arrays, same JSON shape). `include_meshes:false` replaces each
+entity's `mesh` with `mesh_stats` (`verts`, `tris`, `local_bbox`) and omits
+the raw arrays — intended for inspection/agents and large documents.
+`include_hidden:false` omits derived-hidden consumed boolean sources,
+excluded pattern sources and construction sketches entirely (the filtering is
+the same derived hidden set used everywhere else). Neither flag changes
+replay, exports or saved `.wcad`, and scene geometry/statistics stay canonical
+millimetres. `wright_scene` uses the summary projection (`include_meshes:false`)
+so raw mesh arrays are never sent to the MCP process; it also tolerates older
+engines that ignore the flag and return `mesh`.
+
 `render_offscreen` also takes `entities:[ids]` to draw only a subset and
 `poses:{id:{translation?,rotation_deg?,scale?}}` for render-time pose
 overrides: each provided component replaces that placement component for this
@@ -366,12 +380,15 @@ round trip. Geometry is baked centered on the entity origin; placement is
 results are recentered on their own bounding-box center: the local mesh is
 shifted to the origin (so its local bbox is centered near `[0,0,0]`) and the
 world center is stored in `translation`. `get_scene` reports the local mesh
-plus a world-space `world_bbox` per entity (the final axis-aligned box after
-translation, rotation and scale) and the document's display `units`; geometry
-in the scene stays canonical millimeters. It also carries the derived `hidden`
-flag for consumed boolean operands and construction sketches. `wright_scene`
-adds a `bbox_note` stating the same relationship. A placed part member also
-carries its owning `instance` id and `part` name.
+(or `mesh_stats` with `include_meshes:false`) plus a world-space `world_bbox`
+per entity (the final axis-aligned box after translation, rotation and scale)
+and the document's display `units`; geometry and mesh statistics in the scene
+stay canonical millimeters. It also carries the derived `hidden` flag for
+consumed boolean operands and construction sketches, and
+`include_hidden:false` omits those hidden entities. `wright_scene` requests the
+mesh summary projection from the engine and adds a `bbox_note` stating the
+same relationship. A placed part member also carries its owning `instance` id
+and `part` name.
 
 ## The program is the function; the script is the source of truth
 
@@ -1395,7 +1412,7 @@ expensive):
 |---|---|
 | `wright_help` | Start here. Quickstart, command index by intent and short topic guides; no document needed |
 | `wright_execute` | Batch of bus commands in one call; stops at the first error with a recovery hint |
-| `wright_scene` | Compact state: parameters + entities with placement and mesh stats (no raw meshes — token economy) |
+| `wright_scene` | Compact state: parameters + entities with placement and mesh stats (requests the engine's summary projection — no raw meshes transferred; token economy) |
 | `wright_render` | Headless PNG render, returned inline so the agent can see what it built |
 
 The initialize handshake returns **server instructions** that MCP hosts inject

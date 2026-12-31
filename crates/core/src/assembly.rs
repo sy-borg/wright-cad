@@ -1550,7 +1550,7 @@ mod tests {
     }
 
     fn scene(e: &mut Engine, doc: DocId) -> Vec<EntitySnapshot> {
-        match e.execute(Command::GetScene { doc }).unwrap() {
+        match e.execute(Command::GetScene { doc, include_meshes: true, include_hidden: true }).unwrap() {
             CommandResult::Scene { entities, .. } => entities,
             r => panic!("unexpected {r:?}"),
         }
@@ -2998,7 +2998,7 @@ mod tests {
             .find(|s| s.id == member)
             .unwrap();
         assert_eq!(before.translation, [100.0, 0.0, 0.0]);
-        assert!(before.mesh.indices.len() / 3 > 12);
+        assert!(before.mesh.as_ref().unwrap().indices.len() / 3 > 12);
 
         e.execute(Command::RefreshPart {
             doc: asm,
@@ -3013,8 +3013,8 @@ mod tests {
             .unwrap();
         assert_eq!(after.translation, [100.0, 0.0, 0.0], "transform edit survives refresh");
         assert_eq!(
-            after.mesh.indices.len(),
-            before.mesh.indices.len(),
+            after.mesh.as_ref().unwrap().indices.len(),
+            before.mesh.as_ref().unwrap().indices.len(),
             "fillet edit survives refresh"
         );
         assert_eq!(scene_bits(&e, asm), {

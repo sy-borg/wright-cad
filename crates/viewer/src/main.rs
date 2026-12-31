@@ -926,13 +926,14 @@ fn build_scene(entities: &[EntitySnapshot]) -> SceneData {
         if e.hidden {
             continue;
         }
+        let Some(mesh) = &e.mesh else { continue };
         let vert_base = (verts.len() / 6) as u32;
         let index_base = idx.len() as u32;
         let instance_base = (inst.len() / 20) as u32;
-        for (p, n) in e.mesh.positions.iter().zip(&e.mesh.normals) {
+        for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
             verts.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2]]);
         }
-        for &i in &e.mesh.indices {
+        for &i in &mesh.indices {
             idx.push(vert_base + i);
         }
         inst.extend_from_slice(&flatten_mat(&e.transform));
@@ -942,14 +943,14 @@ fn build_scene(entities: &[EntitySnapshot]) -> SceneData {
             overlay: false,
             edge: false,
             first_index: index_base,
-            count: e.mesh.indices.len() as u32,
+            count: mesh.indices.len() as u32,
             base_instance: instance_base,
         });
 
         // Feature edges: the same snapshot mesh, classified by dihedral
         // angle. This is presentation geometry only — the engine still owns
         // the document and the mesh.
-        let edges = feature_edges(&e.mesh, &e.transform);
+        let edges = feature_edges(mesh, &e.transform);
         if !edges.is_empty() {
             let edge_start = (verts.len() / 6) as u32;
             for (a, b) in &edges {
@@ -2186,11 +2187,12 @@ mod tests {
             transform: cam::identity(),
             world_bbox: Bbox { min: [0.0; 3], max: [1.0; 3] },
             color: [1.0, 0.0, 0.0, 1.0],
-            mesh: Mesh {
+            mesh: Some(Mesh {
                 positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
                 normals: vec![[0.0, 0.0, 1.0]; 3],
                 indices: vec![0, 1, 2],
-            },
+            }),
+            mesh_stats: None,
             sketch: None,
             instance: None,
             part: None,
@@ -2237,7 +2239,7 @@ mod tests {
     #[test]
     fn a_box_snapshot_draws_twelve_feature_edges_before_the_grid() {
         let mut cube = box_snapshot(1, "cube");
-        cube.mesh = cube_mesh();
+        cube.mesh = Some(cube_mesh());
         let data = build_scene(&[cube]);
         let edge = data.draws.iter().find(|d| d.edge).expect("edge draw");
         let grid = data
@@ -2325,11 +2327,12 @@ mod tests {
             transform: cam::identity(),
             world_bbox: Bbox { min: [-5.0, -5.0, 0.0], max: [5.0, 5.0, 10.0] },
             color: [0.6, 0.7, 0.8, 1.0],
-            mesh: Mesh {
+            mesh: Some(Mesh {
                 positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
                 normals: vec![[0.0, 0.0, 1.0]; 3],
                 indices: vec![0, 1, 2],
-            },
+            }),
+            mesh_stats: None,
             sketch: None,
             instance: None,
             part: None,

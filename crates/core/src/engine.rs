@@ -849,7 +849,7 @@ impl Engine {
                 Ok(CommandResult::Redone { doc: *doc })
             },
 
-            Command::GetScene { doc } => {
+            Command::GetScene { doc, include_meshes, include_hidden } => {
                 let d = self.doc(*doc)?;
                 let hidden = d.hidden_entities();
                 Ok(CommandResult::Scene {
@@ -859,7 +859,10 @@ impl Engine {
                         .state
                         .entities
                         .values()
-                        .map(|e| e.snapshot_with_hidden(hidden.contains(&e.id)))
+                        .filter(|e| *include_hidden || !hidden.contains(&e.id))
+                        .map(|e| {
+                            e.snapshot_projected(hidden.contains(&e.id), *include_meshes)
+                        })
                         .collect(),
                 })
             },

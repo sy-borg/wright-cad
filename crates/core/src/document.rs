@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wright_protocol::{
     Bbox, BooleanOp, Command, CommandResult, ConfigInfo, DatumInfo, DocId, DocumentSnapshot,
-    EntityId, EntitySnapshot, IdChange, LengthUnit, Mat4, MaterialSpec, Mesh, ParamInfo, ProgramOp,
+    EntityId, EntitySnapshot, IdChange, LengthUnit, Mat4, MaterialSpec, Mesh, MeshStats, ParamInfo, ProgramOp,
     ReferenceReport, RevolveAxis, Rgba, SavedParameter, Scalar, SketchElement, SketchPlane,
     SourceDoc, SVec3,
     Vec3, DOCUMENT_FORMAT, DOCUMENT_VERSION, PROTOCOL_VERSION,
@@ -326,7 +326,19 @@ impl Entity {
     /// Snapshot with the derived `hidden` display flag set by the caller
     /// (which can see the sibling entities that consume this one).
     pub fn snapshot_with_hidden(&self, hidden: bool) -> EntitySnapshot {
+        self.snapshot_projected(hidden, true)
+    }
+
+    /// Snapshot with the derived hidden flag and optional mesh projection.
+    /// When `include_meshes` is false the entity-local mesh is summarized as
+    /// `mesh_stats` instead of cloned into the snapshot.
+    pub fn snapshot_projected(&self, hidden: bool, include_meshes: bool) -> EntitySnapshot {
         let transform = self.transform();
+        let (mesh, mesh_stats) = if include_meshes {
+            (Some(self.mesh.clone()), None)
+        } else {
+            (None, Some(mesh_stats(&self.mesh)))
+        };
         EntitySnapshot {
             id: self.id,
             name: self.name.clone(),
@@ -336,7 +348,8 @@ impl Entity {
             transform,
             world_bbox: world_bbox(&self.mesh, &transform),
             color: self.color,
-            mesh: self.mesh.clone(),
+            mesh,
+            mesh_stats,
             instance: match &self.shape {
                 Shape::PartMember { instance, .. } => Some(*instance),
                 _ => None,
@@ -369,6 +382,31 @@ impl Entity {
                 _ => None,
             },
         }
+    }
+}
+
+/// Cheap summary of an entity-local mesh for the projected scene response.
+fn mesh_stats(mesh: &Mesh) -> MeshStats {
+    let local_bbox = if mesh.positions.is_empty() {
+        None
+    } else {
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for p in &mesh.positions {
+            for i in 0..3 {
+                lo[i] = lo[i].min(p[i]);
+                hi[i] = hi[i].max(p[i]);
+            }
+        }
+        Some(Bbox {
+            min: [lo[0] as f64, lo[1] as f64, lo[2] as f64],
+            max: [hi[0] as f64, hi[1] as f64, hi[2] as f64],
+        })
+    };
+    MeshStats {
+        verts: mesh.positions.len(),
+        tris: mesh.indices.len() / 3,
+        local_bbox,
     }
 }
 

@@ -226,10 +226,11 @@ Every numeric field accepts an expression over parameters: "wall*2", "r*pi".
 Combine: boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],
 name?,color?}. It creates a NEW entity; sources are kept for replay but
 automatically hidden once consumed (along with sketches that only feed them).
-get_scene reports hidden:true; validate, render, measure, orientation and
-default exports skip hidden entities, while render_offscreen include_hidden
-or explicit entities includes them. For difference the first entity is the
-base. A boolean result is swept for self-intersections and degenerate triangles
+get_scene reports hidden:true (get_scene include_hidden:false omits hidden
+entities; include_meshes:false swaps raw mesh arrays for mesh_stats); validate,
+render, measure, orientation and default exports skip hidden entities, while
+render_offscreen include_hidden or explicit entities includes them. For
+difference the first entity is the base. A boolean result is swept for self-intersections and degenerate triangles
 immediately; a crossing warning names the input whose bbox contains the first
 crossing point and its last in-place feature (for example a chamfer/fillet
 distance), while a degenerate-triangle warning usually means a coplanar flush
@@ -569,8 +570,11 @@ engine). `render_offscreen` via wright_execute mirrors too. Orthographic views
 come from render_offscreen (ortho:true) or compare_render's `view`.
 
 wright_scene{doc} is the cheap text check: display units, parameters plus each
-entity's id, name, placement, world_bbox and mesh stats (no raw meshes). Use it
-before referencing ids or positions. Scene geometry is canonical millimeters;
+entity's id, name, placement, world_bbox and mesh stats (no raw meshes — it asks
+the engine for the summary projection, and older engines still work). Raw
+get_scene inside wright_execute can pass include_meshes:false for the same
+summary and include_hidden:false to omit derived-hidden boolean operands and
+construction sketches. Use it before referencing ids or positions. Scene geometry is canonical millimeters;
 world_bbox is the final world AABB after translation/rotation_deg/scale and
 local_bbox is the mesh-local box before placement. Boolean/import results recenter the local mesh on its own bbox
 center (stored in translation), so local_bbox is centered near [0,0,0] even
@@ -624,7 +628,10 @@ Rules that save round trips:
   `doc` to create_document and use it in the same batch.
 - Commands run in order and stop at the first error. The result names the
   failing step and a hint; fix it and send the remaining commands.
-- Mesh payloads are summarized (verts/tris/local_bbox). Use wright_scene's
+- Mesh payloads are summarized (verts/tris/local_bbox); wright_scene asks the
+  engine for mesh_stats directly via include_meshes:false, and raw get_scene
+  inside wright_execute can pass include_meshes:false (and include_hidden:false
+  to omit hidden operands) to avoid transferring raw meshes. Use wright_scene's
   world_bbox for placement; entity meshes are entity-local. Boolean/import
   results recenter local geometry on its bbox center (stored in translation),
   so local_bbox can sit near [0,0,0] while world_bbox carries the offset and

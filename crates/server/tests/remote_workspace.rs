@@ -439,6 +439,47 @@ fn hostile_resource_inputs_return_errors_and_the_engine_keeps_serving() {
     assert_eq!(scene["scene"]["entities"].as_array().unwrap().len(), 1);
 }
 
+#[test]
+fn scene_projection_over_tcp_omits_meshes_and_hidden_operands() {
+    let engine = start("projection");
+    let mut client = Client::connect(&engine);
+    ok(&client.call("initialize", json!({})));
+    ok(&client.call("create_document", json!({"name": "projected"})));
+    ok(&client.call(
+        "add_box",
+        json!({"doc": 1, "name": "a", "center": [0, 0, 5], "size": [10, 10, 10]}),
+    ));
+    ok(&client.call(
+        "add_box",
+        json!({"doc": 1, "name": "b", "center": [5, 0, 5], "size": [10, 10, 10]}),
+    ));
+    ok(&client.call(
+        "boolean",
+        json!({"doc": 1, "op": "union", "entities": [1, 2], "name": "fused"}),
+    ));
+
+    let projected = client.call(
+        "get_scene",
+        json!({"doc": 1, "include_meshes": false, "include_hidden": false}),
+    );
+    let projected = ok(&projected);
+    let entities = projected["scene"]["entities"].as_array().unwrap();
+    assert_eq!(entities.len(), 1, "hidden operands must be omitted");
+    assert_eq!(entities[0]["id"], 3);
+    assert!(entities[0].get("mesh").is_none(), "raw mesh must be omitted");
+    assert!(entities[0].get("mesh_stats").is_some(), "mesh_stats must be present");
+    assert!(entities[0]["mesh_stats"]["verts"].as_u64().unwrap() > 0);
+    assert!(entities[0]["mesh_stats"]["tris"].as_u64().unwrap() > 0);
+    assert!(entities[0]["mesh_stats"].get("local_bbox").is_some());
+
+    let full = client.call("get_scene", json!({"doc": 1}));
+    let full = ok(&full);
+    let entities = full["scene"]["entities"].as_array().unwrap();
+    assert_eq!(entities.len(), 3, "default scene keeps hidden operands");
+    assert!(entities.iter().all(|e| e.get("mesh").is_some()));
+    assert!(entities.iter().all(|e| e.get("mesh_stats").is_none()));
+}
+
 fn zip_with_huge_declared_entry() -> Vec<u8> {
     let name = b"3D/3dmodel.model";
     let data = b"<model/>";

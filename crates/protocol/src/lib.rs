@@ -845,7 +845,19 @@ pub enum Command {
     Undo { doc: DocId },
     Redo { doc: DocId },
 
-    GetScene { doc: DocId },
+    GetScene {
+        doc: DocId,
+        /// Include raw triangle/display mesh arrays. Default true preserves
+        /// the existing full scene. When false, `mesh` is omitted and
+        /// `mesh_stats` carries the cheap summary.
+        #[serde(default = "default_true")]
+        include_meshes: bool,
+        /// Include derived-hidden entities (consumed boolean operands and
+        /// construction sketches that only feed consumed solids). Default
+        /// true preserves the existing scene contents.
+        #[serde(default = "default_true")]
+        include_hidden: bool,
+    },
 
     /// Read a part document and make it available to `add_instance` under
     /// `name`. Exactly one of `path` (a `.wcad` file on the server) or
@@ -2519,7 +2531,7 @@ impl Command {
             Command::GetDatums { doc } => CommandMeta::query("get_datums", Some(*doc)),
             Command::Undo { doc } => CommandMeta::session("undo", Some(*doc)),
             Command::Redo { doc } => CommandMeta::session("redo", Some(*doc)),
-            Command::GetScene { doc } => CommandMeta::query("get_scene", Some(*doc)),
+            Command::GetScene { doc, .. } => CommandMeta::query("get_scene", Some(*doc)),
             Command::ImportPart { doc, .. } => CommandMeta::session("import_part", Some(*doc)),
             Command::AddPart { doc, .. } => CommandMeta::modeling("add_part", *doc),
             Command::RefreshPart { doc, .. } => CommandMeta::session("refresh_part", Some(*doc)),
@@ -2706,7 +2718,7 @@ impl Command {
             | Command::GetDatums { doc: d }
             | Command::Undo { doc: d }
             | Command::Redo { doc: d }
-            | Command::GetScene { doc: d }
+            | Command::GetScene { doc: d, .. }
             | Command::ImportPart { doc: d, .. }
             | Command::AddPart { doc: d, .. }
             | Command::RefreshPart { doc: d, .. }
@@ -6353,6 +6365,15 @@ pub struct EntityPose {
     pub world_bbox: Bbox,
 }
 
+/// Cheap mesh summary used when `get_scene` omits raw mesh arrays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeshStats {
+    pub verts: usize,
+    pub tris: usize,
+    /// Bounds of the entity-local mesh, before placement transform.
+    pub local_bbox: Option<Bbox>,
+}
+
 /// Everything a renderer needs to draw one entity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntitySnapshot {
@@ -6370,7 +6391,10 @@ pub struct EntitySnapshot {
     /// origin while `world_bbox` already includes rotation and scale.
     pub world_bbox: Bbox,
     pub color: Rgba,
-    pub mesh: Mesh,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<Mesh>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_stats: Option<MeshStats>,
     /// For sketch entities: elements, constraints and solver status. The
     /// `mesh` of a sketch holds display ribbons, not printable geometry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6501,7 +6525,7 @@ mod tests {
             commands: vec![
                 Command::Initialize,
                 add_box(9),
-                Command::GetScene { doc: 9 },
+                Command::GetScene { doc: 9, include_meshes: true, include_hidden: true },
             ],
             atomic: false,
         };
@@ -6516,7 +6540,7 @@ mod tests {
             commands: vec![
                 add_box(1),
                 Command::Batch {
-                    commands: vec![Command::GetScene { doc: 1 }],
+                    commands: vec![Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }],
                     atomic: true,
                 },
             ],
@@ -6781,6 +6805,79 @@ mod tests {
                 assert_eq!(f.near, [6.0, 5.0, 0.0]);
             },
             other => panic!("unexpected command {other:?}"),
+        }
+    }
+
+    #[test]
+    fn get_scene_projection_flags_default_true_and_parse_false() {
+        let legacy: Command =
+            serde_json::from_str(r#"{"method":"get_scene","doc":1}"#).expect("legacy parses");
+        match legacy {
+            Command::GetScene { doc, include_meshes, include_hidden } => {
+                assert_eq!(doc, 1);
+                assert!(include_meshes);
+                assert!(include_hidden);
+            },
+            other => panic!("unexpected command {other:?}"),
+        }
+
+        let projected: Command = serde_json::from_str(
+            r#"{"method":"get_scene","doc":2,"include_meshes":false,"include_hidden":false}"#,
+        )
+        .expect("projected parses");
+        match projected {
+            Command::GetScene { doc, include_meshes, include_hidden } => {
+                assert_eq!(doc, 2);
+                assert!(!include_meshes);
+                assert!(!include_hidden);
+            },
+            other => panic!("unexpected command {other:?}"),
+        }
+    }
+
+    #[test]
+    fn entity_snapshot_mesh_and_stats_are_mutually_exclusive_on_the_wire() {
+        let base = EntitySnapshot {
+            id: 4,
+            name: "box".into(),
+            translation: [1.0, 2.0, 3.0],
+            rotation_deg: [0.0; 3],
+            scale: [1.0; 3],
+            transform: [[0.0; 4]; 4],
+            world_bbox: Bbox { min: [0.0; 3], max: [1.0; 3] },
+            color: [1.0, 0.0, 0.0, 1.0],
+            mesh: Some(Mesh {
+                positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+                normals: vec![[0.0, 0.0, 1.0]; 3],
+                indices: vec![0, 1, 2],
+            }),
+            mesh_stats: None,
+            sketch: None,
+            instance: None,
+            part: None,
+            hidden: false,
+        };
+        let full = serde_json::to_value(&base).unwrap();
+        assert!(full.get("mesh").is_some(), "{full}");
+        assert!(full.get("mesh_stats").is_none(), "{full}");
+
+        let summary = EntitySnapshot {
+            mesh: None,
+            mesh_stats: Some(MeshStats {
+                verts: 3,
+                tris: 1,
+                local_bbox: Some(Bbox { min: [0.0, 0.0, 0.0], max: [1.0, 2.0, 0.0] }),
+            }),
+            ..base
+        };
+        let value = serde_json::to_value(&summary).unwrap();
+        assert!(value.get("mesh").is_none(), "{value}");
+        assert_eq!(value["mesh_stats"]["verts"], 3);
+        assert_eq!(value["mesh_stats"]["tris"], 1);
+        assert_eq!(value["mesh_stats"]["local_bbox"]["max"], serde_json::json!([1.0, 2.0, 0.0]));
+        // Metadata stays identical in both projections.
+        for key in ["id", "name", "translation", "rotation_deg", "scale", "transform", "world_bbox", "color"] {
+            assert_eq!(full[key], value[key], "field {key} drifted");
         }
     }
 

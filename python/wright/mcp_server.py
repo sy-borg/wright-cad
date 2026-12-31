@@ -264,9 +264,10 @@ transform{doc,entity,translation?,rotation_deg?,scale?,compose?,pivot?}
 boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],name?,color?}
   (world-space set op; creates a NEW entity. Sources are kept for replay but
   automatically hidden once consumed, along with construction sketches that
-  only feed them: get_scene reports hidden:true, while render, validate,
-  measure, orientation and default exports skip them (render include_hidden
-  or explicit entities includes them). Boolean entities replay parametrically;
+  only feed them: get_scene reports hidden:true (include_hidden:false omits
+  them; include_meshes:false returns mesh_stats instead of raw arrays), while
+  render, validate, measure, orientation and default exports skip them (render
+  include_hidden or explicit entities includes them). Boolean entities replay parametrically;
   the result is swept for self-intersections and degenerate triangles
   immediately, warnings name the input whose world bbox contains the first
   crossing and that input's last in-place feature, e.g. a chamfer/fillet
@@ -679,7 +680,11 @@ SCENE_DESCRIPTION = """Inspect an wright document: parameters and entities with
 placement, a world-space bounding box per entity (meshes are entity-local;
 world_bbox already includes translation/rotation/scale), vertex/triangle
 counts, and for sketches a compact solver + resolved plane summary (origin,
-outward normal, in-plane X) — no raw meshes. For booleans/imports the local
+outward normal, in-plane X) — no raw meshes: the engine returns mesh_stats via
+get_scene{include_meshes:false} rather than transferring and discarding mesh
+arrays. Raw get_scene inside wright_execute also accepts include_meshes:false
+and include_hidden:false (omit derived-hidden boolean operands and construction
+sketches). For booleans/imports the local
 mesh is recentered on its own bbox center (so local_bbox is centered near the
 origin) and that world center is stored in translation; world_bbox is the
 final axis-aligned box after the full transform. Part members also carry their
@@ -824,6 +829,19 @@ def mesh_stats(mesh: dict) -> dict:
         "tris": len(mesh.get("indices") or []) // 3,
         "local_bbox": local_bbox,
     }
+
+
+def _entry_mesh_stats(entry: dict) -> dict:
+    """Scene entry mesh summary, preferring engine-provided ``mesh_stats`` and
+    falling back to raw ``mesh`` for older attached engines."""
+    stats = entry.get("mesh_stats")
+    if isinstance(stats, dict):
+        return {
+            "verts": stats.get("verts", 0),
+            "tris": stats.get("tris", 0),
+            "local_bbox": stats.get("local_bbox"),
+        }
+    return mesh_stats(entry.get("mesh") or {})
 
 
 def summarize(obj: Any) -> Any:
@@ -1210,14 +1228,17 @@ class McpServer:
         except (KeyError, TypeError, ValueError):
             return {"content": [{"type": "text", "text": "integer 'doc' is required"}], "isError": True}
         try:
-            scene = self.cad.call("get_scene", {"doc": doc})
+            scene = self.cad.call(
+                "get_scene",
+                {"doc": doc, "include_meshes": False},
+            )
             params = self.cad.call("get_parameters", {"doc": doc})
         except WrightError as e:
             return {"content": [{"type": "text", "text": self._note_on_error(str(e))}], "isError": True}
 
         entities = []
         for e in scene["entities"]:
-            stats = mesh_stats(e["mesh"])
+            stats = _entry_mesh_stats(e)
             entry = {
                 "id": e["id"],
                 "name": e["name"],
