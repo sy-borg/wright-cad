@@ -549,19 +549,38 @@ fn hole_opt(h: &mut Hasher, v: Option<f64>) {
 }
 
 /// Pairs with `Command::Sweep`: the scaled profile loops, the sketch's in-plane
-/// X reference (its placement re-orients the profile), the twist/taper and the
-/// fully resolved path points. `segments` reaches the key through those sampled
-/// points.
+/// X reference (its placement re-orients the profile), the frame mode and
+/// reference direction, the twist/taper and the fully resolved path points.
+/// `segments` reaches the key through those sampled points.
 pub fn sweep_key_tapered(
     profile: &[Vec<[f64; 2]>],
     x_ref: Vec3,
     path: &[Vec3],
+    frame: wright_protocol::SweepFrame,
+    frame_up: Option<Vec3>,
+    helix: Option<(Vec3, Vec3)>,
     twist_deg: f64,
     scale_end: f64,
 ) -> GeomKey {
     let mut h = start("sweep");
     loops(&mut h, profile);
     h.vec3(x_ref);
+    h.str(frame.as_str());
+    match frame_up {
+        Some(v) => {
+            h.str("frame_up");
+            h.vec3(v);
+        },
+        None => h.str("frame_up:none"),
+    }
+    match helix {
+        Some((origin, axis)) => {
+            h.str("helix");
+            h.vec3(origin);
+            h.vec3(axis);
+        },
+        None => h.str("helix:none"),
+    }
     h.f64(twist_deg);
     h.f64(scale_end);
     h.u64(path.len() as u64);

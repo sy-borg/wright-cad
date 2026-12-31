@@ -278,9 +278,10 @@ validate), split, offset_solid, draft, emboss, thicken, rib.
 Repeat: linear_pattern/circular_pattern (count INCLUDES the original unless
 exclude_original:true hides the source and creates count visible copies; the
 circular pattern takes phase_deg to rotate the whole pattern), mirror.
-Carry a profile: sweep (polyline or helix, parallel-transport frame, twist/
-taper; a self-intersecting skin is rejected with a hint); blend profiles: loft;
-cut threads: thread.
+Carry a profile: sweep (polyline or helix; frame transport|radial|up, with
+frame_up for up; radial keeps helix local +X outward-radial; twist/taper; a
+self-intersecting skin is rejected with a hint); blend profiles: loft; cut
+threads: thread.
 
 Undo the last command with undo{doc}; redo{doc} restores it.
 """

@@ -2460,20 +2460,26 @@ class Wright:
         color: tuple[float, float, float, float] | None = None,
         twist_deg: float | str | None = None,
         scale_end: float | str | None = None,
+        frame: str = "transport",
+        frame_up: tuple[float | str, float | str, float | str] | None = None,
     ) -> dict[str, Any]:
         """Sweep a closed sketch profile along a 3D path.
 
         ``path`` is a list of world-space points, ``{"points": [...],
         "closed": false}``, or a helix ``{"radius": 12, "pitch": 8, "turns":
-        3, "hand": "right"}``. The profile frame is parallel-transported along
-        the path, starting from the sketch's in-plane X projected onto the
-        first tangent; a closed polyline joins back without a twisted seam.
-        A helix path makes a spring, and a self-intersecting result is rejected
-        with a hint instead of returning a broken solid.
+        3, "hand": "right"}``. ``frame`` selects the profile orientation:
+        ``"transport"`` (default parallel transport), ``"radial"`` (helix only;
+        local +X follows the outward radial direction in the plane normal to
+        the tangent) or ``"up"`` (local +Y follows ``frame_up`` projected into
+        that plane; ``frame_up`` is required). A helix path makes a spring, and
+        a self-intersecting result is rejected with a hint instead of returning
+        a broken solid.
         """
         return self._request(
             "sweep", doc=doc, sketch=sketch, path=_sweep_path_payload(path),
-            segments=segments, name=name, color=color,
+            segments=segments, frame=frame,
+            frame_up=list(frame_up) if frame_up is not None else None,
+            name=name, color=color,
             twist_deg=twist_deg, scale_end=scale_end,
         )
 

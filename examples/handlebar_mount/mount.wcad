@@ -1,6 +1,6 @@
 {
   "format": "wright-document",
-  "version": 12,
+  "version": 13,
   "protocol": 1,
   "name": "handlebar_mount",
   "parameters": {

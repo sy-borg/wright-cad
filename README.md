@@ -728,17 +728,21 @@ knob still replays them.
   coplanar faces on a merged body stay unambiguous; `face`
   (a `{entity, normal, near}` selector from `faces`/`pick`) selects the entry
   face explicitly when needed.
-- **Sweep and helix.** `sweep{sketch, path, twist_deg?, scale_end?}` carries a
-  closed profile along a polyline or a helix (`radius`, `pitch`, `turns`,
-  `hand?`, `origin?`, `axis?`, `phase_deg?`, `segments_per_turn?`). The
-  profile frame is
-  parallel-transported (rotation-minimising) along the path, starting from the
-  sketch's world X projected onto the first tangent; a closed polyline joins
-  back to its first station with the holonomy spread around the loop.
-  `twist_deg` rotates the profile along the sweep and `scale_end` tapers it.
-  A result that would self-intersect (for example a profile wider than the
-  path curvature) is rejected with an actionable error instead of returning a
-  broken solid.
+- **Sweep and helix.** `sweep{sketch, path, frame?, frame_up?, twist_deg?,
+  scale_end?}` carries a closed profile along a polyline or a helix (`radius`,
+  `pitch`, `turns`, `hand?`, `origin?`, `axis?`, `phase_deg?`,
+  `segments_per_turn?`). `frame:"transport"` (the default) parallel-transports
+  the frame, starting from the sketch's world X projected onto the first
+  tangent; a closed polyline joins back to its first station with the holonomy
+  spread around the loop. `frame:"radial"` (helix only) keeps local +X on the
+  outward radial direction in the tangent-normal plane, so a helical ribbon
+  stays radially aligned instead of picking up holonomy roll. `frame:"up"`
+  aligns local +Y with `frame_up` (a world direction, expressions allowed)
+  projected into the tangent-normal plane; it rejects a `frame_up` parallel to
+  the path tangent. `twist_deg` rotates the profile along the sweep and
+  `scale_end` tapers it. A result that would self-intersect (for example a
+  profile wider than the path curvature) is rejected with an actionable error
+  instead of returning a broken solid.
 - **Loft.** `loft{sketches, segments?}` morphs between two or more closed
   profiles. Profiles are resampled to a common vertex count and aligned, so a
   square lofts smoothly into a circle; each sketch may sit on a different plane.

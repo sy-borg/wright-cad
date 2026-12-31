@@ -414,13 +414,15 @@ shell{doc,entity,thickness,open?,angle_tol_deg?} (hollow IN PLACE; `open` is a
   the entry-face reference prefers the planar patch containing center,
   face:{entity,normal,near} selects one explicitly, and an ambiguous entry face
   adds a warnings entry immediately matching validate), sweep{doc,
-  sketch,path,segments?,name?,color?} (path is
+  sketch,path,segments?,frame?,frame_up?,name?,color?} (path is
   {polyline:{points:[[x,y,z],...],closed?}} or {helix:{radius,pitch,turns,
-  hand?:"right"|"left",origin?,axis?,phase_deg?,segments_per_turn?}}; the
-  profile frame is parallel-transported along the path, a closed polyline joins
-  back without a twisted seam, phase_deg rotates the helix start around the
-  axis, twist_deg and scale_end taper/twist it, and a self-intersecting skin is
-  rejected with an actionable error),
+  hand?:"right"|"left",origin?,axis?,phase_deg?,segments_per_turn?}}; frame is
+  transport (default parallel transport), radial (helix only: local +X =
+  outward radial in the tangent-normal plane, for radially aligned ribbons) or
+  up (local +Y follows frame_up projected into that plane; frame_up is a
+  required world direction, expressions allowed). phase_deg rotates the helix
+  start around the axis, twist_deg and scale_end taper/twist it, and a
+  self-intersecting skin is rejected with an actionable error),
 loft{doc,sketches:[ids],segments?,name?,color?} (outer loops and holes, with
   matching topology across profiles),
 thread{doc,major_diameter,minor_diameter?,pitch,length,hand?:"right"|"left",

@@ -13,7 +13,7 @@
 //! The `thread` feature goes further and sweeps a V-profile with a pitch
 //! advance around the axis directly; a generic sweep is the flexible tool.
 
-use wright_protocol::{Hand, Mesh, Scalar, SweepPath, Vec3};
+use wright_protocol::{Hand, Mesh, Scalar, SweepFrame, SweepPath, Vec3};
 
 use crate::vecmath::{add, cross, dot, mul, normalize, sub};
 use crate::{boolean, solid, Error};
@@ -22,14 +22,22 @@ use crate::{boolean, solid, Error};
 /// the sweep path helpers.
 pub use crate::plane::in_plane_x;
 
-/// Resolve a sweep path into world-space stations.
+/// A resolved sweep path plus any axis metadata needed by frame modes.
+#[derive(Debug, Clone)]
+pub struct PathGeometry {
+    pub points: Vec<Vec3>,
+    /// `(origin, unit axis)` when the path is a helix.
+    pub helix: Option<(Vec3, Vec3)>,
+}
+
+/// Resolve a sweep path into world-space stations and frame metadata.
 ///
 /// `resolve` turns a `Scalar` into a number (the document supplies it).
-pub fn path_points(
+pub fn path_geometry(
     path: &SweepPath,
     segments: Option<u32>,
     resolve: impl Fn(&Scalar) -> Result<f64, Error>,
-) -> Result<Vec<Vec3>, Error> {
+) -> Result<PathGeometry, Error> {
     match path {
         SweepPath::Polyline { points, closed } => {
             if points.len() < 2 {
@@ -46,7 +54,7 @@ pub fn path_points(
             if *closed {
                 out.push(out[0]);
             }
-            Ok(out)
+            Ok(PathGeometry { points: out, helix: None })
         },
         SweepPath::Helix {
             origin,
@@ -112,9 +120,18 @@ pub fn path_points(
                 let radial = add(mul(x, c * radius), mul(y, s * radius));
                 out.push(add(add(origin, radial), mul(axis, pitch * frac)));
             }
-            Ok(out)
+            Ok(PathGeometry { points: out, helix: Some((origin, axis)) })
         },
     }
+}
+
+/// Resolve a sweep path into world-space station points.
+pub fn path_points(
+    path: &SweepPath,
+    segments: Option<u32>,
+    resolve: impl Fn(&Scalar) -> Result<f64, Error>,
+) -> Result<Vec<Vec3>, Error> {
+    Ok(path_geometry(path, segments, resolve)?.points)
 }
 
 /// Sweep `loops` (2D, sketch-local) along `path` (world), orienting the
@@ -169,7 +186,7 @@ fn signed_angle_about(from: Vec3, to: Vec3, axis: Vec3) -> f64 {
 
 /// Sweep with an optional twist (total degrees) and end scale. The profile is
 /// rotated and scaled at each station, so a sweep can become a twisted or
-/// tapered blade.
+/// tapered blade. Uses the default parallel-transport frame.
 pub fn sweep_tapered(
     loops: &[Vec<[f64; 2]>],
     x_ref: Vec3,
@@ -177,8 +194,52 @@ pub fn sweep_tapered(
     twist_deg: f64,
     scale_end: f64,
 ) -> Result<Mesh, Error> {
+    sweep_tapered_framed(
+        loops,
+        x_ref,
+        path,
+        SweepFrame::Transport,
+        None,
+        None,
+        twist_deg,
+        scale_end,
+    )
+}
+
+/// Sweep with an explicit frame mode. `helix` carries `(origin, unit axis)`
+/// when the source path is a helix and is required by `frame:"radial"`.
+#[allow(clippy::too_many_arguments)]
+pub fn sweep_tapered_framed(
+    loops: &[Vec<[f64; 2]>],
+    x_ref: Vec3,
+    path: &[Vec3],
+    frame: SweepFrame,
+    frame_up: Option<Vec3>,
+    helix: Option<(Vec3, Vec3)>,
+    twist_deg: f64,
+    scale_end: f64,
+) -> Result<Mesh, Error> {
     if path.len() < 2 {
         return Err(Error::Invalid("sweep path needs at least 2 points".into()));
+    }
+    if frame == SweepFrame::Radial && helix.is_none() {
+        return Err(Error::Invalid(
+            "sweep frame:\"radial\" is only valid for helix paths (hint: use frame:\"up\" with \
+             frame_up for a polyline)"
+                .into(),
+        ));
+    }
+    if frame == SweepFrame::Up && frame_up.is_none() {
+        return Err(Error::Invalid(
+            "sweep frame:\"up\" needs frame_up (a world direction for the profile's local +Y)"
+                .into(),
+        ));
+    }
+    if frame != SweepFrame::Up && frame_up.is_some() {
+        return Err(Error::Invalid(
+            "sweep frame_up only applies with frame:\"up\" (hint: set frame:\"up\" or omit frame_up)"
+                .into(),
+        ));
     }
     if !scale_end.is_finite() || scale_end <= 0.0 {
         return Err(Error::Invalid(format!(
@@ -257,30 +318,76 @@ pub fn sweep_tapered(
         })
         .collect();
 
-    // Rotation-minimising frame: start with the sketch X projected onto the
-    // first station plane, then carry X by parallel transport. Projecting the
-    // fixed sketch X at every station (the old behaviour) twists the profile
-    // whenever the path turns toward it, folding helix and polyline sweeps.
-    let mut xs: Vec<Vec3> = Vec::with_capacity(n);
-    xs.push(orthogonal_x(x_ref, tangents[0]));
-    for i in 1..n {
-        let carried = transport_x(tangents[i - 1], xs[i - 1], tangents[i]);
-        xs.push(orthogonal_x(carried, tangents[i]));
-    }
-    if closed {
-        // Parallel transport around a 3D loop can return rotated by a
-        // holonomy angle. Spread that error evenly so station 0 still meets
-        // station n-1 without a twisted seam.
-        let carried = transport_x(tangents[n - 1], xs[n - 1], tangents[0]);
-        let carried = orthogonal_x(carried, tangents[0]);
-        let delta = signed_angle_about(carried, xs[0], tangents[0]);
-        if delta.abs() > 1e-12 {
+    let xs: Vec<Vec3> = match frame {
+        SweepFrame::Transport => {
+            // Rotation-minimising frame: start with the sketch X projected onto
+            // the first station plane, then carry X by parallel transport.
+            let mut xs: Vec<Vec3> = Vec::with_capacity(n);
+            xs.push(orthogonal_x(x_ref, tangents[0]));
             for i in 1..n {
-                let angle = delta * (i as f64 / n as f64);
-                xs[i] = orthogonal_x(rotate_about(xs[i], tangents[i], angle), tangents[i]);
+                let carried = transport_x(tangents[i - 1], xs[i - 1], tangents[i]);
+                xs.push(orthogonal_x(carried, tangents[i]));
             }
-        }
-    }
+            if closed {
+                // Parallel transport around a 3D loop can return rotated by a
+                // holonomy angle. Spread that error evenly so station 0 still
+                // meets station n-1 without a twisted seam.
+                let carried = transport_x(tangents[n - 1], xs[n - 1], tangents[0]);
+                let carried = orthogonal_x(carried, tangents[0]);
+                let delta = signed_angle_about(carried, xs[0], tangents[0]);
+                if delta.abs() > 1e-12 {
+                    for i in 1..n {
+                        let angle = delta * (i as f64 / n as f64);
+                        xs[i] =
+                            orthogonal_x(rotate_about(xs[i], tangents[i], angle), tangents[i]);
+                    }
+                }
+            }
+            xs
+        },
+        SweepFrame::Radial => {
+            let (origin, axis) = helix.expect("validated helix path");
+            let axis = normalize(axis);
+            let mut xs = Vec::with_capacity(n);
+            for (i, &tangent) in tangents.iter().enumerate() {
+                let offset = sub(pts[i], origin);
+                let radial = sub(offset, mul(axis, dot(offset, axis)));
+                let x = sub(radial, mul(tangent, dot(radial, tangent)));
+                if dot(x, x).sqrt() < 1e-9 {
+                    return Err(Error::Invalid(format!(
+                        "sweep frame:\"radial\" is undefined at station {i} near ({:.2}, {:.2}, \
+                         {:.2}); the path lies on the helix axis",
+                        pts[i][0], pts[i][1], pts[i][2]
+                    )));
+                }
+                xs.push(normalize(x));
+            }
+            xs
+        },
+        SweepFrame::Up => {
+            let up = normalize(frame_up.expect("validated frame_up"));
+            if dot(up, up) < 0.5 {
+                return Err(Error::Invalid(
+                    "sweep frame_up must be a non-zero world direction (e.g. [0,0,1])".into(),
+                ));
+            }
+            let mut xs = Vec::with_capacity(n);
+            for (i, &tangent) in tangents.iter().enumerate() {
+                let y = sub(up, mul(tangent, dot(up, tangent)));
+                if dot(y, y).sqrt() < 1e-9 {
+                    return Err(Error::Invalid(format!(
+                        "sweep frame_up is parallel to the path tangent at station {i} near \
+                         ({:.2}, {:.2}, {:.2}); choose a different reference direction",
+                        pts[i][0], pts[i][1], pts[i][2]
+                    )));
+                }
+                let y = normalize(y);
+                // Right-handed frame: local X = Y x tangent, so X x Y = tangent.
+                xs.push(normalize(cross(y, tangent)));
+            }
+            xs
+        },
+    };
 
     // Cumulative arc length per station drives twist and taper.
     let mut along = vec![0.0; n];
@@ -508,6 +615,110 @@ mod tests {
         assert!(check.watertight, "{check:?}");
         assert_eq!(check.non_manifold_edges, 0, "{check:?}");
         assert_eq!(check.self_intersections, 0, "{check:?}");
+    }
+
+    #[test]
+    fn radial_frame_keeps_a_helical_ribbon_radially_aligned() {
+        let origin = [0.0; 3];
+        let axis = [0.0, 0.0, 1.0];
+        let path = helix_stations(origin, axis, 39.8, 250.0, 0.54, Hand::Right, 144);
+        let ribbon = vec![vec![
+            [-1.0, -4.0],
+            [1.0, -4.0],
+            [1.0, 4.0],
+            [-1.0, 4.0],
+        ]];
+        let with_frame = |frame| {
+            sweep_tapered_framed(
+                &ribbon,
+                [1.0, 0.0, 0.0],
+                &path,
+                frame,
+                None,
+                Some((origin, axis)),
+                0.0,
+                1.0,
+            )
+            .unwrap()
+        };
+        let radial = with_frame(SweepFrame::Radial);
+        let check = crate::validate::check_solid(&radial);
+        assert!(check.watertight, "{check:?}");
+        assert_eq!(check.self_intersections, 0, "{check:?}");
+        let radius_range = |mesh: &Mesh| {
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for p in &mesh.positions {
+                let r = ((p[0] as f64).powi(2) + (p[1] as f64).powi(2)).sqrt();
+                lo = lo.min(r);
+                hi = hi.max(r);
+            }
+            (lo, hi)
+        };
+        let (rlo, rhi) = radius_range(&radial);
+        assert!(rlo > 37.8 && rhi < 41.8, "radial frame bound radius {rlo}..{rhi}");
+        let transport = with_frame(SweepFrame::Transport);
+        let (tlo, thi) = radius_range(&transport);
+        assert!(
+            thi - tlo > rhi - rlo + 1.0,
+            "transport roll should widen radial range: transport {tlo}..{thi} vs radial {rlo}..{rhi}"
+        );
+    }
+
+    #[test]
+    fn up_frame_aligns_profile_y_and_reports_degenerate_reference() {
+        let path = vec![[0.0, 0.0, 0.0], [20.0, 0.0, 0.0]];
+        // Local profile: x in [-1,1], y in [0,3] -> Y aligns frame_up (+Z).
+        let rect = vec![vec![[-1.0, 0.0], [1.0, 0.0], [1.0, 3.0], [-1.0, 3.0]]];
+        let mesh = sweep_tapered_framed(
+            &rect,
+            [1.0, 0.0, 0.0],
+            &path,
+            SweepFrame::Up,
+            Some([0.0, 0.0, 1.0]),
+            None,
+            0.0,
+            1.0,
+        )
+        .unwrap();
+        let check = crate::validate::check_solid(&mesh);
+        assert!(check.watertight, "{check:?}");
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for p in &mesh.positions {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k] as f64);
+                hi[k] = hi[k].max(p[k] as f64);
+            }
+        }
+        assert!((hi[0] - lo[0] - 20.0).abs() < 1e-4);
+        assert!((hi[1] - lo[1] - 2.0).abs() < 1e-4, "y {lo:?}..{hi:?}");
+        assert!((hi[2] - lo[2] - 3.0).abs() < 1e-4, "z {lo:?}..{hi:?}");
+
+        let err = sweep_tapered_framed(
+            &rect,
+            [1.0, 0.0, 0.0],
+            &path,
+            SweepFrame::Up,
+            Some([1.0, 0.0, 0.0]),
+            None,
+            0.0,
+            1.0,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("parallel"), "{err}");
+        let err = sweep_tapered_framed(
+            &rect,
+            [1.0, 0.0, 0.0],
+            &path,
+            SweepFrame::Radial,
+            None,
+            None,
+            0.0,
+            1.0,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("helix"), "{err}");
     }
 
     #[test]

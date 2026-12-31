@@ -112,7 +112,10 @@ pub const DOCUMENT_FORMAT: &str = "wright-document";
 ///
 /// 12: fillet tessellation control (`segments`). An older reader would drop
 /// it and build the default-density mesh instead.
-pub const DOCUMENT_VERSION: u32 = 12;
+///
+/// 13: sweep frame control (`frame`, `frame_up`). An older reader would drop
+/// them and build a transport-frame sweep instead of the requested orientation.
+pub const DOCUMENT_VERSION: u32 = 13;
 
 pub type DocId = u64;
 pub type EntityId = u64;
@@ -2243,6 +2246,17 @@ pub enum Command {
         /// for a polyline (its points are the stations).
         #[serde(default)]
         segments: Option<u32>,
+        /// How the profile frame is oriented along the path: `transport`
+        /// (default, rotation-minimising parallel transport), `radial` (helix
+        /// only: profile local +X follows the outward radial direction in the
+        /// plane normal to the tangent), or `up` (profile local +Y follows
+        /// `frame_up` projected into that plane).
+        #[serde(default, skip_serializing_if = "SweepFrame::is_transport")]
+        frame: SweepFrame,
+        /// World-space reference direction for `frame:"up"` (profile local +Y,
+        /// may be expressions). Required for `frame:"up"`, rejected otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame_up: Option<SVec3>,
         /// Total twist of the profile from the first to the last station
         /// (degrees, signed). May be an expression.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4691,6 +4705,36 @@ pub enum SketchPatternKind {
         angle_deg: Scalar,
         count: Scalar,
     },
+}
+
+/// How a [`Command::Sweep`] orients the profile frame along its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SweepFrame {
+    /// Rotation-minimising parallel transport (the original default).
+    #[default]
+    Transport,
+    /// Helix only: profile local +X follows the outward radial direction in
+    /// the plane normal to the path tangent, so a ribbon stays radially
+    /// aligned instead of inheriting holonomy roll.
+    Radial,
+    /// Profile local +Y follows `frame_up` projected into the plane normal to
+    /// the path tangent (local X = Y × tangent); requires `frame_up`.
+    Up,
+}
+
+impl SweepFrame {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Transport => "transport",
+            Self::Radial => "radial",
+            Self::Up => "up",
+        }
+    }
+
+    pub fn is_transport(&self) -> bool {
+        matches!(self, Self::Transport)
+    }
 }
 
 /// The path a [`Command::Sweep`] follows.

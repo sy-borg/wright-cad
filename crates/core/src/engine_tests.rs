@@ -3966,7 +3966,7 @@ fn save_is_byte_stable_across_reopen() {
 
     let text = String::from_utf8(first).unwrap();
     assert!(text.contains("\"format\": \"wright-document\""));
-    assert!(text.contains("\"version\": 12"));
+    assert!(text.contains("\"version\": 13"));
     assert!(text.contains("print('hi')"), "the embedded source is preserved");
     // The file is the program, not the geometry.
     assert!(!text.contains("\"mesh\""));
@@ -6997,6 +6997,8 @@ fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
                     segments_per_turn: Some(6),
                 },
                 segments: Some(6),
+                frame: SweepFrame::Transport,
+                frame_up: None,
                 twist_deg: None,
                 scale_end: None,
                 name: None,
@@ -7587,6 +7589,8 @@ fn a_thin_helical_ribbon_sweep_validates_clean() {
             phase_deg: None,
             },
             segments: None,
+            frame: SweepFrame::Transport,
+            frame_up: None,
             twist_deg: None,
             scale_end: None,
             name: Some("ribbon".into()),
@@ -7619,6 +7623,106 @@ fn a_thin_helical_ribbon_sweep_validates_clean() {
 }
 
 #[test]
+fn sweep_frame_modes_control_orientation_and_replay() {
+    let mut e = engine();
+    let s = new_sketch(&mut e, "ribbon");
+    for (p, q) in [
+        ((-1.0, -4.0), (1.0, -4.0)),
+        ((1.0, -4.0), (1.0, 4.0)),
+        ((1.0, 4.0), (-1.0, 4.0)),
+        ((-1.0, 4.0), (-1.0, -4.0)),
+    ] {
+        line(&mut e, s, p, q);
+    }
+    let helix = SweepPath::Helix {
+        origin: None,
+        axis: None,
+        radius: num(39.8),
+        pitch: num(250.0),
+        turns: num(0.54),
+        hand: Hand::Right,
+        phase_deg: None,
+        segments_per_turn: Some(144),
+    };
+    let sweep_cmd = |frame, frame_up| Command::Sweep {
+        doc: 1,
+        sketch: s,
+        path: helix.clone(),
+        segments: None,
+        frame,
+        frame_up,
+        twist_deg: None,
+        scale_end: None,
+        name: Some("ribbon".into()),
+        color: None,
+    };
+    let entity = match e.execute(sweep_cmd(SweepFrame::Radial, None)).unwrap() {
+        CommandResult::SolidBuilt { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    match e.execute(Command::Validate { doc: 1, entities: Some(vec![entity]), min_wall_mm: None, overhang_angle_deg: None, layer_height_mm: None, min_feature_mm: None, bridge_angle_deg: None }).unwrap() {
+        CommandResult::Validated { ok, solids, .. } => {
+            assert!(ok, "{:?}", solids[0]);
+            assert_eq!(solids[0].self_intersections, 0);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    let radial_sig = scene_sig(&e);
+    let step = match e.execute(Command::GetProgram { doc: 1 }).unwrap() {
+        CommandResult::Program { program, .. } => program.len() - 1,
+        r => panic!("unexpected result {r:?}"),
+    };
+    e.execute(Command::PatchProgram {
+        doc: 1,
+        ops: vec![ProgramOp::Replace {
+            at: step,
+            command: sweep_cmd(SweepFrame::Transport, None),
+        }],
+        dry_run: false,
+    })
+    .unwrap();
+    assert_ne!(scene_sig(&e), radial_sig, "frame mode must reach the cache key");
+    let meshes = scene_meshes(&e);
+    cold_replay(&mut e);
+    assert_same_meshes(&meshes, &scene_meshes(&e));
+
+    // Option validation is explicit.
+    let polyline = SweepPath::Polyline {
+        points: vec![
+            [num(0.0), num(0.0), num(0.0)],
+            [num(0.0), num(0.0), num(20.0)],
+        ],
+        closed: false,
+    };
+    let cmd_with_path = |path, frame, frame_up| Command::Sweep {
+        doc: 1,
+        sketch: s,
+        path,
+        segments: None,
+        frame,
+        frame_up,
+        twist_deg: None,
+        scale_end: None,
+        name: None,
+        color: None,
+    };
+    let err = e.execute(cmd_with_path(polyline.clone(), SweepFrame::Radial, None)).unwrap_err();
+    assert!(err.to_string().contains("only valid for helix"), "{err}");
+    let err = e.execute(cmd_with_path(helix.clone(), SweepFrame::Up, None)).unwrap_err();
+    assert!(err.to_string().contains("needs frame_up"), "{err}");
+    let err = e
+        .execute(cmd_with_path(helix, SweepFrame::Transport, Some([num(0.0), num(0.0), num(1.0)])))
+        .unwrap_err();
+    assert!(err.to_string().contains("only applies"), "{err}");
+    let err = e
+        .execute(cmd_with_path(polyline.clone(), SweepFrame::Up, Some([num(0.0), num(0.0), num(1.0)])))
+        .unwrap_err();
+    assert!(err.to_string().contains("parallel"), "{err}");
+    e.execute(cmd_with_path(polyline, SweepFrame::Up, Some([num(1.0), num(0.0), num(0.0)])))
+        .unwrap();
+}
+
+#[test]
 fn sweep_loft_and_thread_build_printable_solids() {
     let mut e = engine();
     set_param(&mut e, "r", 2.0);
@@ -7647,6 +7751,8 @@ fn sweep_loft_and_thread_build_printable_solids() {
                 segments_per_turn: Some(16),
             },
             segments: None,
+            frame: SweepFrame::Transport,
+            frame_up: None,
             twist_deg: None,
             scale_end: None,
             name: Some("spring".into()),
@@ -10967,6 +11073,8 @@ fn sweep_twist_and_taper_are_deterministic_solids() {
             sketch: s,
             path: path.clone(),
             segments: None,
+            frame: SweepFrame::Transport,
+            frame_up: None,
             twist_deg: Some(num(90.0)),
             scale_end: Some(num(0.5)),
             name: None,
@@ -10984,6 +11092,8 @@ fn sweep_twist_and_taper_are_deterministic_solids() {
             sketch: s,
             path,
             segments: None,
+            frame: SweepFrame::Transport,
+            frame_up: None,
             twist_deg: Some(num(90.0)),
             scale_end: Some(num(0.5)),
             name: None,

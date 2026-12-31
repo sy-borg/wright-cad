@@ -635,7 +635,18 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             })
         },
 
-        Command::Sweep { doc, sketch, path, segments, twist_deg, scale_end, name, color } => {
+        Command::Sweep {
+            doc,
+            sketch,
+            path,
+            segments,
+            frame,
+            frame_up,
+            twist_deg,
+            scale_end,
+            name,
+            color,
+        } => {
             let (loops, placement) = sketch_profile(d, *doc, *sketch)?;
             let (translation, rotation_deg, scale) = placement;
             // The sketch only supplies the profile and its in-plane X; the
@@ -652,12 +663,20 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 Some(v) => d.resolve(v)?,
                 None => 1.0,
             };
-            let path = sweep::path_points(path, *segments, |v| d.resolve(v))?;
+            let frame = *frame;
+            let frame_up = frame_up.as_ref().map(|v| d.resolve3(v)).transpose()?;
+            let path_geo = sweep::path_geometry(path, *segments, |v| d.resolve(v))?;
+            let path = path_geo.points;
+            let helix = path_geo.helix;
             let sketch_transform = mat4::compose(translation, rotation_deg, [1.0; 3]);
             let x_ref = mat4::transform_direction(&sketch_transform, [1.0, 0.0, 0.0]);
-            let key = rebuild::sweep_key_tapered(&scaled, x_ref, &path, twist, scale_end);
+            let key = rebuild::sweep_key_tapered(
+                &scaled, x_ref, &path, frame, frame_up, helix, twist, scale_end,
+            );
             let cached = d.cached_geometry(key, |_| {
-                let world = sweep::sweep_tapered(&scaled, x_ref, &path, twist, scale_end)?;
+                let world = sweep::sweep_tapered_framed(
+                    &scaled, x_ref, &path, frame, frame_up, helix, twist, scale_end,
+                )?;
                 let (mesh, center) = recenter(&world);
                 Ok(rebuild::CachedGeometry {
                     mesh,
