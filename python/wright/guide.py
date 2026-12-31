@@ -247,9 +247,11 @@ axes, scale multiplies component-wise. `pivot` is a world point (expressions
 allowed) to orbit around when rotating instead of the entity's own origin.
 Rotation is extrinsic XYZ. The result reports before/after pose and world_bbox.
 
-Edges: fillet{doc,entity,radius,edges?,dry_run?} and chamfer{doc,entity,
-distance,edges?,dry_run?} reshape IN PLACE (same id/name/color) and replay
-with the program. `edges` is a filter, not an index: {direction},
+Edges: fillet{doc,entity,radius,segments?,edges?,dry_run?} and chamfer{doc,
+entity,distance,edges?,dry_run?} reshape IN PLACE (same id/name/color) and
+replay with the program. fillet `segments` (1..=128) sets facets per arc
+(omit for the default 16 per 90°); use 4-8 for lighter rim meshes.
+`edges` is a filter, not an index: {direction},
 {near,near_radius}, {normals:[[..]]} (one face normal = all its edges, two =
 the edge between them), {convex:true|false}, {fingerprint} (identity from
 edges{doc,entity}). Omit it to take every sharp edge.

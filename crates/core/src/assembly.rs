@@ -2989,6 +2989,7 @@ mod tests {
             extent: None,
             edges: None,
             min_angle_deg: None,
+            segments: None,
             dry_run: false,
         })
         .unwrap();

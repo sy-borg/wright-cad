@@ -50,6 +50,8 @@ pub enum Kind {
         /// Radius at the far endpoint (equal to `radius` for a constant
         /// fillet).
         radius_end: f64,
+        /// Arc facets across the fillet; `None` uses the default density.
+        segments: Option<u32>,
     },
     /// Bevel, optionally with independent setbacks on the two faces.
     Chamfer { d1: f64, d2: f64 },
@@ -57,7 +59,7 @@ pub enum Kind {
 
 impl Kind {
     pub fn fillet(radius: f64) -> Self {
-        Self::Fillet { radius, radius_end: radius }
+        Self::Fillet { radius, radius_end: radius, segments: None }
     }
 
     pub fn chamfer(distance: f64) -> Self {
@@ -66,7 +68,7 @@ impl Kind {
 
     fn size(self) -> f64 {
         match self {
-            Self::Fillet { radius, radius_end } => radius.max(radius_end),
+            Self::Fillet { radius, radius_end, .. } => radius.max(radius_end),
             Self::Chamfer { d1, d2 } => d1.max(d2),
         }
     }
@@ -80,7 +82,7 @@ impl Kind {
 
     fn varies(self) -> bool {
         match self {
-            Self::Fillet { radius, radius_end } => (radius - radius_end).abs() > 1e-12,
+            Self::Fillet { radius, radius_end, .. } => (radius - radius_end).abs() > 1e-12,
             Self::Chamfer { d1, d2 } => (d1 - d2).abs() > 1e-12,
         }
     }
@@ -516,9 +518,9 @@ fn tool_range(
 
     let profile_for = |t: f64| -> Vec<[f64; 2]> {
         match kind {
-            Kind::Fillet { radius, radius_end } => {
+            Kind::Fillet { radius, radius_end, segments } => {
                 let r = radius + (radius_end - radius) * t;
-                fillet_profile(r.max(1e-9), edge, bleed)
+                fillet_profile(r.max(1e-9), edge, bleed, segments)
             },
             Kind::Chamfer { d1, d2 } => vec![
                 [-bleed, -bleed],
@@ -563,12 +565,21 @@ fn extrude_profile(profile: &[[f64; 2]], length: f64) -> Result<Mesh, Error> {
 
 /// The rounded corner: square `[0, r]²` minus the quarter disc centered at
 /// `(r, r)`, i.e. the corner, both face setbacks, and the tangent arc.
-fn fillet_profile(r: f64, edge: &SharpEdge, bleed: f64) -> Vec<[f64; 2]> {
+fn fillet_profile(
+    r: f64,
+    edge: &SharpEdge,
+    bleed: f64,
+    segments: Option<u32>,
+) -> Vec<[f64; 2]> {
     // The arc spans the angle between the two faces: 90° on a box corner.
     let arc_deg = dot(edge.n1, edge.n2).clamp(-1.0, 1.0).acos().to_degrees();
-    // 16 facets per 90°: fine enough that flat shading reads as a round
-    // surface at print scale, cheap enough to boolean quickly.
-    let steps = ((arc_deg / 90.0) * 16.0).ceil().max(6.0) as usize;
+    // Default: 16 facets per 90° (minimum 6), fine enough that flat shading
+    // reads as a round surface at print scale. An explicit `segments`
+    // overrides this for lighter or smoother meshes.
+    let steps = match segments {
+        Some(n) => (n as usize).max(1),
+        None => ((arc_deg / 90.0) * 16.0).ceil().max(6.0) as usize,
+    };
     let mut pts = vec![[-bleed, -bleed], [r, -bleed], [r, 0.0]];
     // Center at (r, r); the arc runs from angle -90° (tangent to face 2) to
     // -180° (tangent to face 1), bulging toward the corner.
@@ -629,6 +640,49 @@ mod tests {
         }
         assert!(count.values().all(|&c| c == 2), "mesh is not watertight");
         assert!(signed_volume(mesh) > 0.0, "winding must stay outward");
+    }
+
+    #[test]
+    fn fillet_segments_control_arc_tessellation() {
+        let cube = geo::box_mesh([10.0; 3]);
+        let rim = EdgeFilter { normals: Some(vec![[0.0, 0.0, 1.0]]), ..Default::default() };
+        let default = apply(&cube, Kind::fillet(2.0), &rim, 30.0, None).unwrap().0;
+        let coarse = apply(
+            &cube,
+            Kind::Fillet { radius: 2.0, radius_end: 2.0, segments: Some(4) },
+            &rim,
+            30.0,
+            None,
+        )
+        .unwrap()
+        .0;
+        let fine = apply(
+            &cube,
+            Kind::Fillet { radius: 2.0, radius_end: 2.0, segments: Some(24) },
+            &rim,
+            30.0,
+            None,
+        )
+        .unwrap()
+        .0;
+        assert!(
+            coarse.indices.len() < default.indices.len()
+                && default.indices.len() < fine.indices.len(),
+            "coarse {} < default {} < fine {}",
+            coarse.indices.len() / 3,
+            default.indices.len() / 3,
+            fine.indices.len() / 3
+        );
+        for (name, mesh) in [("coarse", &coarse), ("default", &default), ("fine", &fine)] {
+            assert_closed(mesh);
+            let check = crate::validate::check_solid(mesh);
+            assert!(check.watertight && check.non_manifold_edges == 0, "{name}: {check:?}");
+        }
+        let coarse_v = signed_volume(&coarse);
+        let default_v = signed_volume(&default);
+        let fine_v = signed_volume(&fine);
+        assert!((coarse_v - default_v).abs() / default_v < 0.01, "{coarse_v} vs {default_v}");
+        assert!((fine_v - default_v).abs() / default_v < 0.001, "{fine_v} vs {default_v}");
     }
 
     #[test]

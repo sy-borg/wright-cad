@@ -126,6 +126,7 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             extent,
             edges,
             min_angle_deg,
+            segments,
             dry_run,
         } => {
             let radius = d.resolve(radius)?;
@@ -133,7 +134,15 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                 Some(v) => d.resolve(v)?,
                 None => radius,
             };
-            let kind = fillet::Kind::Fillet { radius, radius_end };
+            if let Some(n) = segments {
+                if !(1..=128).contains(n) {
+                    return Err(Error::Invalid(format!(
+                        "fillet segments must be between 1 and 128 facets per arc (got {n}; \
+                         hint: 4-8 is a light rim, 16 is the default)"
+                    )));
+                }
+            }
+            let kind = fillet::Kind::Fillet { radius, radius_end, segments: *segments };
             if *dry_run {
                 preview_reshape(d, *doc, *entity, kind, edges.as_ref(), *min_angle_deg, *extent)
             } else {

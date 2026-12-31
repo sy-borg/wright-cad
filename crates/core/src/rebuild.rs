@@ -371,14 +371,23 @@ pub fn reshape_key(
     let mut h = start("reshape");
     h.key(input);
     h.placement(placement.0, placement.1, placement.2);
-    let (name, size, size2) = match kind {
-        fillet::Kind::Fillet { radius, radius_end } => ("fillet", radius, radius_end),
-        fillet::Kind::Chamfer { d1, d2 } => ("chamfer", d1, d2),
+    let (name, size, size2, segments) = match kind {
+        fillet::Kind::Fillet { radius, radius_end, segments } => {
+            ("fillet", radius, radius_end, segments)
+        },
+        fillet::Kind::Chamfer { d1, d2 } => ("chamfer", d1, d2, None),
     };
     h.str(name);
     h.f64(size);
     h.f64(size2);
     h.f64(min_angle_deg);
+    match segments {
+        Some(n) => {
+            h.str("fillet-seg");
+            h.u32(n);
+        },
+        None => h.str("fillet-seg:auto"),
+    }
     match extent {
         Some([a, b]) => {
             h.str("extent");

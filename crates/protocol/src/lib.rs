@@ -109,7 +109,10 @@ pub const DOCUMENT_FORMAT: &str = "wright-document";
 /// `countersink_diameter`, pattern `phase_deg`/`exclude_original`, transform
 /// `pivot`, and helix `phase_deg`. An older reader would silently drop them
 /// and build the wrong geometry.
-pub const DOCUMENT_VERSION: u32 = 11;
+///
+/// 12: fillet tessellation control (`segments`). An older reader would drop
+/// it and build the default-density mesh instead.
+pub const DOCUMENT_VERSION: u32 = 12;
 
 pub type DocId = u64;
 pub type EntityId = u64;
@@ -617,6 +620,11 @@ pub enum Command {
         /// curved surfaces are below this, real edges above it.
         #[serde(default)]
         min_angle_deg: Option<f64>,
+        /// Straight facets across each fillet arc, 1..=128. Omit for the
+        /// default 16 facets per 90 degrees (minimum 6). Lower values make
+        /// lighter meshes for simple rims; higher values make smoother arcs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        segments: Option<u32>,
         /// Preview only: resolve the edge selection, run the cut on a
         /// scratch mesh and report matched groups, triangle/volume deltas
         /// and potential self-intersections without modifying the entity or

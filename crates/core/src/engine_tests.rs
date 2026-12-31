@@ -3966,7 +3966,7 @@ fn save_is_byte_stable_across_reopen() {
 
     let text = String::from_utf8(first).unwrap();
     assert!(text.contains("\"format\": \"wright-document\""));
-    assert!(text.contains("\"version\": 11"));
+    assert!(text.contains("\"version\": 12"));
     assert!(text.contains("print('hi')"), "the embedded source is preserved");
     // The file is the program, not the geometry.
     assert!(!text.contains("\"mesh\""));
@@ -4417,7 +4417,7 @@ fn fillet_rounds_edges_in_place_and_keeps_the_placement() {
             radius_end: None,
             extent: None,
             edges: None,
-            min_angle_deg: None, dry_run: false})
+            min_angle_deg: None, segments: None, dry_run: false})
         .unwrap(),
     );
     assert_eq!(entity, id, "the entity is reshaped, not replaced");
@@ -4483,6 +4483,7 @@ fn fillet_replays_with_the_parameters() {
             extent: None,
             edges: Some(EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() }),
             min_angle_deg: None,
+            segments: None,
             dry_run: false,})
         .unwrap(),
     );
@@ -4569,7 +4570,7 @@ fn fillet_rejects_sketches_and_bad_sizes() {
             radius_end: None,
             extent: None,
             edges: None,
-            min_angle_deg: None, dry_run: false})
+            min_angle_deg: None, segments: None, dry_run: false})
         .unwrap_err();
     assert!(err.to_string().contains("sketch"), "{err}");
 
@@ -4582,7 +4583,7 @@ fn fillet_rejects_sketches_and_bad_sizes() {
             radius_end: None,
             extent: None,
             edges: None,
-            min_angle_deg: None, dry_run: false})
+            min_angle_deg: None, segments: None, dry_run: false})
         .unwrap_err();
     assert!(err.to_string().contains("positive"), "{err}");
 
@@ -4595,6 +4596,7 @@ fn fillet_rejects_sketches_and_bad_sizes() {
             extent: None,
             edges: Some(EdgeFilter { near: Some([0.0, 0.0, 0.0]), ..Default::default() }),
             min_angle_deg: None,
+            segments: None,
             dry_run: false,})
         .unwrap_err();
     assert!(err.to_string().contains("near_radius"), "{err}");
@@ -4628,6 +4630,7 @@ fn a_broad_multi_group_fillet_is_refused_unless_confirmed() {
             extent: None,
             edges: Some(broad(false)),
             min_angle_deg: None,
+            segments: None,
             dry_run: false,
         })
         .unwrap_err();
@@ -4657,6 +4660,7 @@ fn a_broad_multi_group_fillet_is_refused_unless_confirmed() {
             extent: None,
             edges: Some(broad(true)),
             min_angle_deg: None,
+            segments: None,
             dry_run: false,
         })
         .unwrap();
@@ -4696,6 +4700,7 @@ fn fillet_dry_run_previews_groups_triangles_and_volumes_without_mutating() {
             extent: None,
             edges: Some(vertical.clone()),
             min_angle_deg: None,
+            segments: None,
             dry_run: true,
         })
         .unwrap();
@@ -4774,6 +4779,7 @@ fn fillet_dry_run_previews_groups_triangles_and_volumes_without_mutating() {
             extent: None,
             edges: Some(vertical),
             min_angle_deg: None,
+            segments: None,
             dry_run: false,
         })
         .unwrap(),
@@ -4806,6 +4812,7 @@ fn fillet_dry_run_previews_a_broad_filter_that_the_live_command_refuses() {
             extent: None,
             edges: Some(broad(false)),
             min_angle_deg: None,
+            segments: None,
             dry_run: true,
         })
         .unwrap()
@@ -4852,6 +4859,7 @@ fn fillet_dry_run_previews_a_broad_filter_that_the_live_command_refuses() {
             extent: None,
             edges: Some(broad(false)),
             min_angle_deg: None,
+            segments: None,
             dry_run: false,
         })
         .unwrap_err();
@@ -4867,6 +4875,7 @@ fn fillet_dry_run_previews_a_broad_filter_that_the_live_command_refuses() {
             extent: None,
             edges: Some(broad(true)),
             min_angle_deg: None,
+            segments: None,
             dry_run: true,
         })
         .unwrap()
@@ -4892,6 +4901,7 @@ fn fillet_dry_run_reports_potential_self_intersections() {
             extent: None,
             edges: None,
             min_angle_deg: None,
+            segments: None,
             dry_run: true,
         })
         .unwrap()
@@ -4932,6 +4942,7 @@ fn fillet_reports_expected_vs_matched_group_count() {
             extent: None,
             edges: Some(vertical),
             min_angle_deg: None,
+            segments: None,
             dry_run: false,
         })
         .unwrap();
@@ -4970,6 +4981,7 @@ fn fillet_reports_expected_vs_matched_group_count() {
             extent: None,
             edges: Some(stored.clone()),
             min_angle_deg: None,
+            segments: None,
             dry_run: false,
         })
         .unwrap()
@@ -4997,6 +5009,7 @@ fn fillet_reports_expected_vs_matched_group_count() {
             extent: None,
             edges: Some(stale),
             min_angle_deg: None,
+            segments: None,
             dry_run: false,
         })
         .unwrap()
@@ -5028,7 +5041,7 @@ fn a_fillet_survives_a_sketch_edit() {
             radius_end: None,
             extent: None,
             edges: None,
-            min_angle_deg: None, dry_run: false})
+            min_angle_deg: None, segments: None, dry_run: false})
         .unwrap(),
     );
     assert_eq!(edges, 12);
@@ -5063,6 +5076,7 @@ fn a_fillet_survives_save_and_open() {
             extent: None,
         edges: Some(EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() }),
         min_angle_deg: None,
+        segments: None,
         dry_run: false,})
     .unwrap();
     let saved = entity_snapshot(&mut a, id).mesh;
@@ -5412,6 +5426,7 @@ fn validate_accepts_a_filleted_boolean() {
             extent: None,
         edges: Some(EdgeFilter { normals: Some(vec![[0.0, 0.0, 1.0]]), ..Default::default() }),
         min_angle_deg: None,
+        segments: None,
         dry_run: false,})
     .unwrap();
 
@@ -5662,6 +5677,89 @@ fn hole_through_and_countersink_diameter_options_work() {
         r => panic!("unexpected result {r:?}"),
     };
     assert!(sunk < through - 1.0, "countersink should remove extra material: {sunk} vs {through}");
+}
+
+#[test]
+fn fillet_segments_change_tessellation_and_replay_cleanly() {
+    let mut e = engine();
+    let id = add_box(&mut e, [0.0, 0.0, 5.0], [20.0, 20.0, 10.0]);
+    let filter = Some(EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() });
+    let err = e
+        .execute(Command::Fillet {
+            doc: 1,
+            entity: id,
+            radius: num(2.0),
+            radius_end: None,
+            extent: None,
+            edges: filter.clone(),
+            min_angle_deg: None,
+            segments: Some(0),
+            dry_run: false,
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("1 and 128"), "{err}");
+    let err = e
+        .execute(Command::Fillet {
+            doc: 1,
+            entity: id,
+            radius: num(2.0),
+            radius_end: None,
+            extent: None,
+            edges: filter.clone(),
+            min_angle_deg: None,
+            segments: Some(500),
+            dry_run: false,
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("1 and 128"), "{err}");
+
+    let coarse = Command::Fillet {
+        doc: 1,
+        entity: id,
+        radius: num(2.0),
+        radius_end: None,
+        extent: None,
+        edges: filter.clone(),
+        min_angle_deg: None,
+        segments: Some(4),
+        dry_run: false,
+    };
+    match e.execute(coarse.clone()).unwrap() {
+        CommandResult::EntityModified { edges, volume, mesh, .. } => {
+            assert_eq!(edges, 4);
+            assert!(volume > 0.0 && !mesh.indices.is_empty());
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    match e.execute(Command::Validate { doc: 1, entities: Some(vec![id]), min_wall_mm: None, overhang_angle_deg: None, layer_height_mm: None, min_feature_mm: None, bridge_angle_deg: None }).unwrap() {
+        CommandResult::Validated { ok, solids, .. } => assert!(ok, "{:?}", solids[0]),
+        r => panic!("unexpected result {r:?}"),
+    }
+    let coarse_tris = entity_tris(&mut e, id);
+    let coarse_sig = scene_sig(&e);
+
+    let fine = Command::Fillet {
+        doc: 1,
+        entity: id,
+        radius: num(2.0),
+        radius_end: None,
+        extent: None,
+        edges: filter,
+        min_angle_deg: None,
+        segments: Some(12),
+        dry_run: false,
+    };
+    e.execute(Command::PatchProgram {
+        doc: 1,
+        ops: vec![ProgramOp::Replace { at: 1, command: fine }],
+        dry_run: false,
+    })
+    .unwrap();
+    assert_ne!(coarse_sig, scene_sig(&e), "changing segments must change the mesh");
+    assert!(entity_tris(&mut e, id) > coarse_tris);
+    let meshes = scene_meshes(&e);
+    cold_replay(&mut e);
+    assert_same_meshes(&meshes, &scene_meshes(&e));
 }
 
 #[test]
@@ -6381,7 +6479,7 @@ fn round_all(e: &mut Engine, id: EntityId, radius: f64) -> EntityId {
             radius_end: None,
             extent: None,
             edges: None,
-            min_angle_deg: None, dry_run: false})
+            min_angle_deg: None, segments: None, dry_run: false})
         .unwrap()
     {
         CommandResult::EntityModified { entity, .. } => entity,
@@ -6734,7 +6832,7 @@ fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
             radius_end: None,
             extent: None,
                 edges: Some(edge_filter()),
-                min_angle_deg: Some(30.0), dry_run: false},
+                min_angle_deg: Some(30.0), segments: None, dry_run: false},
         ],
     ));
     cases.push((
@@ -8359,6 +8457,7 @@ fn a_ready_made_curve_selector_binds_exactly_one_rim() {
             extent: None,
             edges: Some(rim.selector.clone()),
             min_angle_deg: None,
+            segments: None,
             dry_run: false,
         })
         .unwrap();
@@ -8421,7 +8520,7 @@ fn a_fillet_binds_its_selector_and_reports_movement_not_drift() {
             radius_end: None,
             extent: None,
             edges: Some(vertical.selector.clone()),
-            min_angle_deg: None, dry_run: false})
+            min_angle_deg: None, segments: None, dry_run: false})
         .unwrap();
     let reference = match first {
         CommandResult::EntityModified { reference, .. } => {
@@ -8494,7 +8593,7 @@ fn a_stale_selector_expectation_is_reported_as_drift() {
             radius_end: None,
             extent: None,
         edges: Some(edge),
-        min_angle_deg: None, dry_run: false})
+        min_angle_deg: None, segments: None, dry_run: false})
     .unwrap();
 
     // Simulate a document whose recorded binding no longer describes the
@@ -8547,7 +8646,7 @@ fn diff_scene_names_a_selector_that_binds_differently() {
             radius_end: None,
             extent: None,
             edges: Some(selector),
-            min_angle_deg: None, dry_run: false})
+            min_angle_deg: None, segments: None, dry_run: false})
         .unwrap();
     };
     build(2, [0.0, 0.0, 0.0]);
@@ -8891,7 +8990,7 @@ fn reference_bindings_survive_save_and_open() {
             radius_end: None,
             extent: None,
         edges: Some(edge),
-        min_angle_deg: None, dry_run: false})
+        min_angle_deg: None, segments: None, dry_run: false})
     .unwrap();
     a.execute(Command::SaveDocument { doc: 1, path: p1s.clone(), source: None }).unwrap();
 
@@ -9129,6 +9228,7 @@ fn suppress_turns_a_feature_off_without_deleting_the_step() {
             extent: None,
         edges: Some(EdgeFilter { convex: Some(true), ..Default::default() }),
         min_angle_deg: None,
+        segments: None,
         dry_run: false,})
     .unwrap();
     assert_eq!(program_of(&mut e).0.len(), 4);
@@ -9310,7 +9410,7 @@ fn pattern_count_is_a_parameter_and_downstream_refs_follow() {
             radius_end: None,
             extent: None,
         edges: None,
-        min_angle_deg: None, dry_run: false})
+        min_angle_deg: None, segments: None, dry_run: false})
     .unwrap();
     let rounded = volume_of(&mut e, plate);
 
@@ -9377,7 +9477,7 @@ fn a_suppressed_patch_round_trips_through_save_and_open() {
             radius_end: None,
             extent: None,
         edges: None,
-        min_angle_deg: None, dry_run: false})
+        min_angle_deg: None, segments: None, dry_run: false})
     .unwrap();
     patch(&mut a, vec![insert_box(0, "extra", 4.0)], false);
     a.execute(Command::Suppress { doc: 1, steps: vec![0], suppress: true }).unwrap();
@@ -10724,6 +10824,7 @@ fn variable_partial_fillets_and_asymmetric_chamfers_build_solids() {
             extent: None,
             edges: None,
             min_angle_deg: None,
+            segments: None,
             dry_run: false,
         })
         .unwrap()
@@ -10762,6 +10863,7 @@ fn variable_partial_fillets_and_asymmetric_chamfers_build_solids() {
             edges: Some(EdgeFilter { direction: Some([0.0, 0.0, 1.0]), ..Default::default() }),
             min_angle_deg: None,
         
+            segments: None,
             dry_run: false,})
         .unwrap()
     {
@@ -11145,6 +11247,7 @@ fn base_suppression_survives_save_open_without_configs_and_parameter_edit() {
         extent: None,
         edges: None,
         min_angle_deg: None,
+        segments: None,
         dry_run: false,
     })
     .unwrap();

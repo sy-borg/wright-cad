@@ -316,6 +316,7 @@ mod tests {
                 extent: None,
                 edges: Some(filter),
                 min_angle_deg: None,
+                segments: None,
                 dry_run: false,
             })
             .unwrap()

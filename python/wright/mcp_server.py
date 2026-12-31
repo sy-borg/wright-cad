@@ -81,7 +81,7 @@ be the XY/XZ/YZ datum planes, an explicit origin/normal, or a planar face of an
 existing solid; a face sketch's normal is the outward face normal, so a positive
 extrude adds a boss and a negative extrude cuts into the body (boolean difference
 removes it). Fillets and
-chamfers reshape a solid in place (same entity id): fillet{doc,entity,radius,edges?,dry_run?}
+chamfers reshape a solid in place (same entity id): fillet{doc,entity,radius,segments?,edges?,dry_run?}
 or chamfer{doc,entity,distance,edges?,dry_run?}, where `edges` is a filter
 ({direction}, {near,near_radius}, {normals}, {convex}, {fingerprint}) instead of
 an index — omit it to take every sharp edge. Ready-made selectors from
@@ -272,7 +272,9 @@ boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],name?,color?}
   crossing and that input's last in-place feature, e.g. a chamfer/fillet
   distance; a degenerate-triangle warning means a coplanar flush face,
   suggesting overshooting and trimming flush with a cutter),
-fillet{doc,entity,radius,radius_end?,extent?,edges?,min_angle_deg?,dry_run?}
+fillet{doc,entity,radius,radius_end?,extent?,edges?,min_angle_deg?,segments?,
+  dry_run?} (segments sets 1..=128 straight facets per fillet arc; omit for
+  the default 16 per 90 degrees, use 4-8 for lighter rim meshes;
   (rounds the selected sharp edges of a solid IN PLACE — the entity keeps its
   id, name, color and transform; radius may be an expression, so a knob
   re-fillets the rebuilt geometry; returns edges matched, world-space volume
@@ -284,6 +286,8 @@ fillet{doc,entity,radius,radius_end?,extent?,edges?,min_angle_deg?,dry_run?}
 chamfer{doc,entity,distance,distance2?,edges?,min_angle_deg?,dry_run?} (flat
   bevel, same in-place semantics and dry_run preview; distance2 makes the two
   face setbacks asymmetric),
+fillet options: segments? (1..=128 straight facets across each arc; omit for
+  the default 16 per 90 degrees, use 4-8 for lighter rim meshes),
   edges: a filter object, all set conditions ANDed; omit it for every sharp edge:
     {direction:[x,y,z],angle_tol_deg?} — edges parallel to a direction,
     {near:[x,y,z],near_radius} — edges whose midpoint is near a point,

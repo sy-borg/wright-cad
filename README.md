@@ -197,7 +197,7 @@ intersection point and names the input whose world bounding box contains it
 later union cannot silently hide a fragile operand. `validate` repeats the same
 attribution for Boolean entities.
 
-`fillet{entity,radius,radius_end?,extent?,edges?,dry_run?}` and
+`fillet{entity,radius,radius_end?,extent?,edges?,segments?,dry_run?}` and
 `chamfer{entity,distance,distance2?,edges?,dry_run?}` reshape a
 solid **in place** (same id, name, color, transform) and replay with the
 program. `edges` is a filter rather than an index — an AND of `direction`
@@ -753,8 +753,10 @@ knob still replays them.
   neutral plane (the plane normal is the pull direction); `rib{sketch,thickness,
   distance,entity?}` thickens a sketch's lines/curves into a web and can union
   it into a body; `emboss{entity,sketch,height,engrave?}` unions or subtracts a
-  profile. `fillet` takes `radius_end` (variable radius) and `extent` (a
-  fraction range along the edge); `chamfer` takes `distance2` for an asymmetric
+  profile. `fillet` takes `radius_end` (variable radius), `extent` (a
+  fraction range along the edge) and `segments` (1..=128 straight facets across
+  each arc; omit for the default 16 per 90°, use 4-8 for lighter rim meshes);
+  `chamfer` takes `distance2` for an asymmetric
   bevel.
 - **Thread.** `thread{major_diameter, pitch, length, minor_diameter?, hand?,
   flank_angle_deg?, segments_per_turn?, origin?}` is a real screw thread: a

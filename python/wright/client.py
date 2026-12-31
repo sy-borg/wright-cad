@@ -1359,6 +1359,7 @@ class Wright:
         radius_end: float | str | None = None,
         extent: tuple[float, float] | None = None,
         dry_run: bool = False,
+        segments: int | None = None,
     ) -> dict[str, Any]:
         """Round the sharp edges of one solid, in place.
 
@@ -1380,6 +1381,9 @@ class Wright:
 
         ``min_angle_deg`` (default 30) is how sharp a face pair must be to
         count as an edge; tessellation seams of curved surfaces stay below it.
+        ``segments`` (1..=128) sets the number of straight facets across each
+        fillet arc; omit for the default 16 per 90 degrees (minimum 6). Use
+        4-8 for lighter rim meshes.
         Returns the new local mesh, the number of edges touched and the
         world-space volume. The result also carries ``reference``: how many
         *logical* edges the filter matched (a 32-segment rim is one), whether
@@ -1405,7 +1409,7 @@ class Wright:
             "fillet", doc=doc, entity=entity, radius=radius, edges=edges,
             min_angle_deg=min_angle_deg, radius_end=radius_end,
             extent=list(extent) if extent is not None else None,
-            dry_run=dry_run,
+            dry_run=dry_run, segments=segments,
         )
 
     def chamfer(
