@@ -55,6 +55,7 @@ pub fn path_points(
             pitch,
             turns,
             hand,
+            phase_deg,
             segments_per_turn,
         } => {
             let origin = match origin {
@@ -70,6 +71,13 @@ pub fn path_points(
             let radius = resolve(radius)?;
             let pitch = resolve(pitch)?;
             let turns = resolve(turns)?;
+            let phase_deg = match phase_deg {
+                Some(v) => resolve(v)?,
+                None => 0.0,
+            };
+            if !phase_deg.is_finite() {
+                return Err(Error::Invalid("helix phase_deg must be finite".into()));
+            }
             if !(radius.is_finite() && radius > 0.0) {
                 return Err(Error::Invalid(format!("helix radius must be > 0 (got {radius})")));
             }
@@ -96,9 +104,10 @@ pub fn path_points(
             let y = cross(axis, x);
             let sign = hand.sign();
             let mut out = Vec::with_capacity(total as usize + 1);
+            let phase = phase_deg.to_radians();
             for i in 0..=total {
                 let frac = i as f64 / per_turn as f64; // turns completed
-                let theta = sign * frac * std::f64::consts::TAU;
+                let theta = sign * (phase + frac * std::f64::consts::TAU);
                 let (s, c) = theta.sin_cos();
                 let radial = add(mul(x, c * radius), mul(y, s * radius));
                 out.push(add(add(origin, radial), mul(axis, pitch * frac)));
@@ -436,6 +445,31 @@ mod tests {
         assert!((v - 100.0 * 20.0).abs() / (100.0 * 20.0) < 1e-4, "volume {v}");
         let check = crate::validate::check_solid(&m);
         assert!(check.watertight && check.non_manifold_edges == 0, "{check:?}");
+    }
+
+    #[test]
+    fn helix_phase_rotates_the_start_point() {
+        let path = SweepPath::Helix {
+            origin: None,
+            axis: Some([0.0, 0.0, 1.0]),
+            radius: Scalar::Number(10.0),
+            pitch: Scalar::Number(5.0),
+            turns: Scalar::Number(0.25),
+            hand: Hand::Right,
+            phase_deg: Some(Scalar::Number(90.0)),
+            segments_per_turn: Some(16),
+        };
+        let pts = path_points(&path, None, |s| match s {
+            Scalar::Number(v) => Ok(*v),
+            Scalar::Expression(_) => Err(Error::Invalid("unexpected expression".into())),
+        })
+        .unwrap();
+        let first = pts[0];
+        let last = *pts.last().unwrap();
+        assert!((first[0]).abs() < 1e-9 && (first[1] - 10.0).abs() < 1e-9, "{first:?}");
+        // Quarter turn later: 90 + 90 = 180 degrees.
+        assert!((last[0] + 10.0).abs() < 1e-9 && (last[1]).abs() < 1e-9, "{last:?}");
+        assert!((last[2] - 1.25).abs() < 1e-9, "{last:?}");
     }
 
     #[test]

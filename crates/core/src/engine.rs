@@ -1349,7 +1349,9 @@ impl Engine {
                 bed_width_mm,
                 bed_height_mm,
                 limit,
+                priority,
             } => {
+                let priority = priority.unwrap_or_default();
                 let settings = print::Settings {
                     overhang_angle_deg: validate_print_angle(
                         "overhang_angle_deg",
@@ -1399,7 +1401,7 @@ impl Engine {
                             e.name
                         ));
                     }
-                    reports.push(suggest_for_entity(e, &settings, bed, limit));
+                    reports.push(suggest_for_entity(e, &settings, bed, limit, priority));
                 }
                 Ok(CommandResult::OrientationSuggested {
                     doc: *doc,
@@ -1407,6 +1409,7 @@ impl Engine {
                     bed,
                     overhang_angle_deg: settings.overhang_angle_deg,
                     layer_height_mm: settings.layer_height_mm,
+                    priority,
                     reports,
                     warnings,
                 })
@@ -1467,6 +1470,7 @@ impl Engine {
                                 rotation_deg: None,
                                 scale: None,
                                 compose: false,
+                            pivot: None,
                             },
                         )?;
                     }

@@ -104,7 +104,12 @@ pub const DOCUMENT_FORMAT: &str = "wright-document";
 ///
 /// 10: explicit mesh fusing. `fuse_mesh` is a new program step; an older
 /// reader would silently keep the original overlapping shells unrepaired.
-pub const DOCUMENT_VERSION: u32 = 10;
+///
+/// 11: optional program fields that change geometry: hole `through` and
+/// `countersink_diameter`, pattern `phase_deg`/`exclude_original`, transform
+/// `pivot`, and helix `phase_deg`. An older reader would silently drop them
+/// and build the wrong geometry.
+pub const DOCUMENT_VERSION: u32 = 11;
 
 pub type DocId = u64;
 pub type EntityId = u64;
@@ -715,6 +720,14 @@ pub enum Command {
         /// replacing those components (default `false`).
         #[serde(default, skip_serializing_if = "is_false")]
         compose: bool,
+        /// World-space point to orbit around when `rotation_deg` is applied
+        /// (mm, may be expressions). Omit to rotate about the entity's own
+        /// origin. With `compose:true` the rotation delta orbits the entity;
+        /// without it, the change from the current rotation to `rotation_deg`
+        /// orbits the entity. An explicit `translation` still sets/adds after
+        /// the orbit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pivot: Option<SVec3>,
     },
     SetColor { doc: DocId, entity: EntityId, color: Rgba },
 
@@ -1481,6 +1494,11 @@ pub enum Command {
         /// Maximum candidates returned per solid (default 8).
         #[serde(default)]
         limit: Option<usize>,
+        /// Ranking priority: `balanced` (default), `printability` (overhang
+        /// and bridge risk), `stability` (bed contact/footprint) or `speed`
+        /// (short height and small footprint).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        priority: Option<OrientationPriority>,
     },
 
     /// Lay selected solids out on a build plate (default: visible solids;
@@ -2065,6 +2083,11 @@ pub enum Command {
         /// expression, so a knob changes the number of copies. A structural
         /// change renumbers downstream entities; the result reports the map.
         count: Scalar,
+        /// When true, `count` is the number of visible copies and the source
+        /// is hidden (kept for parametric replay); the first copy lands at the
+        /// source pose. Default false keeps the source as one of `count`.
+        #[serde(default, skip_serializing_if = "is_false")]
+        exclude_original: bool,
         #[serde(default)]
         name: Option<String>,
         #[serde(default)]
@@ -2090,6 +2113,18 @@ pub enum Command {
         /// Number of instances including the original (2..=1000). May be an
         /// expression.
         count: Scalar,
+        /// Rotate the whole pattern about the axis by this angle (degrees,
+        /// signed, may be an expression). With `exclude_original:false` the
+        /// source itself rotates so the original stays part of the pattern;
+        /// with `exclude_original:true` the visible copies start at this phase.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase_deg: Option<Scalar>,
+        /// When true, `count` is the number of visible copies and the source
+        /// is hidden (kept for parametric replay); the first copy lands at the
+        /// source pose (or `phase_deg`). Default false keeps the source as one
+        /// of `count`.
+        #[serde(default, skip_serializing_if = "is_false")]
+        exclude_original: bool,
         #[serde(default)]
         name: Option<String>,
         #[serde(default)]
@@ -2154,14 +2189,25 @@ pub enum Command {
         /// through-hole (it cuts past the far side).
         #[serde(default)]
         depth: Option<Scalar>,
-        /// Counterbore / countersink outer diameter (mm).
+        /// Drill through the whole body along the hole axis. Shorthand for
+        /// omitting `depth`; cannot be combined with a positive `depth`.
+        #[serde(default, skip_serializing_if = "is_false")]
+        through: bool,
+        /// Counterbore outer diameter (mm). For a conical countersink either
+        /// this or the friendly alias `countersink_diameter` may be used.
         #[serde(default)]
         counterbore_diameter: Option<Scalar>,
+        /// Countersink surface diameter (mm). Requires `countersink_angle_deg`
+        /// and must be larger than the hole diameter; mutually exclusive with
+        /// `counterbore_diameter`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        countersink_diameter: Option<Scalar>,
         /// Counterbore depth (mm). Required for a cylindrical recess.
         #[serde(default)]
         counterbore_depth: Option<Scalar>,
         /// Included countersink angle in degrees (e.g. 82 or 90). When set,
-        /// `counterbore_diameter` becomes the cone's surface diameter.
+        /// the seat diameter (`countersink_diameter`, or `counterbore_diameter`
+        /// for backward compatibility) defines the cone's surface diameter.
         #[serde(default)]
         countersink_angle_deg: Option<Scalar>,
         /// Segments around the hole; omit for an automatic count.
@@ -3383,6 +3429,32 @@ pub struct CupReport {
     pub bbox: Bbox,
 }
 
+/// Ranking priority for [`Command::SuggestOrientation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrientationPriority {
+    /// Support risk + bed stability + print speed.
+    #[default]
+    Balanced,
+    /// Weight overhang area and bridge span most heavily.
+    Printability,
+    /// Weight bed contact and footprint most heavily.
+    Stability,
+    /// Prefer short parts and small footprints.
+    Speed,
+}
+
+impl OrientationPriority {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Balanced => "balanced",
+            Self::Printability => "printability",
+            Self::Stability => "stability",
+            Self::Speed => "speed",
+        }
+    }
+}
+
 /// One scored build orientation (see [`Command::SuggestOrientation`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrientationCandidate {
@@ -3404,9 +3476,15 @@ pub struct OrientationCandidate {
     /// its lowest point at z=0. This REPLACES the current translation; it is
     /// not a delta.
     pub translation: Vec3,
-    /// Lower is better: overhang percentage + height + footprint/1000, with
-    /// penalties for no stable contact and not fitting the bed.
+    /// Lower is better: the weighted composite for the requested priority,
+    /// including a large penalty when the part does not fit the bed.
     pub score: f64,
+    /// Lower is better: overhang percentage + bridge-span risk (mm).
+    pub printability_score: f64,
+    /// Lower is better: weak bed contact and tall/tippy poses cost more.
+    pub stability_score: f64,
+    /// Lower is better: oriented height plus footprint/1000.
+    pub speed_score: f64,
     /// The down face has real contact area.
     pub stable: bool,
     /// Oriented Z extent (mm).
@@ -3430,8 +3508,11 @@ pub struct OrientationCandidate {
     /// The resulting footprint is centered on the requested bed in X and Y.
     pub centered_on_bed: bool,
     pub contact_area: f64,
+    /// Downward overhang area (support-contact proxy, mm²).
     pub overhang_area: f64,
     pub overhang_fraction: f64,
+    /// Area of near-horizontal bridge/overhang patches (mm²).
+    pub bridge_area: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_bridge_span: Option<f64>,
     pub fits_bed: bool,
@@ -3442,6 +3523,9 @@ pub struct OrientationCandidate {
 pub struct OrientationReport {
     pub entity: EntityId,
     pub name: String,
+    /// Ranking priority used for `score` and the candidate order.
+    #[serde(default)]
+    pub priority: OrientationPriority,
     /// Explicit reminder that each candidate's `rotation_deg`/`translation`
     /// replaces this entity's current transform (apply with `transform`
     /// without `compose`); candidates are absolute poses, not deltas.
@@ -4626,6 +4710,11 @@ pub enum SweepPath {
         turns: Scalar,
         #[serde(default)]
         hand: Hand,
+        /// Angular offset of the start point around the axis (degrees,
+        /// signed, may be an expression). Default 0 starts on the in-plane X
+        /// axis; the offset follows the helix hand.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase_deg: Option<Scalar>,
         /// Stations per full turn. Omit for an automatic count.
         #[serde(default)]
         segments_per_turn: Option<u32>,
@@ -5174,6 +5263,9 @@ pub enum CommandResult {
         bed: [f64; 2],
         overhang_angle_deg: f64,
         layer_height_mm: f64,
+        /// Ranking priority used for the reports.
+        #[serde(default)]
+        priority: OrientationPriority,
         reports: Vec<OrientationReport>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
@@ -6289,6 +6381,7 @@ mod tests {
                 rotation_deg: None,
                 scale: None,
                 compose: false,
+            pivot: None,
             },
             Command::Extrude {
                 doc: 6,

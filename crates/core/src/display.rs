@@ -302,6 +302,7 @@ fn convert_orientation_candidate(candidate: &mut OrientationCandidate, unit: Len
     len(&mut candidate.z_max, unit);
     area(&mut candidate.contact_area, unit);
     area(&mut candidate.overhang_area, unit);
+    area(&mut candidate.bridge_area, unit);
     opt_len(&mut candidate.max_bridge_span, unit);
 }
 

@@ -333,6 +333,7 @@ fn transform_composes_correctly() {
         rotation_deg: Some([num(0.0), num(0.0), num(90.0)]),
         scale: Some(vec3(2.0)),
         compose: false,
+    pivot: None,
     })
     .unwrap();
     match e.execute(Command::GetScene { doc: 1 }).unwrap() {
@@ -371,6 +372,7 @@ fn transform_reports_before_after_and_compose_accumulates() {
             rotation_deg: Some([num(0.0), num(0.0), num(45.0)]),
             scale: Some([num(2.0), num(1.0), num(1.0)]),
             compose: false,
+        pivot: None,
         })
         .unwrap();
     match result {
@@ -397,6 +399,7 @@ fn transform_reports_before_after_and_compose_accumulates() {
             rotation_deg: Some([num(0.0), num(0.0), num(45.0)]),
             scale: Some([num(1.0), num(2.0), num(1.0)]),
             compose: true,
+        pivot: None,
         })
         .unwrap();
     match result {
@@ -418,6 +421,7 @@ fn transform_reports_before_after_and_compose_accumulates() {
             rotation_deg: None,
             scale: None,
             compose: false,
+        pivot: None,
         })
         .unwrap();
     match result {
@@ -438,6 +442,7 @@ fn transform_reports_before_after_and_compose_accumulates() {
         rotation_deg: Some([num(90.0), num(0.0), num(0.0)]),
         scale: None,
         compose: false,
+    pivot: None,
     })
     .unwrap();
     e.execute(Command::Transform {
@@ -447,6 +452,7 @@ fn transform_reports_before_after_and_compose_accumulates() {
         rotation_deg: Some([num(0.0), num(0.0), num(90.0)]),
         scale: None,
         compose: true,
+    pivot: None,
     })
     .unwrap();
     let expected = mat4::mul(
@@ -464,6 +470,59 @@ fn transform_reports_before_after_and_compose_accumulates() {
             );
         }
     }
+}
+
+#[test]
+fn transform_pivot_orbits_about_a_world_point() {
+    let mut e = engine();
+    let id = add_box(&mut e, [10.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+    e.execute(Command::Transform {
+        doc: 1,
+        entity: id,
+        translation: None,
+        rotation_deg: Some([num(0.0), num(0.0), num(90.0)]),
+        scale: None,
+        compose: true,
+        pivot: Some([num(0.0), num(0.0), num(0.0)]),
+    })
+    .unwrap();
+    let snap = entity_snapshot(&mut e, id);
+    assert!((snap.translation[0]).abs() < 1e-4, "{:?}", snap.translation);
+    assert!((snap.translation[1] - 10.0).abs() < 1e-4, "{:?}", snap.translation);
+    assert!((snap.rotation_deg[2] - 90.0).abs() < 1e-4, "{:?}", snap.rotation_deg);
+
+    // Absolute rotation from 90 to 180 orbits by the 90 degree difference.
+    e.execute(Command::Transform {
+        doc: 1,
+        entity: id,
+        translation: None,
+        rotation_deg: Some([num(0.0), num(0.0), num(180.0)]),
+        scale: None,
+        compose: false,
+        pivot: Some([num(0.0), num(0.0), num(0.0)]),
+    })
+    .unwrap();
+    let snap = entity_snapshot(&mut e, id);
+    assert!((snap.translation[0] + 10.0).abs() < 1e-4, "{:?}", snap.translation);
+    assert!((snap.translation[1]).abs() < 1e-4, "{:?}", snap.translation);
+    assert!((snap.rotation_deg[2] - 180.0).abs() < 1e-4, "{:?}", snap.rotation_deg);
+
+    // Pivot may be driven by expressions.
+    set_param(&mut e, "px", 30.0);
+    e.execute(Command::Transform {
+        doc: 1,
+        entity: id,
+        translation: None,
+        rotation_deg: Some([num(0.0), num(0.0), num(-90.0)]),
+        scale: None,
+        compose: true,
+        pivot: Some([Scalar::Expression("px".into()), num(0.0), num(0.0)]),
+    })
+    .unwrap();
+    let snap = entity_snapshot(&mut e, id);
+    // Orbit (-10,0) around (30,0) by -90 degrees -> (30,40).
+    assert!((snap.translation[0] - 30.0).abs() < 1e-4, "{:?}", snap.translation);
+    assert!((snap.translation[1] - 40.0).abs() < 1e-4, "{:?}", snap.translation);
 }
 
 #[test]
@@ -1000,6 +1059,7 @@ fn render_offscreen_entity_filter_and_pose_overrides_are_render_only() {
         rotation_deg: Some([num(0.0), num(0.0), num(90.0)]),
         scale: Some([num(1.0), num(1.0), num(1.0)]),
         compose: false,
+    pivot: None,
     })
     .unwrap();
     let program_len = match e.execute(Command::GetProgram { doc: 1 }).unwrap() {
@@ -1518,6 +1578,7 @@ fn stl_export_writes_valid_binary() {
         doc: 1, entity: id, translation: Some([num(100.0), num(0.0), num(0.0)]),
         rotation_deg: None, scale: None,
         compose: false,
+    pivot: None,
     }).unwrap();
 
     let path = std::env::temp_dir().join("wright_test_export.stl");
@@ -1566,6 +1627,7 @@ fn threemf_export_writes_a_multi_object_package() {
         rotation_deg: None,
         scale: None,
         compose: false,
+    pivot: None,
     })
     .unwrap();
     e.execute(Command::AddBox {
@@ -2115,6 +2177,7 @@ fn step_export_writes_a_world_space_faceted_brep() {
         rotation_deg: None,
         scale: None,
         compose: false,
+    pivot: None,
     })
     .unwrap();
 
@@ -2941,6 +3004,7 @@ fn delete_reports_transitive_cascades_but_keeps_boolean_results() {
             count: num(2.0),
             name: None,
             color: None,
+        exclude_original: false,
         })
         .unwrap()
     {
@@ -2995,6 +3059,7 @@ fn replay_tolerates_explicit_delete_of_a_cascade_removed_copy() {
             count: num(2.0),
             name: None,
             color: None,
+        exclude_original: false,
         })
         .unwrap()
     {
@@ -3323,6 +3388,7 @@ fn transforming_a_sketch_moves_its_solids() {
         rotation_deg: None,
         scale: None,
         compose: false,
+    pivot: None,
     })
     .unwrap();
     let snap = entity_snapshot(&mut e, id);
@@ -3618,6 +3684,7 @@ fn a_face_sketch_uses_the_world_aligned_frame_of_a_rotated_entity() {
         rotation_deg: Some([num(90.0), num(0.0), num(0.0)]),
         scale: None,
         compose: false,
+    pivot: None,
     })
     .unwrap();
     let side = add_sketch_on(&mut e, "side", face_plane(base, [0.0, -1.0, 0.0]));
@@ -3899,7 +3966,7 @@ fn save_is_byte_stable_across_reopen() {
 
     let text = String::from_utf8(first).unwrap();
     assert!(text.contains("\"format\": \"wright-document\""));
-    assert!(text.contains("\"version\": 10"));
+    assert!(text.contains("\"version\": 11"));
     assert!(text.contains("print('hi')"), "the embedded source is preserved");
     // The file is the program, not the geometry.
     assert!(!text.contains("\"mesh\""));
@@ -4247,6 +4314,7 @@ fn scene_reports_a_world_space_bbox() {
         doc: 1, entity: id, translation: None,
         rotation_deg: Some([num(90.0), num(0.0), num(0.0)]), scale: None,
         compose: false,
+    pivot: None,
     })
     .unwrap();
     let snap = entity_snapshot(&mut e, id);
@@ -4336,6 +4404,7 @@ fn fillet_rounds_edges_in_place_and_keeps_the_placement() {
         rotation_deg: Some([num(0.0), num(0.0), num(45.0)]),
         scale: None,
         compose: false,
+    pivot: None,
     })
     .unwrap();
     let before = entity_snapshot(&mut e, id);
@@ -5405,6 +5474,7 @@ fn orientation_prefers_the_largest_face_and_applies_with_transform() {
         rotation_deg: None,
         scale: None,
         compose: false,
+    pivot: None,
     })
     .unwrap();
     let best = match e
@@ -5416,6 +5486,7 @@ fn orientation_prefers_the_largest_face_and_applies_with_transform() {
             bed_width_mm: None,
             bed_height_mm: None,
             limit: None,
+        priority: None,
         })
         .unwrap()
     {
@@ -5462,8 +5533,13 @@ fn orientation_prefers_the_largest_face_and_applies_with_transform() {
         ]),
         scale: None,
         compose: false,
+    pivot: None,
     })
     .unwrap();
+    assert!(best.printability_score.is_finite());
+    assert!(best.stability_score.is_finite());
+    assert!(best.speed_score.is_finite());
+    assert_eq!(best.bridge_area, 0.0);
     let snap = entity_snapshot(&mut e, id);
     let height = snap.world_bbox.max[2] - snap.world_bbox.min[2];
     assert!((height - 10.0).abs() < 1e-2, "{:?}", snap.world_bbox);
@@ -5474,6 +5550,118 @@ fn orientation_prefers_the_largest_face_and_applies_with_transform() {
     for (got, want) in snap.world_bbox.max.iter().zip(best.resulting_bbox.max) {
         assert!((got - want).abs() < 1e-2, "{:?} vs {:?}", snap.world_bbox, best.resulting_bbox);
     }
+}
+
+#[test]
+fn hole_through_and_countersink_diameter_options_work() {
+    let mut e = engine();
+    let body = add_box(&mut e, [0.0, 0.0, 0.0], [20.0, 20.0, 10.0]);
+    let err = e
+        .execute(Command::Hole {
+            doc: 1,
+            entity: body,
+            center: [num(0.0), num(0.0), num(5.0)],
+            normal: [0.0, 0.0, 1.0],
+            diameter: num(4.0),
+            depth: Some(num(5.0)),
+            through: true,
+            counterbore_diameter: None,
+            countersink_diameter: None,
+            counterbore_depth: None,
+            countersink_angle_deg: None,
+            segments: Some(32),
+            face: None,
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("through:true"), "{err}");
+    let err = e
+        .execute(Command::Hole {
+            doc: 1,
+            entity: body,
+            center: [num(0.0), num(0.0), num(5.0)],
+            normal: [0.0, 0.0, 1.0],
+            diameter: num(4.0),
+            depth: None,
+            through: true,
+            counterbore_diameter: None,
+            countersink_diameter: Some(num(8.0)),
+            counterbore_depth: None,
+            countersink_angle_deg: None,
+            segments: Some(32),
+            face: None,
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("countersink_angle_deg"), "{err}");
+    let err = e
+        .execute(Command::Hole {
+            doc: 1,
+            entity: body,
+            center: [num(0.0), num(0.0), num(5.0)],
+            normal: [0.0, 0.0, 1.0],
+            diameter: num(4.0),
+            depth: None,
+            through: true,
+            counterbore_diameter: Some(num(8.0)),
+            countersink_diameter: Some(num(8.0)),
+            counterbore_depth: None,
+            countersink_angle_deg: Some(num(90.0)),
+            segments: Some(32),
+            face: None,
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("not both"), "{err}");
+
+    let through = match e
+        .execute(Command::Hole {
+            doc: 1,
+            entity: body,
+            center: [num(0.0), num(0.0), num(5.0)],
+            normal: [0.0, 0.0, 1.0],
+            diameter: num(4.0),
+            depth: None,
+            through: true,
+            counterbore_diameter: None,
+            countersink_diameter: None,
+            counterbore_depth: None,
+            countersink_angle_deg: None,
+            segments: Some(48),
+            face: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityReshaped { volume, .. } => volume,
+        r => panic!("unexpected result {r:?}"),
+    };
+    assert!(through < 4000.0 - 120.0 && through > 4000.0 - 130.0, "through volume {through}");
+    match e.execute(Command::Validate { doc: 1, entities: Some(vec![body]), min_wall_mm: None, overhang_angle_deg: None, layer_height_mm: None, min_feature_mm: None, bridge_angle_deg: None }).unwrap() {
+        CommandResult::Validated { ok, solids, .. } => assert!(ok, "{:?}", solids[0]),
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    let mut e2 = engine();
+    let body2 = add_box(&mut e2, [0.0, 0.0, 0.0], [20.0, 20.0, 10.0]);
+    let sunk = match e2
+        .execute(Command::Hole {
+            doc: 1,
+            entity: body2,
+            center: [num(0.0), num(0.0), num(5.0)],
+            normal: [0.0, 0.0, 1.0],
+            diameter: num(4.0),
+            depth: None,
+            through: true,
+            counterbore_diameter: None,
+            countersink_diameter: Some(num(8.0)),
+            counterbore_depth: None,
+            countersink_angle_deg: Some(num(90.0)),
+            segments: Some(48),
+            face: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityReshaped { volume, .. } => volume,
+        r => panic!("unexpected result {r:?}"),
+    };
+    assert!(sunk < through - 1.0, "countersink should remove extra material: {sunk} vs {through}");
 }
 
 #[test]
@@ -6614,6 +6802,7 @@ fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
                 count: num(3.0),
                 name: None,
                 color: None,
+            exclude_original: false,
             },
         ],
     ));
@@ -6630,6 +6819,8 @@ fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
                 count: num(3.0),
                 name: None,
                 color: None,
+            phase_deg: None,
+            exclude_original: false,
             },
         ],
     ));
@@ -6678,6 +6869,8 @@ fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
                 countersink_angle_deg: None,
                 segments: Some(16),
                 face: None,
+            through: false,
+            countersink_diameter: None,
             },
         ],
     ));
@@ -6702,7 +6895,9 @@ fn cache_key_cases() -> Vec<(&'static str, Vec<Command>)> {
                     pitch: num(4.0),
                     turns: num(1.0),
                     hand: Hand::Right,
-                    segments_per_turn: Some(6)},
+                    phase_deg: None,
+                    segments_per_turn: Some(6),
+                },
                 segments: Some(6),
                 twist_deg: None,
                 scale_end: None,
@@ -6954,6 +7149,7 @@ fn patterns_and_mirror_create_the_expected_copies() {
             direction: [num(1.0), num(0.0), num(0.0)],
             spacing: num(20.0),
             count: num(3.0),
+            exclude_original: false,
             name: None,
             color: None,
         })
@@ -6963,6 +7159,33 @@ fn patterns_and_mirror_create_the_expected_copies() {
     assert!((entity_translation(&mut e, line[0])[0] - 30.0).abs() < 1e-6);
     assert!((entity_translation(&mut e, line[1])[0] - 50.0).abs() < 1e-6);
     assert_eq!(entity_tris(&mut e, line[0]), entity_tris(&mut e, source));
+
+    let mut excluded = engine();
+    let seed = add_box(&mut excluded, [10.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+    let copies = copies_of(
+        excluded
+            .execute(Command::LinearPattern {
+                doc: 1,
+                entities: vec![seed],
+                direction: [num(1.0), num(0.0), num(0.0)],
+                spacing: num(20.0),
+                count: num(3.0),
+                exclude_original: true,
+                name: None,
+                color: None,
+            })
+            .unwrap(),
+    );
+    assert_eq!(copies.len(), 3);
+    for (i, id) in copies.iter().enumerate() {
+        assert!((entity_translation(&mut excluded, *id)[0] - (10.0 + 20.0 * i as f64)).abs() < 1e-6);
+    }
+    match excluded.execute(Command::GetScene { doc: 1 }).unwrap() {
+        CommandResult::Scene { entities, .. } => {
+            assert!(entities.iter().find(|x| x.id == seed).unwrap().hidden);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
     match e.execute(Command::GetScene { doc: 1 }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert_eq!(entities.iter().find(|x| x.id == line[0]).unwrap().name, "box 1");
@@ -6980,6 +7203,8 @@ fn patterns_and_mirror_create_the_expected_copies() {
             axis: Some([0.0, 0.0, 1.0]),
             angle_deg: Some(num(360.0)),
             count: num(4.0),
+            phase_deg: None,
+            exclude_original: false,
             name: Some("hole".into()),
             color: None,
         })
@@ -6992,6 +7217,80 @@ fn patterns_and_mirror_create_the_expected_copies() {
         for k in 0..3 {
             assert!((got[k] - want[k]).abs() < 1e-4, "{id}: {got:?} vs {want:?}");
         }
+    }
+
+    // Circular phase rotates the source as part of the pattern; copies keep
+    // their even spacing from the rotated original.
+    let mut phased = engine();
+    let src = add_box(&mut phased, [10.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+    let copies = copies_of(
+        phased
+            .execute(Command::CircularPattern {
+                doc: 1,
+                entities: vec![src],
+                center: Some(vec3(0.0)),
+                axis: Some([0.0, 0.0, 1.0]),
+                angle_deg: Some(num(360.0)),
+                count: num(4.0),
+                phase_deg: Some(num(90.0)),
+                exclude_original: false,
+                name: Some("hole".into()),
+                color: None,
+            })
+            .unwrap(),
+    );
+    assert_eq!(copies.len(), 3);
+    let src_pos = entity_translation(&mut phased, src);
+    assert!(src_pos[0].abs() < 1e-4 && (src_pos[1] - 10.0).abs() < 1e-4, "{src_pos:?}");
+    let expected = [[-10.0, 0.0, 0.0], [0.0, -10.0, 0.0], [10.0, 0.0, 0.0]];
+    for (id, want) in copies.iter().zip(expected) {
+        let got = entity_translation(&mut phased, *id);
+        for k in 0..3 {
+            assert!((got[k] - want[k]).abs() < 1e-4, "{id}: {got:?} vs {want:?}");
+        }
+    }
+    match phased.execute(Command::GetScene { doc: 1 }).unwrap() {
+        CommandResult::Scene { entities, .. } => {
+            assert!(!entities.iter().find(|x| x.id == src).unwrap().hidden);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+
+    // exclude_original:true creates count visible copies and hides the source.
+    let mut excluded = engine();
+    let seed = add_box(&mut excluded, [10.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+    let copies = copies_of(
+        excluded
+            .execute(Command::CircularPattern {
+                doc: 1,
+                entities: vec![seed],
+                center: Some(vec3(0.0)),
+                axis: Some([0.0, 0.0, 1.0]),
+                angle_deg: Some(num(360.0)),
+                count: num(4.0),
+                phase_deg: None,
+                exclude_original: true,
+                name: Some("hole".into()),
+                color: None,
+            })
+            .unwrap(),
+    );
+    assert_eq!(copies.len(), 4, "count is all visible copies when the source is excluded");
+    let expected = [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [-10.0, 0.0, 0.0], [0.0, -10.0, 0.0]];
+    for (id, want) in copies.iter().zip(expected) {
+        let got = entity_translation(&mut excluded, *id);
+        for k in 0..3 {
+            assert!((got[k] - want[k]).abs() < 1e-4, "{id}: {got:?} vs {want:?}");
+        }
+    }
+    match excluded.execute(Command::GetScene { doc: 1 }).unwrap() {
+        CommandResult::Scene { entities, .. } => {
+            assert!(entities.iter().find(|x| x.id == seed).unwrap().hidden);
+            for id in &copies {
+                assert!(!entities.iter().find(|x| x.id == *id).unwrap().hidden);
+            }
+        },
+        r => panic!("unexpected result {r:?}"),
     }
 
     // Mirror across the YZ plane: the reflection lands at -10 on X.
@@ -7039,6 +7338,7 @@ fn patterns_replay_with_the_program_and_follow_the_source() {
         count: num(3.0),
         name: None,
         color: None,
+    exclude_original: false,
     })
     .unwrap();
     let before = scene_sig(&e);
@@ -7122,6 +7422,8 @@ fn shell_and_hole_reshape_in_place_and_replay() {
             countersink_angle_deg: None,
             segments: Some(48),
             face: None,
+        through: false,
+        countersink_diameter: None,
         })
         .unwrap()
     {
@@ -7184,6 +7486,7 @@ fn a_thin_helical_ribbon_sweep_validates_clean() {
                 turns: num(0.54),
                 hand: Hand::Right,
                 segments_per_turn: Some(144),
+            phase_deg: None,
             },
             segments: None,
             twist_deg: None,
@@ -7242,7 +7545,9 @@ fn sweep_loft_and_thread_build_printable_solids() {
                 pitch: num(8.0),
                 turns: num(1.0),
                 hand: Hand::Right,
-                segments_per_turn: Some(16)},
+                phase_deg: None,
+                segments_per_turn: Some(16),
+            },
             segments: None,
             twist_deg: None,
             scale_end: None,
@@ -7387,6 +7692,8 @@ fn shape_leverage_commands_round_trip_through_save_open() {
         countersink_angle_deg: None,
         segments: Some(32),
         face: None,
+    through: false,
+    countersink_diameter: None,
     })
     .unwrap();
     e.execute(Command::LinearPattern {
@@ -7397,6 +7704,7 @@ fn shape_leverage_commands_round_trip_through_save_open() {
         count: num(2.0),
         name: None,
         color: None,
+    exclude_original: false,
     })
     .unwrap();
     e.execute(Command::Thread {
@@ -7707,6 +8015,7 @@ fn imported_mesh_participates_in_booleans_and_transforms() {
         rotation_deg: Some([num(0.0), num(0.0), num(45.0)]),
         scale: None,
         compose: false,
+    pivot: None,
     })
     .unwrap();
     let _ = std::fs::remove_file(stl_path);
@@ -8276,6 +8585,8 @@ fn hole_mirror_and_face_sketch_report_references() {
             countersink_angle_deg: None,
             segments: None,
             face: None,
+        through: false,
+        countersink_diameter: None,
         })
         .unwrap();
     match hole {
@@ -8390,6 +8701,8 @@ fn hole_entry_face_is_unambiguous_on_coplanar_union_faces() {
             countersink_angle_deg: None,
             segments: None,
             face: None,
+        through: false,
+        countersink_diameter: None,
         })
         .unwrap()
     {
@@ -8418,6 +8731,8 @@ fn hole_entry_face_is_unambiguous_on_coplanar_union_faces() {
             countersink_angle_deg: None,
             segments: None,
             face: Some(right.selector),
+        through: false,
+        countersink_diameter: None,
         })
         .unwrap()
     {
@@ -8468,6 +8783,8 @@ fn hole_entry_face_is_unambiguous_on_coplanar_union_faces() {
             countersink_angle_deg: None,
             segments: None,
             face: Some(FaceSelector { entity: other, normal: right.normal, near: right.center }),
+        through: false,
+        countersink_diameter: None,
         })
         .unwrap_err();
     assert!(err.to_string().contains("face selector names entity"), "{err}");
@@ -8507,6 +8824,8 @@ fn hole_ambiguous_entry_face_warns_immediately_like_validate() {
             countersink_angle_deg: None,
             segments: None,
             face: None,
+        through: false,
+        countersink_diameter: None,
         })
         .unwrap();
     let first_descriptor = match result {
@@ -8865,6 +9184,7 @@ fn suppress_renumbers_and_restores_later_entities() {
             count: num(3.0),
             name: None,
             color: None,
+        exclude_original: false,
         })
         .unwrap()
     {
@@ -8909,6 +9229,7 @@ fn suppress_handles_a_dependency_chain_as_one_toggle() {
             count: num(3.0),
             name: None,
             color: None,
+        exclude_original: false,
         })
         .unwrap()
     {
@@ -8973,6 +9294,7 @@ fn pattern_count_is_a_parameter_and_downstream_refs_follow() {
             count: Scalar::Expression("n".into()),
             name: None,
             color: None,
+        exclude_original: false,
         })
         .unwrap()
     {
@@ -10918,6 +11240,7 @@ fn non_finite_scalars_and_expressions_are_rejected() {
                 rotation_deg: None,
                 scale: Some(vec3_expr(expr)),
                 compose: false,
+            pivot: None,
             })
             .unwrap_err();
         assert!(

@@ -150,12 +150,13 @@ the named datums and any embedded authoring source — the complete handoff for
 the script-as-source workflow. Program commands and parameter values remain
 canonical millimeters/degrees regardless of the display unit.
 
-`transform{doc,entity,translation?,rotation_deg?,scale?,compose?}` **sets** an
+`transform{doc,entity,translation?,rotation_deg?,scale?,compose?,pivot?}` **sets** an
 entity's pose by default: each provided component replaces that field and
 omitted fields stay, so repeated calls do not accumulate. Pass `compose:true`
 to apply a delta instead — translation adds in world space, rotation composes
-in world axes about the entity's own origin, and scale multiplies
-component-wise. Every `transform` result reports `before`/`after` pose
+in world axes, and scale multiplies component-wise. `pivot` is an optional
+world-space point (may be expressions) that `rotation_deg` orbits around
+instead of the entity's own origin. Every `transform` result reports `before`/`after` pose
 (translation, rotation_deg, scale, transform) and `world_bbox`. The pose
 returned by `suggest_orientation` is absolute and replaces the current pose
 (apply it with a plain `transform`, not `compose:true`).
@@ -700,11 +701,14 @@ elements so an agent can repair the drawing without guessing.
 All eight commands record into the program like every other modeling step, so a
 knob still replays them.
 
-- **Patterns.** `linear_pattern{entities, direction, spacing, count}` and
-  `circular_pattern{entities, count, center?, axis?, angle_deg?}` repeat solids
-  in world space. `count` includes the original and may be an expression; new
-  ids come back in `entities`. Circular copies rotate, so bolt circles and gear
-  teeth keep their orientation. Dimensions may be expressions.
+- **Patterns.** `linear_pattern{entities, direction, spacing, count,
+  exclude_original?}` and `circular_pattern{entities, count, center?, axis?,
+  angle_deg?, phase_deg?, exclude_original?}` repeat solids in world space.
+  `count` includes the original unless `exclude_original:true`, which creates
+  `count` visible copies and hides the source (kept for parametric replay);
+  `phase_deg` rotates the whole circular pattern about its axis (including the
+  source). Both may be expressions; new ids come back in `entities`. Circular
+  copies rotate, so bolt circles and gear teeth keep their orientation.
 - **Mirror.** `mirror{entities, plane}` creates one reflected copy per source
   (originals kept). `plane` is a datum or any plane; the reflection is baked
   with winding and normals kept outward.
@@ -712,17 +716,22 @@ knob still replays them.
   `open` lists outward face normals to remove — `[[0,0,1]]` turns a box into a
   cup — and omitting it makes a sealed cavity. The wall is an inward vertex
   offset differenced from the body, so a wall too thick is a clear error.
-- **Hole.** `hole{entity, center, normal?, diameter, depth?, counterbore_*?,
+- **Hole.** `hole{entity, center, normal?, diameter, depth?, through?,
+  counterbore_diameter?, countersink_diameter?, counterbore_depth?,
   countersink_angle_deg?, face?}` drills in place. `center` is a point on the
   entry surface and `normal` points out of the material; the hole runs along
-  `-normal`. Omit `depth` (or pass a negative value) for a through-hole. The
-  reported entry-face reference prefers the planar patch that actually contains
-  `center`, so coplanar faces on a merged body stay unambiguous; `face`
+  `-normal`. `through:true` drills through the whole body; omitting `depth`
+  (or passing a negative value) does the same. Use `counterbore_diameter` +
+  `counterbore_depth` for a cylindrical seat, or `countersink_diameter` +
+  `countersink_angle_deg` for a conical countersink. The reported entry-face
+  reference prefers the planar patch that actually contains `center`, so
+  coplanar faces on a merged body stay unambiguous; `face`
   (a `{entity, normal, near}` selector from `faces`/`pick`) selects the entry
   face explicitly when needed.
 - **Sweep and helix.** `sweep{sketch, path, twist_deg?, scale_end?}` carries a
   closed profile along a polyline or a helix (`radius`, `pitch`, `turns`,
-  `hand?`, `origin?`, `axis?`, `segments_per_turn?`). The profile frame is
+  `hand?`, `origin?`, `axis?`, `phase_deg?`, `segments_per_turn?`). The
+  profile frame is
   parallel-transported (rotation-minimising) along the path, starting from the
   sketch's world X projected onto the first tangent; a closed polyline joins
   back to its first station with the holonomy spread around the loop.
@@ -1088,9 +1097,13 @@ the body's current transform — apply them with a plain `transform` (no
 `compose`), and the report's `apply_hint` says so explicitly. Every candidate
 also reports the resulting world `z_min`/`z_max`, `resulting_bbox`, footprint
 dimensions (`width`, `depth`, `footprint_mm` and area `footprint`),
-`centered_on_bed` and `fits_bed` against the requested bed. Its
-lower-is-better `score` combines overhang percentage, height, bed footprint and
-stability/fit penalties. `arrange` shelf-packs selected solids with their
+`centered_on_bed` and `fits_bed` against the requested bed. Each candidate
+carries lower-is-better `printability_score` (overhang percentage plus bridge
+span/area risk), `stability_score` (contact coverage and tipping height),
+`speed_score` (height + footprint), `overhang_area`, `bridge_area` and
+`max_bridge_span`, plus the weighted `score` for the requested `priority`:
+`balanced` (default), `printability`, `stability` or `speed`. A candidate that
+does not fit the bed is heavily penalized. `arrange` shelf-packs selected solids with their
 lowest point at z=0, centers the result on the bed, and records ordinary
 `transform` steps, so the layout replays and undoes as one action.
 

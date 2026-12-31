@@ -278,6 +278,9 @@ pub enum Shape {
     Copy {
         source: EntityId,
         kind: pattern::CopyKind,
+        /// Created by a pattern with `exclude_original:true`: the source is
+        /// kept for replay but hidden like a consumed boolean operand.
+        hide_source: bool,
     },
     /// An imported or client-supplied triangle mesh. The geometry lives in
     /// `Entity::mesh`; this variant only marks it as a standalone solid.
@@ -470,12 +473,20 @@ impl Document {
         let entities = &self.state.entities;
         let mut hidden = BTreeSet::new();
         for entity in entities.values() {
-            if let Shape::Boolean { entities: operands, .. } = &entity.shape {
-                for id in operands {
-                    if *id != entity.id && entities.contains_key(id) {
-                        hidden.insert(*id);
+            match &entity.shape {
+                Shape::Boolean { entities: operands, .. } => {
+                    for id in operands {
+                        if *id != entity.id && entities.contains_key(id) {
+                            hidden.insert(*id);
+                        }
                     }
-                }
+                },
+                Shape::Copy { source, hide_source: true, .. } if *source != entity.id => {
+                    if entities.contains_key(source) {
+                        hidden.insert(*source);
+                    }
+                },
+                _ => {},
             }
         }
         // Hide a sketch only when it fed at least one solid and every such

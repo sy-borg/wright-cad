@@ -369,6 +369,7 @@ mod tests {
             rotation_deg: Some([num(90.0), num(0.0), num(0.0)]),
             scale: None,
             compose: false,
+        pivot: None,
         })
         .unwrap();
         // The box now stands 10 mm wide in Z and 20 mm deep in Y, centred

@@ -106,7 +106,8 @@ A human working in the viewer can
 label entities and click a face or edge; the click arrives as a pick result
 whose face/edge selectors you pass straight to add_sketch/fillet/chamfer.
 Shape leverage: linear_pattern/circular_pattern repeat solids (count includes the
-original and may be an expression), mirror reflects them across a plane, shell
+original unless exclude_original:true, and may be an expression; circular_pattern
+also takes phase_deg), mirror reflects them across a plane, shell
 hollows a solid in place
 (open faces listed by outward normal), hole cuts a through/blind/counterbore/
 countersink hole in place (an ambiguous entry face warns immediately, matching
@@ -253,12 +254,13 @@ repair_mesh{doc,entity,fill_holes?,fix_winding?,remove_non_manifold?,
   smooth_angle_deg?} (IN PLACE: weld, orient each shell outward, drop
   non-manifold fins and fill closed boundary loops; returns holes_filled,
   flipped/removed counts and final watertightness; modeling step, replays),
-transform{doc,entity,translation?,rotation_deg?,scale?,compose?} (default
-  SETS the pose: each provided component replaces that field and omitted fields
-  stay, so repeated calls do not accumulate. Pass compose:true for a delta:
-  translation adds in world space, rotation composes in world axes about the
-  entity origin, scale multiplies. Rotation is extrinsic XYZ. Result reports
-  before/after pose and world_bbox),
+transform{doc,entity,translation?,rotation_deg?,scale?,compose?,pivot?}
+  (default SETS the pose: each provided component replaces that field and
+  omitted fields stay, so repeated calls do not accumulate. Pass compose:true
+  for a delta: translation adds in world space, rotation composes in world
+  axes, scale multiplies. `pivot` is a world point (expressions allowed) to
+  orbit around when rotating instead of the entity origin. Rotation is
+  extrinsic XYZ. Result reports before/after pose and world_bbox),
 boolean{doc,op:"union"|"difference"|"intersection",entities:[ids],name?,color?}
   (world-space set op; creates a NEW entity. Sources are kept for replay but
   automatically hidden once consumed, along with construction sketches that
@@ -372,14 +374,18 @@ extrude{doc,sketch,distance,name?,color?} (closed profile → watertight solid a
 revolve{doc,sketch,angle_deg?,axis?:"x"|"y",segments?,name?,color?} (profile →
   solid of revolution around an in-plane axis, default 360°; profile must stay on
   one side of the axis),
-linear_pattern{doc,entities:[ids],direction:[x,y,z],spacing,count,name?,color?}
-  (count INCLUDES the original, so count:4 creates 3 copies; both count and
-  spacing may be expressions, so a parameter drives the number of copies. New
-  solids are returned in `entities`; a structural count change renumbers
-  downstream entities and set_parameter reports the map),
+linear_pattern{doc,entities:[ids],direction:[x,y,z],spacing,count,
+  exclude_original?,name?,color?} (count INCLUDES the original, so count:4
+  creates 3 copies; exclude_original:true creates count visible copies and
+  hides the source; both count and spacing may be expressions, so a parameter
+  drives the number of copies. New solids are returned in `entities`; a
+  structural count change renumbers downstream entities and set_parameter
+  reports the map),
 circular_pattern{doc,entities,count,center?=[0,0,0],axis?=[0,0,1],angle_deg?=360,
-  name?,color?} (copies rotate with the pattern and share the angle evenly;
-  count may be an expression),
+  phase_deg?,exclude_original?,name?,color?} (copies rotate with the pattern
+  and share the angle evenly; phase_deg rotates the whole pattern about the
+  axis; exclude_original:true creates count visible copies and hides the
+  source; count and phase_deg may be expressions),
 mirror{doc,entities,plane,name?,color?} (plane is {datum:{plane:"xy"|"xz"|"yz",
   offset?}} or {custom:{origin,normal}} with expressions allowed; one
   reflected copy per source),
@@ -396,18 +402,21 @@ emboss{doc,entity,sketch,height,engrave?} (union or subtract a profile),
 shell{doc,entity,thickness,open?,angle_tol_deg?} (hollow IN PLACE; `open` is a
   list of outward face normals to remove, e.g. [[0,0,1]] for a cup; omit for a
   sealed hollow), hole{doc,entity,center,normal?=[0,0,1],diameter,depth?,
-  counterbore_diameter?,counterbore_depth?,countersink_angle_deg?,segments?,
-  face?} (IN PLACE; center is on the entry surface, the hole runs along -normal;
-  omit depth for through; give counterbore diameter+depth or a countersink
-  included angle; the entry-face reference prefers the planar patch containing
-  center, face:{entity,normal,near} selects one explicitly, and an ambiguous
-  entry face adds a warnings entry immediately matching validate), sweep{doc,
+  through?,counterbore_diameter?,countersink_diameter?,counterbore_depth?,
+  countersink_angle_deg?,segments?,face?} (IN PLACE; center is on the entry
+  surface, the hole runs along -normal; through:true drills through the whole
+  body; omit depth for through; give counterbore diameter+depth for a
+  cylindrical seat or countersink_diameter + countersink_angle_deg for a cone;
+  the entry-face reference prefers the planar patch containing center,
+  face:{entity,normal,near} selects one explicitly, and an ambiguous entry face
+  adds a warnings entry immediately matching validate), sweep{doc,
   sketch,path,segments?,name?,color?} (path is
   {polyline:{points:[[x,y,z],...],closed?}} or {helix:{radius,pitch,turns,
-  hand?:"right"|"left",origin?,axis?,segments_per_turn?}}; the profile frame is
-  parallel-transported along the path, a closed polyline joins back without a
-  twisted seam, twist_deg and scale_end taper/twist it, and a self-intersecting
-  skin is rejected with an actionable error),
+  hand?:"right"|"left",origin?,axis?,phase_deg?,segments_per_turn?}}; the
+  profile frame is parallel-transported along the path, a closed polyline joins
+  back without a twisted seam, phase_deg rotates the helix start around the
+  axis, twist_deg and scale_end taper/twist it, and a self-intersecting skin is
+  rejected with an actionable error),
 loft{doc,sketches:[ids],segments?,name?,color?} (outer loops and holes, with
   matching topology across profiles),
 thread{doc,major_diameter,minor_diameter?,pitch,length,hand?:"right"|"left",
@@ -566,13 +575,16 @@ validate{doc,entities?,min_wall_mm?,overhang_angle_deg?,layer_height_mm?,
   includes hidden entities; min_wall_mm sets the thin-wall pass/fail threshold
   (omit to report the estimate without failing),
 suggest_orientation{doc,entities?,overhang_angle_deg?,layer_height_mm?,
-  bed_width_mm?,bed_height_mm?,limit?} (score stable orientations: machine axes
-  + planar faces, labelled as down directions in the body's current pose.
-  Each candidate carries absolute rotation_deg and translation that REPLACE
-  the current transform (use transform without compose; apply_hint states
-  this), the resulting z_min/z_max, resulting_bbox, footprint width/depth/area,
-  centered_on_bed/fits_bed, contact/overhang area, bridge span and a
-  lower-is-better score; session query),
+  bed_width_mm?,bed_height_mm?,limit?,priority?} (score stable orientations:
+  machine axes + planar faces, labelled as down directions in the body's
+  current pose. priority is balanced (default), printability (overhang/bridge
+  weighted heavily), stability or speed. Each candidate carries absolute
+  rotation_deg and translation that REPLACE the current transform (use
+  transform without compose; apply_hint states this), the resulting
+  z_min/z_max, resulting_bbox, footprint width/depth/area, centered_on_bed/
+  fits_bed, contact/overhang/bridge area, bridge span, lower-is-better
+  printability_score, stability_score, speed_score and weighted score;
+  session query),
 arrange{doc,entities?,bed_width_mm?,bed_height_mm?,spacing_mm?,center?} (lay
   solids on the bed with their lowest point at z=0, shelf-packed with spacing and
   centered; records ordinary transform steps, so it undoes as one action),

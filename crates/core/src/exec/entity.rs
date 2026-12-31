@@ -30,10 +30,12 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             rotation_deg,
             scale,
             compose,
+            pivot,
         } => {
             let translation = translation.as_ref().map(|v| d.resolve3(v)).transpose()?;
             let rotation_deg = rotation_deg.as_ref().map(|v| d.resolve3(v)).transpose()?;
             let scale = scale.as_ref().map(|v| d.resolve3(v)).transpose()?;
+            let pivot = pivot.as_ref().map(|v| d.resolve3(v)).transpose()?;
             let before = {
                 let e = d
                     .state
@@ -42,11 +44,39 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                     .ok_or(Error::UnknownEntity { doc: *doc, entity: *entity })?;
                 entity_pose(e)
             };
+            let orbit = |p: [f64; 3], pivot: [f64; 3], rotation: &wright_protocol::Mat4| -> [f64; 3] {
+                let rel = [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]];
+                let m = rotation;
+                [
+                    pivot[0]
+                        + m[0][0] as f64 * rel[0]
+                        + m[1][0] as f64 * rel[1]
+                        + m[2][0] as f64 * rel[2],
+                    pivot[1]
+                        + m[0][1] as f64 * rel[0]
+                        + m[1][1] as f64 * rel[1]
+                        + m[2][1] as f64 * rel[2],
+                    pivot[2]
+                        + m[0][2] as f64 * rel[0]
+                        + m[1][2] as f64 * rel[1]
+                        + m[2][2] as f64 * rel[2],
+                ]
+            };
             let e = d.entity_mut(*entity)?;
             if *compose {
                 // Apply a delta to the current pose: translation accumulates
                 // in world space, rotation pre-multiplies in world axes about
-                // the entity origin, and scale multiplies local components.
+                // the entity origin (or orbits `pivot`), and scale multiplies
+                // local components.
+                if let Some(r) = rotation_deg {
+                    let delta = mat4::rotation_xyz_deg(r);
+                    if let Some(pivot) = pivot {
+                        e.translation = orbit(e.translation, pivot, &delta);
+                    }
+                    let combined =
+                        mat4::mul(&delta, &mat4::rotation_xyz_deg(e.rotation_deg));
+                    e.rotation_deg = mat4::euler_xyz_deg(&combined);
+                }
                 if let Some(t) = translation {
                     e.translation = [
                         e.translation[0] + t[0],
@@ -54,22 +84,23 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
                         e.translation[2] + t[2],
                     ];
                 }
-                if let Some(r) = rotation_deg {
-                    let combined = mat4::mul(
-                        &mat4::rotation_xyz_deg(r),
-                        &mat4::rotation_xyz_deg(e.rotation_deg),
-                    );
-                    e.rotation_deg = mat4::euler_xyz_deg(&combined);
-                }
                 if let Some(s) = scale {
                     e.scale = [e.scale[0] * s[0], e.scale[1] * s[1], e.scale[2] * s[2]];
                 }
             } else {
+                if let Some(r) = rotation_deg {
+                    if let Some(pivot) = pivot {
+                        let old = mat4::rotation_xyz_deg(e.rotation_deg);
+                        let new = mat4::rotation_xyz_deg(r);
+                        if let Some(inv) = mat4::inverse(&old) {
+                            let delta = mat4::mul(&new, &inv);
+                            e.translation = orbit(e.translation, pivot, &delta);
+                        }
+                    }
+                    e.rotation_deg = r;
+                }
                 if let Some(t) = translation {
                     e.translation = t;
-                }
-                if let Some(r) = rotation_deg {
-                    e.rotation_deg = r;
                 }
                 if let Some(s) = scale {
                     e.scale = s;

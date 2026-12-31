@@ -239,12 +239,13 @@ dependents transitively and reports their ids in `cascaded`; boolean results
 are not cascaded when a source is deleted.
 
 Place and adjust: transform{doc,entity,translation?,rotation_deg?,scale?,
-compose?}. By default this SETS the pose: each field you pass replaces that
-component and omitted fields stay, so a later transform with translation or
-rotation_deg discards the earlier value for that field. Pass compose:true to
+compose?,pivot?}. By default this SETS the pose: each field you pass replaces
+that component and omitted fields stay, so a later transform with translation
+or rotation_deg discards the earlier value for that field. Pass compose:true to
 apply a delta: translation adds in world space, rotation composes in world
-axes about the entity's own origin, scale multiplies component-wise. Rotation
-is extrinsic XYZ. The result reports before/after pose and world_bbox.
+axes, scale multiplies component-wise. `pivot` is a world point (expressions
+allowed) to orbit around when rotating instead of the entity's own origin.
+Rotation is extrinsic XYZ. The result reports before/after pose and world_bbox.
 
 Edges: fillet{doc,entity,radius,edges?,dry_run?} and chamfer{doc,entity,
 distance,edges?,dry_run?} reshape IN PLACE (same id/name/color) and replay
@@ -267,11 +268,14 @@ filter that a real command would refuse is still previewed and explained in
 warnings, so narrow the selector (or confirm allow_broad) before applying.
 
 Other shape tools: shell (hollow in place), hole (through/blind/counterbore/
-countersink; the entry-face reference prefers the planar face containing
-center, and face:{entity,normal,near} selects one explicitly; an ambiguous
-entry face adds a warnings entry immediately, matching validate), split,
-offset_solid, draft, emboss, thicken, rib.
-Repeat: linear_pattern/circular_pattern (count INCLUDES the original), mirror.
+countersink; through:true drills through the whole body; countersink_diameter
++ countersink_angle_deg gives a conical seat; the entry-face reference prefers
+the planar face containing center, and face:{entity,normal,near} selects one
+explicitly; an ambiguous entry face adds a warnings entry immediately, matching
+validate), split, offset_solid, draft, emboss, thicken, rib.
+Repeat: linear_pattern/circular_pattern (count INCLUDES the original unless
+exclude_original:true hides the source and creates count visible copies; the
+circular pattern takes phase_deg to rotate the whole pattern), mirror.
 Carry a profile: sweep (polyline or helix, parallel-transport frame, twist/
 taper; a self-intersecting skin is rejected with a hint); blend profiles: loft;
 cut threads: thread.
@@ -372,13 +376,18 @@ bridge_angle_deg. `ok` is mesh trust; `printable` is the print answer.
 
 Preflight actions:
   suggest_orientation{doc,entities?,overhang_angle_deg?,layer_height_mm?,
-    bed_width_mm?,bed_height_mm?}   scores stable orientations; labels are
-                                    down directions in the current pose; each
-                                    candidate's rotation_deg + translation are
-                                    absolute and REPLACE the current transform
-                                    (transform without compose). Reports the
-                                    resulting z_min, resulting_bbox, footprint
-                                    dimensions, bed centering/fit and apply_hint
+    bed_width_mm?,bed_height_mm?,priority?} scores stable orientations; labels
+                                    are down directions in the current pose;
+                                    each candidate's rotation_deg + translation
+                                    are absolute and REPLACE the current
+                                    transform (transform without compose).
+                                    priority is balanced (default),
+                                    printability (overhang/bridge weighted
+                                    heavily), stability or speed. Reports
+                                    printability/stability/speed sub-scores,
+                                    overhang/bridge area and span, resulting
+                                    z_min, resulting_bbox, footprint dimensions,
+                                    bed centering/fit and apply_hint
   arrange{doc,entities?,bed_width_mm?,bed_height_mm?,spacing_mm?,center?}
                                     shelf-pack onto the bed, one undo step
   fit{doc,class:"free"|"sliding"|"snug"|"press",nominal_mm?|hole_mm?,

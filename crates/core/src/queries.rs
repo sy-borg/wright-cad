@@ -8,8 +8,9 @@ use crate::vecmath::{dot, normalize};
 
 use wright_protocol::{
     Bbox, Command, DocId, EntityChange, EntityId, EntitySummary, Mesh, OrientationCandidate,
-    OrientationReport, ParameterChange, ReferenceChange, ReferenceCheck, Scalar, SceneDiffReport,
-    SketchPlane, SketchValidation, SolidValidation, ValidationTotals, Vec3,
+    OrientationPriority, OrientationReport, ParameterChange, ReferenceChange, ReferenceCheck,
+    Scalar, SceneDiffReport, SketchPlane, SketchValidation, SolidValidation, ValidationTotals,
+    Vec3,
 };
 
 
@@ -359,6 +360,40 @@ pub(crate) fn selected_solids(
     Ok(ids)
 }
 
+/// Lower-is-better orientation sub-scores and the weighted composite for one
+/// candidate. Split out so the weighting is testable without tessellating a
+/// part.
+fn orientation_scores(
+    priority: OrientationPriority,
+    overhang_fraction: f64,
+    bridge_span: f64,
+    bridge_fraction: f64,
+    contact_area: f64,
+    footprint: f64,
+    stable: bool,
+    fits_bed: bool,
+    height: f64,
+) -> (f64, f64, f64, f64) {
+    let contact_ratio = if footprint > 1e-9 {
+        (contact_area / footprint).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let unstable = if stable { 0.0 } else { 100.0 };
+    let printability = overhang_fraction * 100.0 + bridge_span + bridge_fraction * 50.0 + unstable;
+    let stability = (1.0 - contact_ratio) * 100.0 + height * 0.25 + unstable;
+    let speed = height + footprint / 1000.0;
+    let (wp, ws, wv) = match priority {
+        OrientationPriority::Balanced => (0.65, 0.25, 0.10),
+        OrientationPriority::Printability => (0.85, 0.10, 0.05),
+        OrientationPriority::Stability => (0.15, 0.80, 0.05),
+        OrientationPriority::Speed => (0.10, 0.15, 0.75),
+    };
+    let fit_penalty = if fits_bed { 0.0 } else { 1000.0 };
+    let score = wp * printability + ws * stability + wv * speed + fit_penalty;
+    (score, printability, stability, speed)
+}
+
 /// Score the six machine axes plus every planar face as a candidate down
 /// direction. Returning absolute rotation/translation lets the caller apply
 /// the result with one `transform` command.
@@ -367,6 +402,7 @@ pub(crate) fn suggest_for_entity(
     settings: &print::Settings,
     bed: [f64; 2],
     limit: usize,
+    priority: OrientationPriority,
 ) -> OrientationReport {
     let world = transform_mesh(&e.mesh, &e.transform());
     let mut directions: Vec<(Vec3, String)> = Vec::new();
@@ -429,11 +465,22 @@ pub(crate) fn suggest_for_entity(
         let footprint = width * depth;
         let stable = report.first_layer.contact_area > (footprint * 0.01).max(1e-3);
         let fits_bed = width <= bed[0] + 1e-6 && depth <= bed[1] + 1e-6;
-        let score = report.overhang_fraction * 100.0
-            + height
-            + footprint / 1000.0
-            + if stable { 0.0 } else { 100.0 }
-            + if fits_bed { 0.0 } else { 100.0 };
+        let bridge_fraction = if report.surface_area > 1e-9 {
+            report.bridge_area / report.surface_area
+        } else {
+            0.0
+        };
+        let (score, printability_score, stability_score, speed_score) = orientation_scores(
+            priority,
+            report.overhang_fraction,
+            report.max_bridge_span.unwrap_or(0.0),
+            bridge_fraction,
+            report.first_layer.contact_area,
+            footprint,
+            stable,
+            fits_bed,
+            height,
+        );
         candidates.push(OrientationCandidate {
             rank: 0,
             label,
@@ -441,6 +488,9 @@ pub(crate) fn suggest_for_entity(
             rotation_deg,
             translation,
             score,
+            printability_score,
+            stability_score,
+            speed_score,
             stable,
             height,
             footprint,
@@ -454,6 +504,7 @@ pub(crate) fn suggest_for_entity(
             contact_area: report.first_layer.contact_area,
             overhang_area: report.overhang_area,
             overhang_fraction: report.overhang_fraction,
+            bridge_area: report.bridge_area,
             max_bridge_span: report.max_bridge_span,
             fits_bed,
         });
@@ -477,6 +528,7 @@ pub(crate) fn suggest_for_entity(
     OrientationReport {
         entity: e.id,
         name: e.name.clone(),
+        priority,
         apply_hint,
         best,
         candidates,
@@ -994,5 +1046,105 @@ pub(crate) fn canonical_program(program: &[Command]) -> String {
         cmd.set_doc(1);
     }
     serde_json::to_string(&normalized).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orientation_scoring_prefers_upright_when_lying_has_a_long_bridge() {
+        // AEROFLOW-style numbers: lying is shorter and has good bed contact,
+        // but a 78 mm bridge and high overhang fraction; upright has a tiny
+        // bridge but is taller.
+        let side = orientation_scores(
+            OrientationPriority::Balanced,
+            0.158,
+            78.0,
+            0.02,
+            5500.0,
+            6000.0,
+            true,
+            true,
+            76.0,
+        );
+        let upright = orientation_scores(
+            OrientationPriority::Balanced,
+            0.034,
+            4.5,
+            0.002,
+            4000.0,
+            5000.0,
+            true,
+            true,
+            145.0,
+        );
+        assert!(upright.0 < side.0, "upright {:?} should beat side {:?}", upright, side);
+        // The sub-scores are meaningful: side is faster, upright prints cleaner.
+        assert!(side.3 < upright.3, "side {:?} should be faster than {:?}", side, upright);
+        assert!(upright.1 < side.1, "upright {:?} should print cleaner than {:?}", upright, side);
+
+        let upright_print = orientation_scores(
+            OrientationPriority::Printability,
+            0.034,
+            4.5,
+            0.002,
+            4000.0,
+            5000.0,
+            true,
+            true,
+            145.0,
+        );
+        let side_print = orientation_scores(
+            OrientationPriority::Printability,
+            0.158,
+            78.0,
+            0.02,
+            5500.0,
+            6000.0,
+            true,
+            true,
+            76.0,
+        );
+        assert!(upright_print.0 < side_print.0);
+
+        let side_speed = orientation_scores(
+            OrientationPriority::Speed,
+            0.158,
+            78.0,
+            0.02,
+            5500.0,
+            6000.0,
+            true,
+            true,
+            76.0,
+        );
+        let upright_speed = orientation_scores(
+            OrientationPriority::Speed,
+            0.034,
+            4.5,
+            0.002,
+            4000.0,
+            5000.0,
+            true,
+            true,
+            145.0,
+        );
+        assert!(side_speed.0 < upright_speed.0);
+
+        // A pose that does not fit the bed is always heavily penalized.
+        let too_big = orientation_scores(
+            OrientationPriority::Printability,
+            0.0,
+            0.0,
+            0.0,
+            100.0,
+            100.0,
+            true,
+            false,
+            10.0,
+        );
+        assert!(too_big.0 > 900.0, "{too_big:?}");
+    }
 }
 

@@ -202,6 +202,7 @@ pub(crate) fn create_copy(
     doc: DocId,
     source: EntityId,
     kind: pattern::CopyKind,
+    hide_source: bool,
     name: Option<String>,
     color: Option<Rgba>,
 ) -> Result<EntityId> {
@@ -227,7 +228,7 @@ pub(crate) fn create_copy(
     };
     let id = insert_entity(
         d,
-        Shape::Copy { source, kind },
+        Shape::Copy { source, kind, hide_source },
         name,
         color.unwrap_or(source_color),
         (geometry.translation, geometry.rotation_deg, geometry.scale),

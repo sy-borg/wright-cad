@@ -112,7 +112,8 @@ pub fn drill(body: &Mesh, spec: &HoleSpec) -> Result<Mesh, Error> {
         && (spec.counterbore_depth.is_some() || spec.countersink_angle_deg.is_some())
     {
         return Err(Error::Invalid(
-            "a counterbore/countersink needs counterbore_diameter (the larger seat diameter)"
+            "a counterbore/countersink needs counterbore_diameter (cylindrical seat) or \
+             countersink_diameter (conical seat)"
                 .into(),
         ));
     }

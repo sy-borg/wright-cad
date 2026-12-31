@@ -200,7 +200,8 @@ def _sweep_path_payload(path: Any) -> dict:
 
     * a list of ``[x, y, z]`` points → a polyline;
     * ``{"points": [...], "closed": false}`` → a polyline;
-    * ``{"radius": ..., "pitch": ..., "turns": ...}`` → a helix around +Z;
+    * ``{"radius": ..., "pitch": ..., "turns": ..., "phase_deg": ...}`` → a
+      helix around +Z (phase rotates the start point around the axis);
     * ``{"polyline": {...}}`` / ``{"helix": {...}}`` → wire form, passed through.
     """
     if isinstance(path, (list, tuple)):
@@ -1438,20 +1439,23 @@ class Wright:
         rotation_deg: tuple[float | str, float | str, float | str] | None = None,
         scale: tuple[float | str, float | str, float | str] | None = None,
         compose: bool = False,
+        pivot: tuple[float | str, float | str, float | str] | None = None,
     ) -> dict[str, Any]:
         """Set or compose an entity's placement.
 
         By default this is an absolute update: each provided component
         replaces that component and omitted fields are kept, so repeated calls
         do not accumulate. Pass ``compose=True`` to apply a delta instead:
-        translation adds in world space, rotation rotates in place about the
-        entity's own origin in world axes, and scale multiplies component-wise.
-        The result includes ``before``/``after`` pose and ``world_bbox``.
+        translation adds in world space, rotation rotates in world axes, and
+        scale multiplies component-wise. ``pivot`` (world space, expressions
+        allowed) orbits the entity about that point when ``rotation_deg`` is
+        applied instead of rotating about its own origin. The result includes
+        ``before``/``after`` pose and ``world_bbox``.
         """
         return self._request(
             "transform", doc=doc, entity=entity,
             translation=translation, rotation_deg=rotation_deg, scale=scale,
-            compose=compose,
+            compose=compose, pivot=pivot,
         )
 
     def set_color(self, doc: int, entity: int, color: tuple[float, float, float, float]) -> dict[str, Any]:
@@ -2226,20 +2230,25 @@ class Wright:
         count: int | str,
         name: str | None = None,
         color: tuple[float, float, float, float] | None = None,
+        exclude_original: bool = False,
     ) -> dict[str, Any]:
         """Repeat solids along a line (`count` includes the original).
 
         Creates ``count - 1`` copies per source and returns their ids in
-        ``entities``. The copies are new solids, so a pattern of hole cutters
-        is one ``boolean("difference", ...)`` away from a perforated part.
-        ``count`` and ``spacing`` may be expressions, so a parameter can drive
-        the number of copies. A structural count change renumbers downstream
-        entities; the result reports the shift and ``set_parameter`` returns a
-        ``renumbered`` map. Sketches are display-only: extrude first.
+        ``entities``. With ``exclude_original=True`` it creates ``count``
+        visible copies and hides the source (kept for parametric replay); the
+        first copy lands at the source pose. The copies are new solids, so a
+        pattern of hole cutters is one ``boolean("difference", ...)`` away
+        from a perforated part. ``count`` and ``spacing`` may be expressions,
+        so a parameter can drive the number of copies. A structural count
+        change renumbers downstream entities; the result reports the shift and
+        ``set_parameter`` returns a ``renumbered`` map. Sketches are
+        display-only: extrude first.
         """
         return self._request(
             "linear_pattern", doc=doc, entities=list(entities), direction=direction,
-            spacing=spacing, count=count, name=name, color=color,
+            spacing=spacing, count=count, exclude_original=exclude_original,
+            name=name, color=color,
         )
 
     def circular_pattern(
@@ -2252,17 +2261,24 @@ class Wright:
         angle_deg: float | str | None = 360.0,
         name: str | None = None,
         color: tuple[float, float, float, float] | None = None,
+        phase_deg: float | str | None = None,
+        exclude_original: bool = False,
     ) -> dict[str, Any]:
         """Repeat solids around an axis (`count` includes the original).
 
         Copies are spread evenly over ``angle_deg`` (step = angle / count) and
         rotate with the pattern, so gear teeth and bolt circles keep their
-        orientation. ``count``, ``center`` and ``angle_deg`` may be
-        expressions.
+        orientation. ``phase_deg`` rotates the whole pattern about the axis
+        (the source rotates too, so phase is a true offset). With
+        ``exclude_original=True`` it creates ``count`` visible copies starting
+        at the source pose (plus ``phase_deg``) and hides the source. ``count``,
+        ``center``, ``angle_deg`` and ``phase_deg`` may be expressions.
         """
         return self._request(
             "circular_pattern", doc=doc, entities=list(entities), center=center,
-            axis=list(axis), angle_deg=angle_deg, count=count, name=name, color=color,
+            axis=list(axis), angle_deg=angle_deg, count=count,
+            phase_deg=phase_deg, exclude_original=exclude_original,
+            name=name, color=color,
         )
 
     def mirror(
@@ -2318,25 +2334,29 @@ class Wright:
         countersink_angle_deg: float | str | None = None,
         segments: int | None = None,
         face: dict[str, Any] | None = None,
+        through: bool = False,
+        countersink_diameter: float | str | None = None,
     ) -> dict[str, Any]:
         """Drill a hole into a solid in place, with an optional screw seat.
 
         ``center`` is a point on the entry surface and ``normal`` points out of
-        the material (the hole runs along ``-normal``). Omit ``depth`` for a
-        through-hole (or pass a negative value). Give ``counterbore_diameter``
-        plus ``counterbore_depth`` for a cylindrical recess, or
-        ``countersink_angle_deg`` (included angle, e.g. 90) for a conical one.
-        The entry-face reference prefers the planar face that contains
-        ``center``; pass ``face`` (a ``{entity, normal, near}`` selector from
-        ``faces``/``pick``, or the face-group entry itself) to choose
-        explicitly. An ambiguous entry face adds a ``warnings`` entry right in
-        the result (matching ``validate``'s reference check). Returns the new
-        volume, triangle count, local mesh and reference.
+        the material (the hole runs along ``-normal``). ``through=True`` (or
+        omitting ``depth`` / passing a negative value) drills through the whole
+        body. Give ``counterbore_diameter`` plus ``counterbore_depth`` for a
+        cylindrical recess, or ``countersink_diameter`` plus
+        ``countersink_angle_deg`` (included angle, e.g. 90) for a conical
+        countersink. The entry-face reference prefers the planar face that
+        contains ``center``; pass ``face`` (a ``{entity, normal, near}``
+        selector from ``faces``/``pick``, or the face-group entry itself) to
+        choose explicitly. An ambiguous entry face adds a ``warnings`` entry
+        right in the result (matching ``validate``'s reference check). Returns
+        the new volume, triangle count, local mesh and reference.
         """
         return self._request(
             "hole", doc=doc, entity=entity, center=center, normal=list(normal),
-            diameter=diameter, depth=depth,
+            diameter=diameter, depth=depth, through=through,
             counterbore_diameter=counterbore_diameter,
+            countersink_diameter=countersink_diameter,
             counterbore_depth=counterbore_depth,
             countersink_angle_deg=countersink_angle_deg, segments=segments,
             face=_hole_face_payload(face, entity) if face is not None else None,
@@ -2691,6 +2711,7 @@ class Wright:
         layer_height_mm: float | None = None,
         bed: tuple[float, float] = (220.0, 220.0),
         limit: int | None = None,
+        priority: str | None = None,
     ) -> list[dict[str, Any]]:
         """Score stable build orientations, best first, per solid.
 
@@ -2698,8 +2719,11 @@ class Wright:
         Each candidate carries an absolute ``rotation_deg`` and
         ``translation`` that replace the current pose — pass both straight to
         :meth:`transform` (without ``compose=True``) to apply it — plus
-        support/overhang area, height, footprint, contact area, bridge span
-        and a lower-is-better ``score``. Without ``entities`` hidden consumed
+        support/overhang area, height, footprint, contact area, bridge area and
+        span, separate lower-is-better ``printability_score``,
+        ``stability_score``, ``speed_score`` and the weighted ``score``.
+        ``priority`` is ``"balanced"`` (default), ``"printability"``,
+        ``"stability"`` or ``"speed"``. Without ``entities`` hidden consumed
         boolean sources are skipped.
         """
         return self._request(
@@ -2707,6 +2731,7 @@ class Wright:
             overhang_angle_deg=overhang_angle_deg,
             layer_height_mm=layer_height_mm,
             bed_width_mm=bed[0], bed_height_mm=bed[1], limit=limit,
+            priority=priority,
         )["reports"]
 
     def arrange(

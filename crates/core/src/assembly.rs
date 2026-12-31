@@ -2145,6 +2145,7 @@ mod tests {
             rotation_deg: None,
             scale: None,
             compose: false,
+        pivot: None,
         })
         .unwrap();
         match e
@@ -2977,6 +2978,7 @@ mod tests {
             rotation_deg: None,
             scale: None,
             compose: false,
+        pivot: None,
         })
         .unwrap();
         e.execute(Command::Fillet {
@@ -3057,6 +3059,7 @@ mod tests {
             rotation_deg: None,
             scale: None,
             compose: false,
+        pivot: None,
         })
         .unwrap();
 
@@ -3143,6 +3146,7 @@ mod tests {
             rotation_deg: None,
             scale: None,
             compose: false,
+        pivot: None,
         })
         .unwrap();
 

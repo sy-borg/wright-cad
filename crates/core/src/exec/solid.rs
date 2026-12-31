@@ -415,26 +415,71 @@ pub(super) fn exec(d: &mut Document, command: &Command) -> Result<CommandResult>
             normal,
             diameter,
             depth,
+            through,
             counterbore_diameter,
+            countersink_diameter,
             counterbore_depth,
             countersink_angle_deg,
             segments,
             face,
         } => {
+            let depth = depth.as_ref().map(|v| d.resolve(v)).transpose()?;
+            if *through && depth.is_some_and(|v| v > 0.0) {
+                return Err(Error::Invalid(
+                    "hole through:true cannot be combined with a positive depth (hint: omit depth \
+                     or use through:false)"
+                        .into(),
+                ));
+            }
+            let depth = if *through { None } else { depth };
+            let counterbore_diameter = counterbore_diameter
+                .as_ref()
+                .map(|v| d.resolve(v))
+                .transpose()?;
+            let countersink_diameter = countersink_diameter
+                .as_ref()
+                .map(|v| d.resolve(v))
+                .transpose()?;
+            let counterbore_depth = counterbore_depth.as_ref().map(|v| d.resolve(v)).transpose()?;
+            let countersink_angle_deg = countersink_angle_deg
+                .as_ref()
+                .map(|v| d.resolve(v))
+                .transpose()?;
+            if counterbore_diameter.is_some() && countersink_diameter.is_some() {
+                return Err(Error::Invalid(
+                    "give either counterbore_diameter (cylindrical seat) or countersink_diameter \
+                     (conical seat), not both"
+                        .into(),
+                ));
+            }
+            let (counterbore_diameter, counterbore_depth) = if let Some(dia) = countersink_diameter
+            {
+                if countersink_angle_deg.is_none() {
+                    return Err(Error::Invalid(
+                        "countersink_diameter needs countersink_angle_deg (the included angle, \
+                         e.g. 90)"
+                            .into(),
+                    ));
+                }
+                if counterbore_depth.is_some() {
+                    return Err(Error::Invalid(
+                        "countersink_diameter is a conical seat; use counterbore_diameter + \
+                         counterbore_depth for a cylindrical recess"
+                            .into(),
+                    ));
+                }
+                (Some(dia), None)
+            } else {
+                (counterbore_diameter, counterbore_depth)
+            };
             let spec = hole::HoleSpec {
                 center: d.resolve3(center)?,
                 normal: *normal,
                 diameter: d.resolve(diameter)?,
-                depth: depth.as_ref().map(|v| d.resolve(v)).transpose()?,
-                counterbore_diameter: counterbore_diameter
-                    .as_ref()
-                    .map(|v| d.resolve(v))
-                    .transpose()?,
-                counterbore_depth: counterbore_depth.as_ref().map(|v| d.resolve(v)).transpose()?,
-                countersink_angle_deg: countersink_angle_deg
-                    .as_ref()
-                    .map(|v| d.resolve(v))
-                    .transpose()?,
+                depth,
+                counterbore_diameter,
+                counterbore_depth,
+                countersink_angle_deg,
                 segments: *segments,
             };
             hole_solid(d, *doc, *entity, spec, face.as_ref())
