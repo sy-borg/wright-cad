@@ -1390,10 +1390,11 @@ Two limits worth knowing:
   startup. Selection is view state local to the viewer, so several viewers can
   watch different documents.
 - the viewer is a reference surface, not an editor: the human can orbit, zoom,
-  watch live updates, read the corner axis triad and toggle `name #id` labels.
+  watch live updates, read the corner axis triad and toggle `name #id` labels
+  (`L`), feature edges (`E`) and derived-hidden helpers (`H`, off by default).
   A click runs `pick` and the HUD shows the exact JSON selector to hand to the
-  agent (`C` copies edge-if-any, `F` face, `E` edge). Models are still changed
-  by the agent's script, never by dragging geometry.
+  agent (`C` copies edge-if-any, `F` face). Models are still changed by the
+  agent's script, never by dragging geometry.
 
 ## Exposing it to an agent: MCP
 
@@ -1497,7 +1498,8 @@ python3 -m venv .venv && .venv/bin/pip install -e ./python
 
 # Human seat: shared engine + viewer, one command
 ./target/debug/wright up
-# viewer: drag = orbit, Shift+MMB drag = pan, wheel = zoom, L = labels,
+# viewer: drag = orbit, Shift+MMB drag = pan, wheel = zoom,
+#         L = labels, E = edges, H = hidden entities,
 #         Tab = switch document, click = pick, R = refresh
 ```
 
@@ -1722,8 +1724,8 @@ persisted without changing replay or default save bytes. That builds on the
 M29 drawing deliverable: section, detail and auxiliary views with hatching,
 per-feature dimensions and hole callouts (`Ø… THRU`/`DEPTH`), tolerances and
 GD&T frames, revision tables, and multi-sheet SVG/DXF/PDF output from the
-engine's own deterministic vector writer. The suite is **473 tests** (425 core
-+ 12 protocol + 19 server + 17 viewer), covering the solver and
+engine's own deterministic vector writer. The suite is **497 tests** (443 core
++ 14 protocol + 20 server + 20 viewer), covering the solver and
 sketches, solids/booleans/edges, persistence and export, picking and
 script-as-source, display-unit conversion and persistence,
 validation and scene diffs, stable face/edge references, incremental rebuilds,

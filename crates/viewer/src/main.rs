@@ -7,11 +7,11 @@
 //! `R` forces a manual refresh.
 //!
 //! Controls: left/MMB drag = orbit, Shift+MMB drag = pan, wheel = zoom,
-//! `R` = manual refresh, `L` = toggle
-//! entity labels, `Tab`/`[`/`]` = switch document, `1`-`9` = select a
-//! document. A click casts a ray (`pick`) and shows the geometric selector
-//! in a HUD; `C`/`F`/`E` copy the edge-or-face/face/edge selector. A corner
-//! triad shows the world axes and follows the camera.
+//! `R` = manual refresh, `L` = toggle entity labels, `E` = toggle feature
+//! edges, `H` = toggle derived-hidden entities, `Tab`/`[`/`]` = switch
+//! document, `1`-`9` = select a document. A click casts a ray (`pick`) and
+//! shows the geometric selector in a HUD; `C`/`F` copy the edge-or-face/face
+//! selector. A corner triad shows the world axes and follows the camera.
 //!
 //! Document selection is view state, not document state: the viewer holds
 //! the choice locally and passes it to `get_scene`, so several viewers can
@@ -230,6 +230,8 @@ struct State {
     /// The document currently on screen (`None` when the engine is empty).
     doc: Option<DocId>,
     labels_on: bool,
+    edges_on: bool,
+    hidden_on: bool,
     pick: PickState,
 }
 
@@ -684,6 +686,8 @@ impl State {
             docs: Vec::new(),
             doc: None,
             labels_on: true,
+            edges_on: true,
+            hidden_on: false,
             pick: PickState::None,
         })
     }
@@ -721,7 +725,7 @@ impl State {
 
     /// Upload a fresh snapshot: entities first, then the reference grid.
     fn set_scene(&mut self, entities: Vec<EntitySnapshot>) {
-        let SceneData { verts, idx, inst, draws } = build_scene(&entities);
+        let SceneData { verts, idx, inst, draws } = build_scene(&entities, self.hidden_on);
         self.entities = entities;
 
         let vertex_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -761,6 +765,14 @@ impl State {
         self.scene = Some(SceneGpu { vertex_buf, index_buf, draws });
     }
 
+    /// Rebuild the GPU scene from the last fetched snapshot. Toggling hidden
+    /// entities changes which meshes are uploaded, so it needs a fresh upload;
+    /// labels and feature edges only change draw filtering and stay cheap.
+    fn rebuild_scene(&mut self) {
+        let entities = std::mem::take(&mut self.entities);
+        self.set_scene(entities);
+    }
+
     /// Record the document list and resolved selection for the HUD. The
     /// scene itself arrives separately through `set_scene`.
     fn set_documents(&mut self, docs: Vec<DocInfo>, doc: Option<DocId>) {
@@ -779,6 +791,7 @@ impl State {
             &self.camera,
             self.size,
             self.labels_on,
+            self.hidden_on,
             &self.pick,
             &self.docs,
             self.doc,
@@ -862,7 +875,7 @@ impl State {
                 }
                 // Shaded with edges: ink the feature lines after the faces.
                 pass.set_pipeline(&self.pipeline_edge);
-                for d in scene.draws.iter().filter(|d| d.edge) {
+                for d in edge_ranges(&scene.draws, self.edges_on) {
                     let end = d.base_instance + 1;
                     pass.draw(
                         d.first_index..d.first_index + d.count,
@@ -915,15 +928,17 @@ impl State {
 }
 
 /// Assemble the GPU buffers and draw ranges for a scene snapshot. Pure so the
-/// buffer layout can be unit-tested without a GPU.
-fn build_scene(entities: &[EntitySnapshot]) -> SceneData {
+/// buffer layout can be unit-tested without a GPU. Hidden entities are
+/// derived engine state (consumed boolean operands, construction sketches);
+/// they stay out of the GPU buffers unless the viewer's Hidden toggle is on.
+fn build_scene(entities: &[EntitySnapshot], show_hidden: bool) -> SceneData {
     let mut verts: Vec<f32> = Vec::new();
     let mut idx: Vec<u32> = Vec::new();
     let mut inst: Vec<f32> = Vec::new();
     let mut draws: Vec<DrawRange> = Vec::new();
 
     for e in entities {
-        if e.hidden {
+        if e.hidden && !show_hidden {
             continue;
         }
         let Some(mesh) = &e.mesh else { continue };
@@ -1025,6 +1040,11 @@ fn build_scene(entities: &[EntitySnapshot]) -> SceneData {
     }
 
     SceneData { verts, idx, inst, draws }
+}
+
+/// Feature-edge draw ranges that should be inked this frame.
+fn edge_ranges(draws: &[DrawRange], enabled: bool) -> impl Iterator<Item = &DrawRange> {
+    draws.iter().filter(move |d| enabled && d.edge)
 }
 
 fn flatten_mat(m: &Mat4) -> [f32; 16] {
@@ -1397,6 +1417,7 @@ fn build_overlay(
     camera: &OrbitCamera,
     size: (u32, u32),
     labels: bool,
+    show_hidden: bool,
     pick: &PickState,
     docs: &[DocInfo],
     doc: Option<DocId>,
@@ -1406,7 +1427,7 @@ fn build_overlay(
 
     if labels {
         for (i, entity) in entities.iter().enumerate() {
-            if entity.hidden {
+            if entity.hidden && !show_hidden {
                 continue;
             }
             let b = entity.world_bbox;
@@ -1460,11 +1481,17 @@ fn build_overlay(
     let mut lines: Vec<String> = vec![document_line(docs, doc)];
     match pick {
         PickState::None => {
-            lines.push("click a face or edge to pick  ·  L labels  ·  R reload".into());
+            lines.push(
+                "click a face or edge to pick  |  L labels  |  E edges  |  H hidden  |  R reload"
+                    .into(),
+            );
         },
         PickState::Miss => {
-            lines.push("no hit — nothing solid under the cursor".into());
-            lines.push("click a face or edge to pick  ·  L labels  ·  R reload".into());
+            lines.push("no hit - nothing solid under the cursor".into());
+            lines.push(
+                "click a face or edge to pick  |  L labels  |  E edges  |  H hidden  |  R reload"
+                    .into(),
+            );
         },
         PickState::Hit(hit) => {
             lines.push(format!(
@@ -1479,9 +1506,11 @@ fn build_overlay(
             lines.push(format!("face: {}", selector_json(&hit.face)));
             if let Some(edge) = &hit.edge {
                 lines.push(format!("edge: {}", selector_json(edge)));
-                lines.push("C copy edge  ·  F face  ·  E edge  ·  L labels  ·  Esc clear".into());
+                lines.push(
+                    "C/F copy edge/face  |  E edges  |  H hidden  |  L labels  |  Esc clear".into(),
+                );
             } else {
-                lines.push("C/F copy face  ·  L labels  ·  Esc clear".into());
+                lines.push("C/F copy face  |  E edges  |  H hidden  |  L labels  |  Esc clear".into());
             }
         },
     }
@@ -1642,6 +1671,23 @@ fn parse_scene_event(line: &str) -> Option<SceneEvent> {
 /// viewer returns `None` and keeps its explicit choice.
 fn follow_changed(selected: Option<DocId>, doc: DocId) -> Option<DocId> {
     if selected.is_none() { Some(doc) } else { None }
+}
+
+/// View-only toggles, bound to the keys named in the HUD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewToggle {
+    Labels,
+    Edges,
+    Hidden,
+}
+
+fn toggle_key(code: KeyCode) -> Option<ViewToggle> {
+    Some(match code {
+        KeyCode::KeyL => ViewToggle::Labels,
+        KeyCode::KeyE => ViewToggle::Edges,
+        KeyCode::KeyH => ViewToggle::Hidden,
+        _ => return None,
+    })
 }
 
 /// Zero-based document slot for the number keys `1`-`9`.
@@ -1918,6 +1964,29 @@ impl App {
         }
     }
 
+    /// Flip one presentation toggle. Labels and edges only change draw
+    /// filtering; hidden entities require rebuilding the uploaded scene from
+    /// the last snapshot because hidden meshes stay out of the GPU buffers
+    /// when they are off.
+    fn toggle_view(&mut self, which: ViewToggle) {
+        let Some(state) = self.state.as_mut() else { return };
+        match which {
+            ViewToggle::Labels => {
+                state.labels_on = !state.labels_on;
+                eprintln!("labels: {}", on_off(state.labels_on));
+            },
+            ViewToggle::Edges => {
+                state.edges_on = !state.edges_on;
+                eprintln!("edges: {}", on_off(state.edges_on));
+            },
+            ViewToggle::Hidden => {
+                state.hidden_on = !state.hidden_on;
+                eprintln!("hidden: {}", on_off(state.hidden_on));
+                state.rebuild_scene();
+            },
+        }
+    }
+
     /// Copy one selector to the system clipboard (wl-copy → xclip → xsel).
     /// Falls back to the terminal print above when no helper is installed.
     fn copy_selector(&mut self, which: &str) {
@@ -1937,6 +2006,10 @@ impl App {
             eprintln!("clipboard helper unavailable; {which} selector is: {text}");
         }
     }
+}
+
+fn on_off(value: bool) -> &'static str {
+    if value { "on" } else { "off" }
 }
 
 /// Best-effort system clipboard, dependency-free. Returns whether a helper
@@ -2079,24 +2152,18 @@ impl ApplicationHandler for App {
                             KeyCode::KeyR => self.reload_scene(),
                             KeyCode::Tab | KeyCode::BracketRight => self.cycle_document(1),
                             KeyCode::BracketLeft => self.cycle_document(-1),
-                            KeyCode::KeyL => {
-                                if let Some(state) = self.state.as_mut() {
-                                    state.labels_on = !state.labels_on;
-                                    eprintln!(
-                                        "labels: {}",
-                                        if state.labels_on { "on" } else { "off" }
-                                    );
-                                }
-                            },
                             KeyCode::KeyC => self.copy_selector("primary"),
                             KeyCode::KeyF => self.copy_selector("face"),
-                            KeyCode::KeyE => self.copy_selector("edge"),
                             KeyCode::Escape => {
                                 if let Some(state) = self.state.as_mut() {
                                     state.pick = PickState::None;
                                 }
                             },
-                            _ => {},
+                            _ => {
+                                if let Some(which) = toggle_key(code) {
+                                    self.toggle_view(which);
+                                }
+                            },
                         }
                     },
                     _ => {},
@@ -2202,7 +2269,7 @@ mod tests {
 
     #[test]
     fn grid_draw_starts_after_entity_vertices() {
-        let data = build_scene(&[one_triangle()]);
+        let data = build_scene(&[one_triangle()], false);
         let grid = data
             .draws
             .iter()
@@ -2240,7 +2307,7 @@ mod tests {
     fn a_box_snapshot_draws_twelve_feature_edges_before_the_grid() {
         let mut cube = box_snapshot(1, "cube");
         cube.mesh = Some(cube_mesh());
-        let data = build_scene(&[cube]);
+        let data = build_scene(&[cube], false);
         let edge = data.draws.iter().find(|d| d.edge).expect("edge draw");
         let grid = data
             .draws
@@ -2256,7 +2323,7 @@ mod tests {
 
     #[test]
     fn gizmo_axes_are_overlay_lines_after_the_grid() {
-        let data = build_scene(&[one_triangle()]);
+        let data = build_scene(&[one_triangle()], false);
         let grid = data
             .draws
             .iter()
@@ -2357,14 +2424,52 @@ mod tests {
     }
 
     #[test]
+    fn hidden_entities_are_skipped_by_default_and_drawn_when_toggled() {
+        let mut hidden = box_snapshot(2, "operand");
+        hidden.hidden = true;
+        hidden.mesh = Some(cube_mesh());
+        let entities = [one_triangle(), hidden];
+        let tri_draws =
+            |data: &SceneData| data.draws.iter().filter(|d| !d.line && !d.overlay).count();
+        let without = build_scene(&entities, false);
+        let with = build_scene(&entities, true);
+        assert_eq!(tri_draws(&without), 1, "hidden entity is skipped by default");
+        assert_eq!(tri_draws(&with), 2, "Hidden toggle uploads the hidden mesh");
+        assert_eq!(edge_ranges(&without.draws, true).count(), 0);
+        assert_eq!(edge_ranges(&with.draws, true).count(), 1);
+
+        let cam = OrbitCamera::new();
+        let docs = [doc_info(2, "bracket")];
+        let labels_without =
+            build_overlay(&entities, &cam, (800, 600), true, false, &PickState::None, &docs, Some(2));
+        let labels_with =
+            build_overlay(&entities, &cam, (800, 600), true, true, &PickState::None, &docs, Some(2));
+        assert!(
+            labels_with.idx.len() > labels_without.idx.len(),
+            "showing hidden entities adds their labels too"
+        );
+    }
+
+    #[test]
+    fn feature_edges_can_be_hidden_without_rebuilding_the_scene() {
+        let mut cube = box_snapshot(1, "cube");
+        cube.mesh = Some(cube_mesh());
+        let data = build_scene(&[cube], false);
+        assert_eq!(edge_ranges(&data.draws, true).count(), 1);
+        assert_eq!(edge_ranges(&data.draws, false).count(), 0);
+        // Faces and grid stay in the scene when edges are toggled off.
+        assert!(data.draws.iter().any(|d| !d.line && !d.overlay));
+    }
+
+    #[test]
     fn labels_are_toggleable_and_include_the_entity_id() {
         let cam = OrbitCamera::new();
         let size = (800, 600);
         let entities = [box_snapshot(2, "boss")];
         let docs =
             [DocInfo { doc: 2, name: "bracket".into(), entity_count: 1, units: LengthUnit::Millimeter }];
-        let on = build_overlay(&entities, &cam, size, true, &PickState::None, &docs, Some(2));
-        let off = build_overlay(&entities, &cam, size, false, &PickState::None, &docs, Some(2));
+        let on = build_overlay(&entities, &cam, size, true, false, &PickState::None, &docs, Some(2));
+        let off = build_overlay(&entities, &cam, size, false, false, &PickState::None, &docs, Some(2));
         assert!(!on.is_empty());
         // Labels draw a dot plus 8 glyphs ("boss #2" = 7 chars, actually
         // seven), so hiding them must shrink the batch. The HUD hint stays.
@@ -2504,6 +2609,14 @@ mod tests {
         assert!(single.contains("doc 1/1"), "{single}");
         assert!(!single.contains("Tab"), "{single}");
         assert!(document_line(&[], None).contains("no open documents"));
+    }
+
+    #[test]
+    fn view_toggle_keys_match_the_hud() {
+        assert_eq!(toggle_key(KeyCode::KeyL), Some(ViewToggle::Labels));
+        assert_eq!(toggle_key(KeyCode::KeyE), Some(ViewToggle::Edges));
+        assert_eq!(toggle_key(KeyCode::KeyH), Some(ViewToggle::Hidden));
+        assert_eq!(toggle_key(KeyCode::KeyR), None);
     }
 
     #[test]
