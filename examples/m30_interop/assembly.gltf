@@ -1,0 +1,294 @@
+{
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 24,
+      "max": [
+        10.0,
+        3.0,
+        5.0
+      ],
+      "min": [
+        -10.0,
+        -3.0,
+        -5.0
+      ],
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 24,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5125,
+      "count": 36,
+      "type": "SCALAR"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5126,
+      "count": 24,
+      "max": [
+        10.0,
+        3.0,
+        5.0
+      ],
+      "min": [
+        -10.0,
+        -3.0,
+        -5.0
+      ],
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 4,
+      "componentType": 5126,
+      "count": 24,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 5,
+      "componentType": 5125,
+      "count": 36,
+      "type": "SCALAR"
+    }
+  ],
+  "asset": {
+    "extras": {
+      "source_up_axis": "Z",
+      "title": "m30 assembly",
+      "units": "mm",
+      "up_axis": "Y"
+    },
+    "generator": "wright",
+    "version": "2.0"
+  },
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 288,
+      "byteOffset": 0,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteLength": 288,
+      "byteOffset": 288,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteLength": 144,
+      "byteOffset": 576,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 288,
+      "byteOffset": 720,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteLength": 288,
+      "byteOffset": 1008,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteLength": 144,
+      "byteOffset": 1296,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 1440,
+      "uri": "data:application/octet-stream;base64,AAAgQQAAQMAAAKBAAAAgQQAAQMAAAKDAAAAgQQAAQEAAAKDAAAAgQQAAQEAAAKBAAAAgwQAAQEAAAKBAAAAgwQAAQEAAAKDAAAAgwQAAQMAAAKDAAAAgwQAAQMAAAKBAAAAgwQAAQMAAAKDAAAAgwQAAQEAAAKDAAAAgQQAAQEAAAKDAAAAgQQAAQMAAAKDAAAAgwQAAQEAAAKBAAAAgwQAAQMAAAKBAAAAgQQAAQMAAAKBAAAAgQQAAQEAAAKBAAAAgwQAAQEAAAKBAAAAgQQAAQEAAAKBAAAAgQQAAQEAAAKDAAAAgwQAAQEAAAKDAAAAgwQAAQMAAAKDAAAAgQQAAQMAAAKDAAAAgQQAAQMAAAKBAAAAgwQAAQMAAAKBAAACAPwAAAAAAAACAAACAPwAAAAAAAACAAACAPwAAAAAAAACAAACAPwAAAAAAAACAAACAvwAAAAAAAACAAACAvwAAAAAAAACAAACAvwAAAAAAAACAAACAvwAAAAAAAACAAAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAACAAAAAAAAAgD8AAACAAAAAAAAAgD8AAACAAAAAAAAAgD8AAACAAAAAAAAAgL8AAACAAAAAAAAAgL8AAACAAAAAAAAAgL8AAACAAAAAAAAAgL8AAACAAAAAAAEAAAACAAAAAAAAAAIAAAADAAAABAAAAAUAAAAGAAAABAAAAAYAAAAHAAAACAAAAAkAAAAKAAAACAAAAAoAAAALAAAADAAAAA0AAAAOAAAADAAAAA4AAAAPAAAAEAAAABEAAAASAAAAEAAAABIAAAATAAAAFAAAABUAAAAWAAAAFAAAABYAAAAXAAAAAAAgQQAAQMAAAKBAAAAgQQAAQMAAAKDAAAAgQQAAQEAAAKDAAAAgQQAAQEAAAKBAAAAgwQAAQEAAAKBAAAAgwQAAQEAAAKDAAAAgwQAAQMAAAKDAAAAgwQAAQMAAAKBAAAAgwQAAQMAAAKDAAAAgwQAAQEAAAKDAAAAgQQAAQEAAAKDAAAAgQQAAQMAAAKDAAAAgwQAAQEAAAKBAAAAgwQAAQMAAAKBAAAAgQQAAQMAAAKBAAAAgQQAAQEAAAKBAAAAgwQAAQEAAAKBAAAAgQQAAQEAAAKBAAAAgQQAAQEAAAKDAAAAgwQAAQEAAAKDAAAAgwQAAQMAAAKDAAAAgQQAAQMAAAKDAAAAgQQAAQMAAAKBAAAAgwQAAQMAAAKBAAACAPwAAAAAAAACAAACAPwAAAAAAAACAAACAPwAAAAAAAACAAACAPwAAAAAAAACAAACAvwAAAAAAAACAAACAvwAAAAAAAACAAACAvwAAAAAAAACAAACAvwAAAAAAAACAAAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAACAAAAAAAAAgD8AAACAAAAAAAAAgD8AAACAAAAAAAAAgD8AAACAAAAAAAAAgL8AAACAAAAAAAAAgL8AAACAAAAAAAAAgL8AAACAAAAAAAAAgL8AAACAAAAAAAEAAAACAAAAAAAAAAIAAAADAAAABAAAAAUAAAAGAAAABAAAAAYAAAAHAAAACAAAAAkAAAAKAAAACAAAAAoAAAALAAAADAAAAA0AAAAOAAAADAAAAA4AAAAPAAAAEAAAABEAAAASAAAAEAAAABIAAAATAAAAFAAAABUAAAAWAAAAFAAAABYAAAAXAAAA"
+    }
+  ],
+  "materials": [
+    {
+      "extras": {
+        "cost_per_kg": 24.0,
+        "density_g_cm3": 1.27,
+        "wright_material": "petg"
+      },
+      "name": "petg",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.2,
+          0.4,
+          0.6,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.8
+      }
+    },
+    {
+      "extras": {
+        "cost_per_kg": 24.0,
+        "density_g_cm3": 1.27,
+        "wright_material": "petg"
+      },
+      "name": "petg",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.8,
+          0.35,
+          0.15,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.8
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "name": "left.body",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 1,
+            "POSITION": 0
+          },
+          "indices": 2,
+          "material": 0,
+          "mode": 4
+        }
+      ]
+    },
+    {
+      "name": "right.body",
+      "primitives": [
+        {
+          "attributes": {
+            "NORMAL": 4,
+            "POSITION": 3
+          },
+          "indices": 5,
+          "material": 1,
+          "mode": 4
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "children": [
+        1
+      ],
+      "extras": {
+        "instance": 1,
+        "part": "link"
+      },
+      "matrix": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "name": "left"
+    },
+    {
+      "matrix": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mesh": 0,
+      "name": "left.body"
+    },
+    {
+      "children": [
+        3
+      ],
+      "extras": {
+        "instance": 2,
+        "part": "link"
+      },
+      "matrix": [
+        0.9396926164627075,
+        0.0,
+        -0.3420201539993286,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.3420201539993286,
+        0.0,
+        0.9396926164627075,
+        0.0,
+        30.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "name": "right"
+    },
+    {
+      "matrix": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mesh": 1,
+      "name": "right.body"
+    }
+  ],
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "m30 assembly",
+      "nodes": [
+        0,
+        2
+      ]
+    }
+  ]
+}

@@ -68,8 +68,9 @@ verify -> validate to prove watertightness/printability and diff_scene to see
 exactly what a knob changed -> suggest_orientation/arrange to put a part on the
 bed -> wright_render to SEE the result (boolean operands are kept for replay but
 auto-hidden from render/validate/measure/exports) -> export_stl/
-export_3mf for slicing, export_step for a faceted STEP B-rep in other CAD, and
-export_dxf/export_svg for 2D sketch drawings.
+export_3mf for slicing, export_step for a faceted STEP B-rep with assembly
+structure and colors, export_gltf/export_glb/export_obj/export_ply for other
+3D tools, and export_dxf/export_svg for 2D sketch drawings.
 Sketches are
 2D constraint-solved drawings placed in 3D by the entity transform: add_sketch ->
 add_sketch_line/add_sketch_circle/add_sketch_arc/add_sketch_spline ->
@@ -631,11 +632,12 @@ export_stl{doc,path,entities?,config?} (binary STL, world space; a slicer-ready
   sent locally and relative to workspace_root in a hosted workspace — a
   relative path such as "exports/part.stl" lands inside the project; not part
   of the program, changes no state; sketches display-only and skipped),
-export_3mf{doc,path,entities?,config?} (3MF package, world space; one
-  named object per solid with its display color, millimeter unit; without
-  entities hidden consumed boolean sources are skipped; same path
-  rules as export_stl; prefer it over STL when the build has several parts or
-  colors; session command),
+export_3mf{doc,path,entities?,config?} (3MF package, world space; named
+  objects with display colors and print-material names, millimeter unit;
+  assembly instances become component objects + transformed build items with
+  shared member meshes; without entities hidden consumed boolean sources are
+  skipped; same path rules as export_stl; prefer it over STL when the build
+  has several parts, colors or assemblies; session command),
 export_dxf{doc,path,entities?,curves?: "elements"|"profiles"|"both"} (2D ASCII
   DXF R12; sketch-local (u,v) millimeters, NOT world XYZ. entities defaults to
   every visible sketch (hidden construction sketches are skipped); naming an
@@ -649,11 +651,26 @@ export_svg{doc,path,entities?,curves?} (same selection and coordinates as
 export_step{doc,path,entities?,config?} (STEP ISO 10303-21 AP214, world space: an
   explicit FACETED B-rep, one planar FACE_SURFACE per triangle with welded
   shared points. Closed edge-manifold pieces become FACETED_BREP solids; open
-  or non-manifold pieces become SHELL_BASED_SURFACE_MODEL surfaces. Returns
-  entities/solids/surfaces/faces/bytes. Analytic cylinders/cones are NOT
-  reconstructed, and STEP import is not supported — use STL/OBJ/3MF for
-  incoming meshes; without entities hidden consumed boolean sources are
-  skipped; config renders a named variant; session command),
+  or non-manifold pieces become SHELL_BASED_SURFACE_MODEL surfaces. Assembly
+  instances write a shared PRODUCT per part plus NEXT_ASSEMBLY_USAGE_OCCURRENCE
+  placements, and colors use COLOUR_RGB / STYLED_ITEM styling. Returns
+  entities/solids/surfaces/faces/products/instances/colors/bytes. Analytic
+  cylinders/cones are NOT reconstructed, and STEP import is not supported —
+  use STL/OBJ/3MF for incoming meshes; without entities hidden consumed
+  boolean sources are skipped; config renders a named variant; session
+  command),
+export_gltf{doc,path,entities?,config?} (glTF 2.0 JSON, Y-up right-handed
+  assets converted from canonical Z-up, embedded base64 buffer; nodes keep
+  names, assembly instance hierarchy, colors and print materials; a .glb path
+  writes binary GLB instead; session command),
+export_glb{doc,path,entities?,config?} (binary glTF 2.0 .glb container; same
+  Y-up scene graph and materials as export_gltf; session command),
+export_obj{doc,path,entities?,config?} (Wavefront OBJ, Y-up right-handed,
+  one named `o` per solid with v//vn faces and a companion .mtl library;
+  STL/3MF/STEP stay canonical Z-up; session command),
+export_ply{doc,path,entities?,config?} (ASCII Stanford PLY, Y-up
+  right-handed, with normals, per-vertex RGBA color and triangle faces;
+  session command),
 render_offscreen{doc,width?,height?,eye?,target?,up?,fov_deg?,ortho?,background?,path?,include_hidden?,entities?,poses?}
   (headless PNG; prefer the wright_render tool, which returns the image inline.
   Hidden consumed boolean sources and construction sketches are skipped unless

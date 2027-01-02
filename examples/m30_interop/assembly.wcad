@@ -1,0 +1,102 @@
+{
+  "format": "wright-document",
+  "version": 13,
+  "protocol": 1,
+  "name": "m30 assembly",
+  "parameters": {},
+  "program": [
+    {
+      "method": "add_part",
+      "doc": 1,
+      "name": "link",
+      "part": {
+        "format": "wright-document",
+        "version": 13,
+        "protocol": 1,
+        "name": "link part",
+        "parameters": {},
+        "program": [
+          {
+            "method": "add_box",
+            "doc": 1,
+            "name": "body",
+            "center": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "size": [
+              20.0,
+              10.0,
+              6.0
+            ],
+            "color": [
+              0.2,
+              0.4,
+              0.6,
+              1.0
+            ]
+          },
+          {
+            "method": "set_material",
+            "doc": 1,
+            "entity": 1,
+            "material": "petg",
+            "density_g_cm3": null,
+            "cost_per_kg": null
+          }
+        ]
+      }
+    },
+    {
+      "method": "add_instance",
+      "doc": 1,
+      "part": "link",
+      "name": "left",
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation_deg": null,
+      "scale": null,
+      "parameters": null,
+      "color": [
+        0.2,
+        0.4,
+        0.6,
+        1.0
+      ],
+      "material": null
+    },
+    {
+      "method": "add_instance",
+      "doc": 1,
+      "part": "link",
+      "name": "right",
+      "translation": [
+        30.0,
+        0.0,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        20.0
+      ],
+      "scale": null,
+      "parameters": null,
+      "color": [
+        0.8,
+        0.35,
+        0.15,
+        1.0
+      ],
+      "material": null
+    }
+  ],
+  "source": {
+    "language": "python",
+    "text": "\"\"\"M30 interoperability breadth: one assembly, many downstream formats.\n\nBuilds a small two-instance assembly with a named print material and colors,\nthen writes glTF, GLB, OBJ (+ MTL), PLY, 3MF and STEP. The mesh viewer formats\n(glTF/GLB, OBJ, PLY) are rotated to Y-up; 3MF and STEP stay canonical Z-up. The\n3MF file is imported back to prove its world geometry round-trips.\n\nUsage: .venv/bin/python examples/m30_interop.py\n\"\"\"\nimport sys\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).resolve().parents[1] / \"python\"))\n\nfrom wright import Wright  # noqa: E402\n\n\ndef main() -> None:\n    out = Path(\"examples/m30_interop\")\n    out.mkdir(parents=True, exist_ok=True)\n\n    with Wright.spawn() as cad:\n        part_doc = cad.create_document(\"link part\")[\"doc\"]\n        box = cad.add_box(\n            part_doc,\n            name=\"body\",\n            center=(0, 0, 0),\n            size=(20, 10, 6),\n            color=(0.2, 0.4, 0.6, 1.0),\n        )[\"entity\"]\n        cad.set_material(part_doc, box, \"petg\")\n\n        assembly = cad.create_document(\"m30 assembly\")[\"doc\"]\n        cad.import_part(assembly, from_doc=part_doc, name=\"link\")\n        cad.add_instance(\n            assembly, \"link\", \"left\", translation=(0, 0, 0), color=(0.2, 0.4, 0.6, 1.0)\n        )\n        cad.add_instance(\n            assembly,\n            \"link\",\n            \"right\",\n            translation=(30, 0, 0),\n            rotation_deg=(0, 0, 20),\n            color=(0.8, 0.35, 0.15, 1.0),\n        )\n\n        gltf = cad.export_gltf(assembly, str(out / \"assembly.gltf\"))\n        print(\n            f\"glTF: {gltf['nodes']} nodes, {gltf['meshes']} meshes, \"\n            f\"{gltf['materials']} materials, {gltf['tris']} triangles\"\n        )\n        glb = cad.export_glb(assembly, str(out / \"assembly.glb\"))\n        print(f\"GLB: {glb['bytes']} bytes, {glb['tris']} triangles\")\n        obj = cad.export_obj(assembly, str(out / \"assembly.obj\"))\n        print(\n            f\"OBJ: {obj['vertices']} vertices, {obj['tris']} faces, \"\n            f\"materials -> {Path(obj['materials_path']).name}\"\n        )\n        ply = cad.export_ply(assembly, str(out / \"assembly.ply\"))\n        print(f\"PLY: {ply['vertices']} vertices, {ply['tris']} faces\")\n        mf = cad.export_3mf(assembly, str(out / \"assembly.3mf\"))\n        print(\n            f\"3MF: {mf['objects']} build items, {mf['instances']} instances, \"\n            f\"{mf['materials']} material/color bases\"\n        )\n        step = cad.export_step(assembly, str(out / \"assembly.step\"))\n        print(\n            f\"STEP: {step['products']} products, {step['instances']} occurrences, \"\n            f\"{step['colors']} colors, {step['faces']} faceted faces\"\n        )\n        print(\"axes: STL/3MF/STEP Z-up; glTF/GLB, OBJ and PLY Y-up\")\n\n        # Round-trip the instance-bearing 3MF through import_mesh.\n        check = cad.create_document(\"roundtrip\")[\"doc\"]\n        imported = cad.import_mesh(\n            check, str(out / \"assembly.3mf\"), name=\"assembly\"\n        )\n        bbox = cad.get_scene(check, meshes=False)[\"entities\"][0][\"world_bbox\"]\n        print(\n            f\"3MF re-import: {imported['triangles']} triangles, \"\n            f\"x {bbox['min'][0]:.1f}..{bbox['max'][0]:.1f} mm\"\n        )\n\n        source = Path(__file__).read_text()\n        cad.save_document(\n            assembly,\n            str(out / \"assembly.wcad\"),\n            source={\"language\": \"python\", \"text\": source},\n        )\n        print(f\"saved {out / 'assembly.wcad'}\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
+  }
+}

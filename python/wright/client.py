@@ -3074,10 +3074,11 @@ class Wright:
         entities: list[int] | None = None,
         config: str | None = None,
     ) -> dict[str, Any]:
-        """Write a 3MF package (world space, multi-object with names and
-        per-object colors) — a session command. Without ``entities`` hidden
-        consumed boolean sources are skipped. ``config`` exports one variant
-        without changing the active one."""
+        """Write a 3MF package (world space, multi-object with names,
+        per-object colors/material names and assembly instance components) — a
+        session command. Without ``entities`` hidden consumed boolean sources
+        are skipped. ``config`` exports one variant without changing the active
+        one."""
         return self._request(
             "export_3mf", doc=doc, path=path, entities=entities, config=config
         )
@@ -3133,12 +3134,90 @@ class Wright:
         and each closed edge-manifold piece becomes a ``FACETED_BREP``.
         Open or non-manifold pieces become ``SHELL_BASED_SURFACE_MODEL``
         surfaces; the result counts ``solids``, ``surfaces`` and ``faces``.
-        Geometry is world space, like :meth:`export_stl`; colors are not
-        written. Without ``entities`` hidden consumed boolean sources are
-        skipped.
+        Assembly instances become one shared ``PRODUCT`` per part with
+        ``NEXT_ASSEMBLY_USAGE_OCCURRENCE`` placements, and display colors are
+        written as ``COLOUR_RGB`` / ``STYLED_ITEM``. Without ``entities``
+        hidden consumed boolean sources are skipped.
         """
         return self._request(
             "export_step", doc=doc, path=path, entities=entities, config=config
+        )
+
+    def export_gltf(
+        self,
+        doc: int,
+        path: str,
+        entities: list[int] | None = None,
+        config: str | None = None,
+        binary: bool | None = None,
+        format: str | None = None,
+    ) -> dict[str, Any]:
+        """Write a glTF 2.0 asset (``.gltf`` JSON with an embedded base64
+        buffer, or binary ``.glb``) — a session command.
+
+        Y-up right-handed assets converted from wright's canonical Z-up frame.
+        Keeps node names, assembly instance hierarchy (an instance node with
+        member children), colors and print-material names. A ``.glb`` path (or
+        ``binary=True`` / ``format="glb"``) writes the binary container; use
+        :meth:`export_glb` for an explicit GLB call. Without ``entities``
+        hidden consumed boolean sources are skipped.
+        """
+        if binary is True or (format or "").lower() == "glb":
+            return self.export_glb(doc, path, entities=entities, config=config)
+        return self._request(
+            "export_gltf", doc=doc, path=path, entities=entities, config=config
+        )
+
+    def export_glb(
+        self,
+        doc: int,
+        path: str,
+        entities: list[int] | None = None,
+        config: str | None = None,
+    ) -> dict[str, Any]:
+        """Write a binary glTF 2.0 (``.glb``) container — a session command.
+
+        Same Y-up scene graph, materials and instance hierarchy as
+        :meth:`export_gltf`, with JSON and BIN chunks in one file.
+        """
+        return self._request(
+            "export_glb", doc=doc, path=path, entities=entities, config=config
+        )
+
+    def export_obj(
+        self,
+        doc: int,
+        path: str,
+        entities: list[int] | None = None,
+        config: str | None = None,
+    ) -> dict[str, Any]:
+        """Write a Y-up Wavefront OBJ of solids — a session command.
+
+        Canonical Z-up world geometry is rotated to right-handed Y-up for DCC
+        viewers. Writes one named ``o`` object per solid with ``v//vn`` faces and a
+        companion ``.mtl`` material library beside the file (``usemtl`` names
+        carry the display color or print material). Without ``entities``
+        hidden consumed boolean sources are skipped.
+        """
+        return self._request(
+            "export_obj", doc=doc, path=path, entities=entities, config=config
+        )
+
+    def export_ply(
+        self,
+        doc: int,
+        path: str,
+        entities: list[int] | None = None,
+        config: str | None = None,
+    ) -> dict[str, Any]:
+        """Write a Y-up ASCII Stanford PLY of solids — a session command.
+
+        Canonical Z-up world geometry is rotated to right-handed Y-up. Carries
+        positions, normals, per-vertex RGBA color and triangle faces; object
+        names are kept as ``comment object`` lines.
+        Without ``entities`` hidden consumed boolean sources are skipped."""
+        return self._request(
+            "export_ply", doc=doc, path=path, entities=entities, config=config
         )
 
     @staticmethod

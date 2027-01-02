@@ -89,6 +89,317 @@ pub fn write_3mf_in(
     Ok((resolved, parts.len(), tris, bytes.len()))
 }
 
+/// Counts for a scene-aware 3MF export (M30).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SceneExport {
+    /// Build items (one per loose solid, one per placed instance).
+    pub objects: usize,
+    /// Placed assembly instances written as component objects + build items.
+    pub instances: usize,
+    /// Distinct material/color bases in the package.
+    pub materials: usize,
+    /// Triangles in the resolved build (instances expand).
+    pub tris: usize,
+}
+
+/// Serialize an [`ExportScene`] into a 3MF package that preserves instance
+/// structure: each part member mesh becomes a resource object, each placed
+/// assembly instance becomes a components object named after the instance,
+/// and the build item carries the instance placement transform. Loose solids
+/// stay world-baked named mesh objects. Colors and print-material names ride
+/// on the shared `basematerials` group.
+pub fn threemf_scene_bytes(scene: &crate::interchange::ExportScene<'_>, title: &str)
+    -> (Vec<u8>, SceneExport)
+{
+    let (model, stats) = scene_model_xml(scene, title);
+    let content_types = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n",
+        "  <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n",
+        "  <Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/>\n",
+        "</Types>\n",
+    );
+    let rels = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n",
+        "  <Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" ",
+        "Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>\n",
+        "</Relationships>\n",
+    );
+    let bytes = zip(&[
+        ("[Content_Types].xml", content_types.as_bytes()),
+        ("_rels/.rels", rels.as_bytes()),
+        ("3D/3dmodel.model", model.as_bytes()),
+    ]);
+    (bytes, stats)
+}
+
+pub fn write_scene_3mf_in(
+    workspace: &crate::Workspace,
+    path: &str,
+    scene: &crate::interchange::ExportScene<'_>,
+    title: &str,
+) -> Result<(String, SceneExport, usize), Error> {
+    let (bytes, stats) = threemf_scene_bytes(scene, title);
+    let len = bytes.len();
+    let resolved = workspace.write_bytes(path, &bytes)?;
+    Ok((resolved, stats, len))
+}
+
+fn scene_model_xml(scene: &crate::interchange::ExportScene<'_>, title: &str) -> (String, SceneExport) {
+    use std::collections::BTreeMap;
+    use crate::interchange::{mesh_appearance_key, rgba_bytes, ExportGroup};
+
+    // One basematerial per distinct (color, print material) pair. Print
+    // material names label the base entry so slicers/CAD tools can read them.
+    struct BaseDef {
+        name: String,
+        color: [u8; 4],
+    }
+    let mut base_defs: Vec<BaseDef> = Vec::new();
+    let mut base_by_key: BTreeMap<String, usize> = BTreeMap::new();
+    let mut base_names: BTreeMap<String, usize> = BTreeMap::new();
+    let mut base_for = |color: wright_protocol::Rgba,
+                        material: Option<&wright_protocol::MaterialSpec>|
+     -> usize {
+        let bytes = rgba_bytes(color);
+        let mut key = format!("{:02x}{:02x}{:02x}{:02x}", bytes[0], bytes[1], bytes[2], bytes[3]);
+        if let Some(m) = material {
+            key.push('|');
+            key.push_str(&m.name);
+            key.push('|');
+            key.push_str(&m.density_g_cm3.to_bits().to_string());
+            key.push('|');
+            key.push_str(&m.cost_per_kg.to_bits().to_string());
+        }
+        if let Some(&i) = base_by_key.get(&key) {
+            return i;
+        }
+        let raw_base = match material {
+            Some(m) => {
+                let mut name = String::new();
+                for ch in m.name.chars() {
+                    if ch.is_whitespace() || ch == '\n' || ch == '\r' {
+                        name.push('_');
+                    } else if !ch.is_control() {
+                        name.push(ch);
+                    }
+                }
+                if name.is_empty() { "material".into() } else { name }
+            },
+            None => format!("Color {}", base_defs.len() + 1),
+        };
+        let count = base_names.entry(raw_base.clone()).or_insert(0);
+        *count += 1;
+        let name = if *count == 1 { raw_base } else { format!("{raw_base}_{}", *count) };
+        let idx = base_defs.len();
+        base_defs.push(BaseDef { name, color: bytes });
+        base_by_key.insert(key, idx);
+        idx
+    };
+    for node in scene.nodes() {
+        base_for(node.color, node.material);
+    }
+
+    let mut resources = String::new();
+    resources.push_str("    <basematerials id=\"1\">\n");
+    for base in &base_defs {
+        resources.push_str("      <base name=\"");
+        push_escaped(&mut resources, &base.name);
+        writeln!(
+            resources,
+            "\" displaycolor=\"#{:02X}{:02X}{:02X}{:02X}\"/>",
+            base.color[0], base.color[1], base.color[2], base.color[3]
+        )
+        .unwrap();
+    }
+    resources.push_str("    </basematerials>\n");
+
+    let mut next_id = 2u32;
+    let mut build_items: Vec<(u32, Option<String>)> = Vec::new();
+    let mut shared_meshes: BTreeMap<String, u32> = BTreeMap::new();
+    let mut instances = 0usize;
+    let mut tris = 0usize;
+
+    let write_mesh_object = |resources: &mut String,
+                                 id: u32,
+                                 name: &str,
+                                 mesh: &wright_protocol::Mesh,
+                                 transform: &wright_protocol::Mat4,
+                                 base: usize|
+     -> usize {
+        let (positions, triangles) = welded_world(mesh, transform);
+        let pid = 1;
+        let pindex = base;
+        write!(
+            resources,
+            "    <object id=\"{id}\" type=\"model\" name=\""
+        )
+        .unwrap();
+        push_escaped(resources, name);
+        writeln!(resources, "\" pid=\"{pid}\" pindex=\"{pindex}\">").unwrap();
+        resources.push_str("      <mesh>\n        <vertices>\n");
+        for w in &positions {
+            resources.push_str("          <vertex x=\"");
+            push_num(resources, w[0]);
+            resources.push_str("\" y=\"");
+            push_num(resources, w[1]);
+            resources.push_str("\" z=\"");
+            push_num(resources, w[2]);
+            resources.push_str("\"/>\n");
+        }
+        resources.push_str("        </vertices>\n        <triangles>\n");
+        for tri in triangles.chunks_exact(3) {
+            writeln!(
+                resources,
+                "          <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\" pid=\"1\" p1=\"{}\"/>",
+                tri[0], tri[1], tri[2], base
+            )
+            .unwrap();
+        }
+        resources.push_str("        </triangles>\n      </mesh>\n    </object>\n");
+        triangles.len() / 3
+    };
+
+    let identity = crate::mat4::identity();
+    for group in &scene.groups {
+        match group {
+            ExportGroup::Loose(node) => {
+                let base = base_by_key[&{
+                    let bytes = rgba_bytes(node.color);
+                    let mut key =
+                        format!("{:02x}{:02x}{:02x}{:02x}", bytes[0], bytes[1], bytes[2], bytes[3]);
+                    if let Some(m) = node.material {
+                        key.push('|');
+                        key.push_str(&m.name);
+                        key.push('|');
+                        key.push_str(&m.density_g_cm3.to_bits().to_string());
+                        key.push('|');
+                        key.push_str(&m.cost_per_kg.to_bits().to_string());
+                    }
+                    key
+                }];
+                let id = next_id;
+                next_id += 1;
+                write_mesh_object(&mut resources, id, node.name, node.mesh, &node.world, base);
+                // The triangles of a loose object are counted below from the
+                // source mesh (the writer closure returns the same count).
+                tris += node.mesh.indices.len() / 3;
+                build_items.push((id, None));
+            },
+            ExportGroup::Instance(inst) => {
+                let mut components = String::new();
+                for member in &inst.members {
+                    let bytes = rgba_bytes(member.color);
+                    let mut mkey =
+                        format!("{:02x}{:02x}{:02x}{:02x}", bytes[0], bytes[1], bytes[2], bytes[3]);
+                    if let Some(m) = member.material {
+                        mkey.push('|');
+                        mkey.push_str(&m.name);
+                        mkey.push('|');
+                        mkey.push_str(&m.density_g_cm3.to_bits().to_string());
+                        mkey.push('|');
+                        mkey.push_str(&m.cost_per_kg.to_bits().to_string());
+                    }
+                    let key = format!(
+                        "{}|{}",
+                        mesh_appearance_key(member.mesh, member.color, member.material),
+                        mkey
+                    );
+                    let mesh_id = match shared_meshes.get(&key) {
+                        Some(&id) => id,
+                        None => {
+                            let id = next_id;
+                            next_id += 1;
+                            let base = base_by_key[&mkey];
+                            write_mesh_object(
+                                &mut resources,
+                                id,
+                                member.name,
+                                member.mesh,
+                                &identity,
+                                base,
+                            );
+                            shared_meshes.insert(key, id);
+                            id
+                        },
+                    };
+                    write!(
+                        components,
+                        "        <component objectid=\"{mesh_id}\" transform=\"{}\"/>\n",
+                        transform_string(&member.local)
+                    )
+                    .unwrap();
+                    tris += member.mesh.indices.len() / 3;
+                }
+                let inst_id = next_id;
+                next_id += 1;
+                write!(resources, "    <object id=\"{inst_id}\" type=\"model\" name=\"")
+                    .unwrap();
+                push_escaped(&mut resources, inst.name);
+                resources.push_str("\">\n      <components>\n");
+                resources.push_str(&components);
+                resources.push_str("      </components>\n    </object>\n");
+                let transform = transform_string(&inst.placement);
+                build_items.push((inst_id, Some(transform)));
+                instances += 1;
+            },
+        }
+    }
+
+    let mut xml = String::new();
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str(
+        "<model unit=\"millimeter\" xml:lang=\"en-US\" \
+         xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n",
+    );
+    xml.push_str("  <metadata name=\"Application\">wright</metadata>\n");
+    xml.push_str("  <metadata name=\"Title\">");
+    push_escaped(&mut xml, title);
+    xml.push_str("</metadata>\n");
+    xml.push_str("  <resources>\n");
+    xml.push_str(&resources);
+    xml.push_str("  </resources>\n  <build>\n");
+    for (id, transform) in &build_items {
+        match transform {
+            Some(t) => writeln!(xml, "    <item objectid=\"{id}\" transform=\"{t}\"/>").unwrap(),
+            None => writeln!(xml, "    <item objectid=\"{id}\"/>").unwrap(),
+        }
+    }
+    xml.push_str("  </build>\n</model>\n");
+    (
+        xml,
+        SceneExport {
+            objects: build_items.len(),
+            instances,
+            materials: base_defs.len(),
+            tris,
+        },
+    )
+}
+
+/// 3MF transform string: 12 numbers, row-vector convention with the
+/// translation last. Our column-major `Mat4` flattens columns 0..2 (rows
+/// 0..2) followed by the translation column.
+fn transform_string(m: &Mat4) -> String {
+    let vals = [
+        m[0][0], m[0][1], m[0][2],
+        m[1][0], m[1][1], m[1][2],
+        m[2][0], m[2][1], m[2][2],
+        m[3][0], m[3][1], m[3][2],
+    ];
+    vals.iter()
+        .map(|v| {
+            if *v == 0.0 {
+                "0".to_string()
+            } else {
+                format!("{v}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Build the `3D/3dmodel.model` part, returning `(xml, triangles)`.
 fn model_xml(parts: &[Part<'_>], title: &str) -> (String, usize) {
     // Deduplicate colors in first-use order; each object then points at one

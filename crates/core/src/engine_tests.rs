@@ -12147,3 +12147,521 @@ fn get_scene_default_projection_is_still_the_full_scene() {
         assert!(json.get("mesh_stats").is_none());
     }
 }
+
+// --- M30 interoperability breadth -------------------------------------------
+
+/// Check every `#id` reference in a STEP DATA section resolves to a defined
+/// entity, so tests catch malformed assembly/color relationships.
+fn assert_step_refs_resolve(text: &str) {
+    let data = text.split("DATA;\n").nth(1).unwrap();
+    let data = data.split("ENDSEC;").next().unwrap();
+    let mut defined = BTreeSet::new();
+    for line in data.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix('#') {
+            let id: usize = rest
+                .split('=')
+                .next()
+                .unwrap()
+                .parse()
+                .expect("entity id");
+            assert!(defined.insert(id), "duplicate entity #{id}");
+            assert!(line.ends_with(';'), "unterminated entity: {line}");
+        }
+    }
+    let bytes = data.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            let id: usize = std::str::from_utf8(&bytes[start..end])
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(defined.contains(&id), "reference without definition: #{id}");
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+#[test]
+fn m30_gltf_glb_obj_and_ply_export_world_geometry_and_materials() {
+    let mut e = engine();
+    let id = match e
+        .execute(Command::AddBox {
+            doc: 1,
+            name: "red box".into(),
+            center: vec3(0.0),
+            size: vec3(10.0),
+            color: Some([1.0, 0.0, 0.0, 1.0]),
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    e.execute(Command::SetMaterial {
+        doc: 1,
+        entity: id,
+        material: "pla".into(),
+        density_g_cm3: None,
+        cost_per_kg: None,
+    })
+    .unwrap();
+    e.execute(Command::Transform {
+        doc: 1,
+        entity: id,
+        translation: Some([num(100.0), num(0.0), num(0.0)]),
+        rotation_deg: None,
+        scale: None,
+        compose: false,
+        pivot: None,
+    })
+    .unwrap();
+
+    // glTF (.gltf): embedded buffer, node name/matrix, material name.
+    let (gltf_path, gltf_s) = temp_file("wright_m30.gltf");
+    match e
+        .execute(Command::ExportGltf {
+            doc: 1,
+            path: gltf_s,
+            entities: None,
+            config: None,
+        })
+        .unwrap()
+    {
+        CommandResult::GltfExported { format, nodes, meshes, materials, tris, bytes, path, .. } => {
+            assert_eq!(format, "gltf");
+            assert_eq!(nodes, 1);
+            assert_eq!(meshes, 1);
+            assert_eq!(materials, 1);
+            assert_eq!(tris, 12);
+            assert_eq!(bytes, std::fs::metadata(&gltf_path).unwrap().len() as usize);
+            assert!(path.ends_with("wright_m30.gltf"));
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    let gltf_text = std::fs::read_to_string(&gltf_path).unwrap();
+    let gltf: serde_json::Value = serde_json::from_str(&gltf_text).unwrap();
+    assert_eq!(gltf["asset"]["version"], "2.0");
+    assert_eq!(gltf["nodes"][0]["name"], "red box");
+    assert_eq!(gltf["materials"][0]["name"], "pla");
+    assert!(gltf["buffers"][0]["uri"]
+        .as_str()
+        .unwrap()
+        .starts_with("data:application/octet-stream;base64,"));
+    assert_eq!(gltf["accessors"][0]["min"][0].as_f64().unwrap(), -5.0);
+    let _ = std::fs::remove_file(&gltf_path);
+
+    // GLB by path extension through export_gltf and through export_glb.
+    let (glb_path, glb_s) = temp_file("wright_m30.glb");
+    match e
+        .execute(Command::ExportGlb {
+            doc: 1,
+            path: glb_s,
+            entities: None,
+            config: None,
+        })
+        .unwrap()
+    {
+        CommandResult::GlbExported { nodes, meshes, tris, bytes, .. } => {
+            assert_eq!(nodes, 1);
+            assert_eq!(meshes, 1);
+            assert_eq!(tris, 12);
+            assert_eq!(bytes, std::fs::metadata(&glb_path).unwrap().len() as usize);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    let glb = std::fs::read(&glb_path).unwrap();
+    assert_eq!(&glb[0..4], b"glTF");
+    assert_eq!(u32::from_le_bytes(glb[4..8].try_into().unwrap()), 2);
+    assert_eq!(&glb[16..20], b"JSON");
+    let _ = std::fs::remove_file(&glb_path);
+
+    // OBJ with companion MTL.
+    let (obj_path, obj_s) = temp_file("wright_m30.obj");
+    match e
+        .execute(Command::ExportObj {
+            doc: 1,
+            path: obj_s,
+            entities: None,
+            config: None,
+        })
+        .unwrap()
+    {
+        CommandResult::ObjExported { entities, vertices, tris, bytes, materials_path, .. } => {
+            assert_eq!(entities, 1);
+            assert_eq!(vertices, 24);
+            assert_eq!(tris, 12);
+            assert_eq!(bytes, std::fs::metadata(&obj_path).unwrap().len() as usize);
+            assert!(materials_path.unwrap().ends_with("wright_m30.mtl"));
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    let obj_text = std::fs::read_to_string(&obj_path).unwrap();
+    assert!(obj_text.contains("mtllib wright_m30.mtl"));
+    assert!(obj_text.contains("o red box"));
+    assert!(obj_text.contains("usemtl pla"));
+    assert!(obj_text.contains("v 95 "));
+    let mtl_text =
+        std::fs::read_to_string(obj_path.with_extension("mtl")).unwrap();
+    assert!(mtl_text.contains("newmtl pla"));
+    assert!(mtl_text.contains("Kd 1 0 0"));
+    // Roundtrip through the OBJ importer.
+    e.execute(Command::CreateDocument { name: "roundtrip".into(), doc: None, units: None }).unwrap();
+    match e
+        .execute(Command::ImportMesh {
+            doc: 2,
+            path: obj_path.to_string_lossy().into_owned(),
+            name: Some("imported".into()),
+            scale: None,
+            format: None,
+            smooth_angle_deg: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::MeshImported { triangles, .. } => assert_eq!(triangles, 12),
+        r => panic!("unexpected result {r:?}"),
+    }
+    let _ = std::fs::remove_file(&obj_path);
+    let _ = std::fs::remove_file(obj_path.with_extension("mtl"));
+
+    // PLY ASCII.
+    let (ply_path, ply_s) = temp_file("wright_m30.ply");
+    match e
+        .execute(Command::ExportPly {
+            doc: 1,
+            path: ply_s,
+            entities: None,
+            config: None,
+        })
+        .unwrap()
+    {
+        CommandResult::PlyExported { entities, vertices, tris, bytes, .. } => {
+            assert_eq!(entities, 1);
+            assert_eq!(vertices, 24);
+            assert_eq!(tris, 12);
+            assert_eq!(bytes, std::fs::metadata(&ply_path).unwrap().len() as usize);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    let ply_text = std::fs::read_to_string(&ply_path).unwrap();
+    assert!(ply_text.starts_with("ply\nformat ascii 1.0\n"));
+    assert!(ply_text.contains("element vertex 24\n"));
+    assert!(ply_text.contains("element face 12\n"));
+    assert!(ply_text.contains("\n95 -5 -5 "));
+    let _ = std::fs::remove_file(&ply_path);
+}
+
+#[test]
+fn m30_assembly_instances_survive_3mf_step_and_gltf() {
+    // A small part with a named material, imported and placed twice.
+    let mut e = engine();
+    e.execute(Command::CreateDocument { name: "link".into(), doc: None, units: None }).unwrap();
+    let part_box = match e
+        .execute(Command::AddBox {
+            doc: 2,
+            name: "body".into(),
+            center: vec3(0.0),
+            size: vec3(10.0),
+            color: Some([0.2, 0.4, 0.6, 1.0]),
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    e.execute(Command::SetMaterial {
+        doc: 2,
+        entity: part_box,
+        material: "petg".into(),
+        density_g_cm3: None,
+        cost_per_kg: None,
+    })
+    .unwrap();
+    e.execute(Command::ImportPart {
+        doc: 1,
+        name: Some("link".into()),
+        path: None,
+        from: Some(2),
+    })
+    .unwrap();
+    for (name, x) in [("i1", 0.0), ("i2", 30.0)] {
+        e.execute(Command::AddInstance {
+            doc: 1,
+            part: "link".into(),
+            name: name.into(),
+            translation: Some([num(x), num(0.0), num(0.0)]),
+            rotation_deg: None,
+            scale: None,
+            parameters: None,
+            color: None,
+            material: None,
+        })
+        .unwrap();
+    }
+
+    // 3MF: shared mesh object, component assembly objects, transformed build
+    // items, material name, and a successful import roundtrip.
+    let (p3, p3s) = temp_file("wright_m30_assembly.3mf");
+    match e
+        .execute(Command::Export3mf {
+            doc: 1,
+            path: p3s,
+            entities: None,
+            config: None,
+        })
+        .unwrap()
+    {
+        CommandResult::ThreeMfExported {
+            objects,
+            instances,
+            materials,
+            tris,
+            bytes,
+            ..
+        } => {
+            assert_eq!(objects, 2, "two build items");
+            assert_eq!(instances, 2);
+            assert_eq!(materials, 1);
+            assert_eq!(tris, 24, "both placed boxes");
+            assert_eq!(bytes, std::fs::metadata(&p3).unwrap().len() as usize);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    let data = std::fs::read(&p3).unwrap();
+    let text = String::from_utf8_lossy(&data);
+    assert!(text.contains("name=\"petg\""));
+    assert!(text.contains("displaycolor=\"#336699FF\""));
+    assert_eq!(text.matches("<components>").count(), 2);
+    assert_eq!(text.matches("<component objectid=").count(), 2);
+    assert_eq!(text.matches("<item ").count(), 2);
+    assert_eq!(text.matches("<vertex ").count(), 8, "shared member mesh");
+    assert!(text.contains("transform=\"1 0 0 0 1 0 0 0 1 30 0 0\""));
+    // Import resolves components and item transforms to two world boxes.
+    match e
+        .execute(Command::ImportMesh {
+            doc: 2,
+            path: p3.to_string_lossy().into_owned(),
+            name: Some("both".into()),
+            scale: None,
+            format: None,
+            smooth_angle_deg: None,
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::MeshImported { triangles, .. } => assert_eq!(triangles, 24),
+        r => panic!("unexpected result {r:?}"),
+    }
+    match e
+        .execute(Command::GetScene { doc: 2, include_meshes: true, include_hidden: true })
+        .unwrap()
+    {
+        CommandResult::Scene { entities, .. } => {
+            let bbox = entities.iter().find(|x| x.name == "both").unwrap().world_bbox;
+            assert!((bbox.min[0] + 5.0).abs() < 1e-3, "{bbox:?}");
+            assert!((bbox.max[0] - 35.0).abs() < 1e-3, "{bbox:?}");
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    let _ = std::fs::remove_file(&p3);
+
+    // STEP: root assembly + one shared part product, two occurrences, color.
+    let (ps, pss) = temp_file("wright_m30_assembly.step");
+    match e
+        .execute(Command::ExportStep {
+            doc: 1,
+            path: pss,
+            entities: None,
+            config: None,
+        })
+        .unwrap()
+    {
+        CommandResult::StepExported {
+            entities,
+            solids,
+            faces,
+            products,
+            instances,
+            colors,
+            ..
+        } => {
+            assert_eq!(entities, 2);
+            assert_eq!(solids, 1, "the shared part product has one closed brep");
+            assert_eq!(faces, 12);
+            assert_eq!(products, 2, "assembly root + one shared part product");
+            assert_eq!(instances, 2);
+            assert_eq!(colors, 1);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    let step_text = std::fs::read_to_string(&ps).unwrap();
+    assert_eq!(step_text.matches("NEXT_ASSEMBLY_USAGE_OCCURRENCE(").count(), 2);
+    assert_eq!(step_text.matches("FACETED_BREP('body'").count(), 1);
+    assert!(step_text.contains("COLOUR_RGB('',0.2,0.4,0.6)"));
+    assert!(step_text.contains("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION("));
+    assert!(step_text.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','i1'"));
+    assert!(step_text.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE('2','i2'"));
+    assert_step_refs_resolve(&step_text);
+    let _ = std::fs::remove_file(&ps);
+
+    // glTF: two instance parent nodes each with one member child, shared mesh.
+    let (pg, pgs) = temp_file("wright_m30_assembly.gltf");
+    match e
+        .execute(Command::ExportGltf {
+            doc: 1,
+            path: pgs,
+            entities: None,
+            config: None,
+        })
+        .unwrap()
+    {
+        CommandResult::GltfExported { nodes, meshes, materials, tris, .. } => {
+            assert_eq!(nodes, 4, "two instance parents + two member children");
+            assert_eq!(meshes, 1, "shared member mesh");
+            assert_eq!(materials, 1);
+            assert_eq!(tris, 24);
+        },
+        r => panic!("unexpected result {r:?}"),
+    }
+    let gltf: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&pg).unwrap()).unwrap();
+    let root_nodes = gltf["scenes"][0]["nodes"].as_array().unwrap();
+    assert_eq!(root_nodes.len(), 2);
+    let names: Vec<_> = gltf["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"i1") && names.contains(&"i2"));
+    assert!(gltf["nodes"].as_array().unwrap().iter().any(|n| n["matrix"][12] == 30.0));
+    let _ = std::fs::remove_file(&pg);
+}
+
+#[test]
+fn m30_asset_exports_are_y_up_while_print_and_cad_stay_z_up() {
+    let mut e = engine();
+    let id = match e
+        .execute(Command::AddBox {
+            doc: 1,
+            name: "tall".into(),
+            center: vec3(0.0),
+            size: [num(10.0), num(20.0), num(30.0)],
+            color: None,
+        })
+        .unwrap()
+    {
+        CommandResult::EntityCreated { entity, .. } => entity,
+        r => panic!("unexpected result {r:?}"),
+    };
+    e.execute(Command::Transform {
+        doc: 1,
+        entity: id,
+        translation: Some([num(0.0), num(0.0), num(100.0)]),
+        rotation_deg: None,
+        scale: None,
+        compose: false,
+        pivot: None,
+    })
+    .unwrap();
+
+    // glTF/GLB: spec +Y up. Box 10x20x30 becomes x±5, y±15, z±10 and the
+    // world translation (0, 0, 100) becomes (0, 100, 0).
+    let (gltf_path, gltf_s) = temp_file("wright_m30_yup.gltf");
+    e.execute(Command::ExportGltf {
+        doc: 1,
+        path: gltf_s,
+        entities: None,
+        config: None,
+    })
+    .unwrap();
+    let gltf: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&gltf_path).unwrap()).unwrap();
+    assert_eq!(gltf["asset"]["extras"]["up_axis"], "Y");
+    assert_eq!(gltf["accessors"][0]["min"], serde_json::json!([-5.0, -15.0, -10.0]));
+    assert_eq!(gltf["accessors"][0]["max"], serde_json::json!([5.0, 15.0, 10.0]));
+    assert_eq!(gltf["nodes"][0]["matrix"][12], 0.0);
+    assert_eq!(gltf["nodes"][0]["matrix"][13], 100.0);
+    assert_eq!(gltf["nodes"][0]["matrix"][14], 0.0);
+    let _ = std::fs::remove_file(&gltf_path);
+
+    let (glb_path, glb_s) = temp_file("wright_m30_yup.glb");
+    e.execute(Command::ExportGlb {
+        doc: 1,
+        path: glb_s,
+        entities: None,
+        config: None,
+    })
+    .unwrap();
+    let glb = std::fs::read(&glb_path).unwrap();
+    let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let glb_json: serde_json::Value =
+        serde_json::from_slice(&glb[20..20 + json_len]).unwrap();
+    assert_eq!(glb_json["accessors"][0]["max"], serde_json::json!([5.0, 15.0, 10.0]));
+    assert_eq!(glb_json["nodes"][0]["matrix"][13], 100.0);
+    let _ = std::fs::remove_file(&glb_path);
+
+    // OBJ: first box corner local (5, -10, -15) -> world (5, -10, 85) ->
+    // Y-up (5, 85, 10); bounds stay centered at (0, 100, 0).
+    let (obj_path, obj_s) = temp_file("wright_m30_yup.obj");
+    e.execute(Command::ExportObj {
+        doc: 1,
+        path: obj_s,
+        entities: None,
+        config: None,
+    })
+    .unwrap();
+    let obj_text = std::fs::read_to_string(&obj_path).unwrap();
+    assert!(obj_text.contains("Y-up"));
+    assert!(obj_text.lines().any(|l| l == "v 5 85 10"), "{obj_text}");
+    let _ = std::fs::remove_file(&obj_path);
+    let _ = std::fs::remove_file(obj_path.with_extension("mtl"));
+
+    // PLY: same Y-up world coordinates.
+    let (ply_path, ply_s) = temp_file("wright_m30_yup.ply");
+    e.execute(Command::ExportPly {
+        doc: 1,
+        path: ply_s,
+        entities: None,
+        config: None,
+    })
+    .unwrap();
+    let ply_text = std::fs::read_to_string(&ply_path).unwrap();
+    assert!(ply_text.contains("Y-up"));
+    assert!(ply_text.lines().any(|l| l == "5 85 10 1 0 0 179 184 191 255"));
+    let _ = std::fs::remove_file(&ply_path);
+
+    // 3MF and STEP remain canonical Z-up / millimeters.
+    let (mf_path, mf_s) = temp_file("wright_m30_zup.3mf");
+    e.execute(Command::Export3mf {
+        doc: 1,
+        path: mf_s,
+        entities: None,
+        config: None,
+    })
+    .unwrap();
+    let mf = String::from_utf8_lossy(&std::fs::read(&mf_path).unwrap()).into_owned();
+    assert!(mf.contains("x=\"5\" y=\"-10\" z=\"85\""), "{mf}");
+    let _ = std::fs::remove_file(&mf_path);
+
+    let (step_path, step_s) = temp_file("wright_m30_zup.step");
+    e.execute(Command::ExportStep {
+        doc: 1,
+        path: step_s,
+        entities: None,
+        config: None,
+    })
+    .unwrap();
+    let step_text = std::fs::read_to_string(&step_path).unwrap();
+    assert!(step_text.contains("(5.,-10.,85.)"), "{step_text}");
+    let _ = std::fs::remove_file(&step_path);
+}

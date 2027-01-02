@@ -16,11 +16,12 @@ use crate::document::{Config, Document, Param, Shape};
 use crate::{
     append_modeling, arrange_plans, assembly, assembly_solve, check_bounds,
     collect_drawing, compare, diff_documents, drawing_sheet, dxf, exec, execute_modeling,
-    ensure_solid, expr, finish_curve_import, fmt_num, import2d, intersection_sources, mat4, measure,
-    mesh_import, meshutil, patch_program, pick, primitives, print, read_snapshot, reference_checks,
-    refresh_part_program, refs, render, resolve_work_plane, selected_solids, sketch_validation,
-    solid_validation, step, stl, suggest_for_entity, surface_sources, svg, threemf, transform_mesh, union_bbox,
-    validate, validate_param_meta, validate_positive, validate_print_angle, validation_totals,
+    ensure_solid, expr, finish_curve_import, fmt_num, gltf, import2d, interchange,
+    intersection_sources, mat4, measure, mesh_import, meshutil, obj, patch_program, pick, ply,
+    primitives, print, read_snapshot, reference_checks, refresh_part_program, refs, render,
+    resolve_work_plane, selected_solids, sketch_validation, solid_validation, step, stl,
+    suggest_for_entity, surface_sources, svg, threemf, transform_mesh, union_bbox, validate,
+    validate_param_meta, validate_positive, validate_print_angle, validation_totals,
     Error, Result,
 };
 
@@ -1669,54 +1670,17 @@ impl Engine {
 
             Command::Export3mf { doc, path, entities, config } => {
                 let d = self.doc_for_export(*doc, config)?;
-                let ids: Vec<EntityId> = match entities {
-                    Some(ids) => ids.clone(),
-                    None => {
-                        let hidden = d.hidden_entities();
-                        d.state
-                            .entities
-                            .keys()
-                            .filter(|id| !hidden.contains(id))
-                            .copied()
-                            .collect()
-                    },
-                };
-                let mut parts = Vec::new();
-                for id in ids {
-                    let e = d
-                        .state.entities
-                        .get(&id)
-                        .ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
-                    // Sketches are display-only, not 3MF build items.
-                    if matches!(e.shape, Shape::Sketch { .. }) {
-                        continue;
-                    }
-                    let transform = e.transform();
-                    meshutil::validate_export_mesh(
-                        &e.mesh,
-                        &transform,
-                        &format!("entity '{}'", e.name.trim()),
-                    )?;
-                    parts.push(threemf::Part {
-                        name: &e.name,
-                        mesh: &e.mesh,
-                        transform,
-                        color: e.color,
-                    });
-                }
-                if parts.is_empty() {
-                    return Err(Error::Invalid(
-                        "nothing to export: no solid entities (hint: sketches are not meshes — extrude them into solids first)".into(),
-                    ));
-                }
-                let (resolved, objects, tris, bytes) =
-                    threemf::write_3mf_in(&self.workspace, path, &parts, &d.name)?;
+                let scene = interchange::collect_scene(&d, *doc, entities.as_deref())?;
+                let (resolved, stats, len) =
+                    threemf::write_scene_3mf_in(&self.workspace, path, &scene, &d.name)?;
                 Ok(CommandResult::ThreeMfExported {
                     doc: *doc,
                     path: resolved,
-                    objects,
-                    tris,
-                    bytes,
+                    objects: stats.objects,
+                    instances: stats.instances,
+                    materials: stats.materials,
+                    tris: stats.tris,
+                    bytes: len,
                 })
             },
 
@@ -1748,56 +1712,87 @@ impl Engine {
 
             Command::ExportStep { doc, path, entities, config } => {
                 let d = self.doc_for_export(*doc, config)?;
-                let ids: Vec<EntityId> = match entities {
-                    Some(ids) => ids.clone(),
-                    None => {
-                        let hidden = d.hidden_entities();
-                        d.state
-                            .entities
-                            .keys()
-                            .filter(|id| !hidden.contains(id))
-                            .copied()
-                            .collect()
-                    },
-                };
-                let mut parts = Vec::new();
-                for id in ids {
-                    let e = d
-                        .state.entities
-                        .get(&id)
-                        .ok_or(Error::UnknownEntity { doc: *doc, entity: id })?;
-                    // Sketches are display-only, not STEP topology.
-                    if matches!(e.shape, Shape::Sketch { .. }) {
-                        continue;
-                    }
-                    let transform = e.transform();
-                    meshutil::validate_export_mesh(
-                        &e.mesh,
-                        &transform,
-                        &format!("entity '{}'", e.name.trim()),
-                    )?;
-                    parts.push(step::Part {
-                        name: &e.name,
-                        mesh: &e.mesh,
-                        transform,
-                    });
-                }
-                if parts.is_empty() {
-                    return Err(Error::Invalid(
-                        "nothing to export: no solid entities (hint: sketches are not meshes — extrude them into solids first)".into(),
-                    ));
-                }
-                let sources = parts.len();
+                let scene = interchange::collect_scene(&d, *doc, entities.as_deref())?;
+                let entity_count = scene.entity_count();
                 let (resolved, export) =
-                    step::write_step_in(&self.workspace, path, &parts, &d.name)?;
+                    step::write_scene_step_in(&self.workspace, path, &scene, &d.name)?;
                 Ok(CommandResult::StepExported {
                     doc: *doc,
                     path: resolved,
-                    entities: sources,
+                    entities: entity_count,
                     solids: export.solids,
                     surfaces: export.surfaces,
                     faces: export.faces,
+                    products: export.products,
+                    instances: export.instances,
+                    colors: export.colors,
                     bytes: export.bytes,
+                })
+            },
+
+            Command::ExportGltf { doc, path, entities, config } => {
+                let d = self.doc_for_export(*doc, config)?;
+                let scene = interchange::collect_scene(&d, *doc, entities.as_deref())?;
+                let binary = path.to_ascii_lowercase().ends_with(".glb");
+                let (resolved, stats, is_binary, bytes) =
+                    gltf::write_gltf_in(&self.workspace, path, &scene, &d.name, Some(binary))?;
+                Ok(CommandResult::GltfExported {
+                    doc: *doc,
+                    path: resolved,
+                    format: if is_binary { "glb".into() } else { "gltf".into() },
+                    nodes: stats.nodes,
+                    meshes: stats.meshes,
+                    materials: stats.materials,
+                    tris: stats.tris,
+                    bytes,
+                })
+            },
+
+            Command::ExportGlb { doc, path, entities, config } => {
+                let d = self.doc_for_export(*doc, config)?;
+                let scene = interchange::collect_scene(&d, *doc, entities.as_deref())?;
+                let (resolved, stats, bytes) =
+                    gltf::write_gltf_in(&self.workspace, path, &scene, &d.name, Some(true))
+                        .map(|(p, s, _, b)| (p, s, b))?;
+                Ok(CommandResult::GlbExported {
+                    doc: *doc,
+                    path: resolved,
+                    nodes: stats.nodes,
+                    meshes: stats.meshes,
+                    materials: stats.materials,
+                    tris: stats.tris,
+                    bytes,
+                })
+            },
+
+            Command::ExportObj { doc, path, entities, config } => {
+                let d = self.doc_for_export(*doc, config)?;
+                let scene = interchange::collect_scene(&d, *doc, entities.as_deref())?;
+                let (resolved, materials_path, stats, bytes) =
+                    obj::write_obj_in(&self.workspace, path, &scene)?;
+                Ok(CommandResult::ObjExported {
+                    doc: *doc,
+                    path: resolved,
+                    entities: stats.entities,
+                    vertices: stats.vertices,
+                    tris: stats.tris,
+                    bytes,
+                    materials_path: Some(materials_path),
+                })
+            },
+
+            Command::ExportPly { doc, path, entities, config } => {
+                let d = self.doc_for_export(*doc, config)?;
+                let scene = interchange::collect_scene(&d, *doc, entities.as_deref())?;
+                let (resolved, stats, bytes) =
+                    ply::write_ply_in(&self.workspace, path, &scene)?;
+                Ok(CommandResult::PlyExported {
+                    doc: *doc,
+                    path: resolved,
+                    entities: stats.entities,
+                    vertices: stats.vertices,
+                    tris: stats.tris,
+                    bytes,
                 })
             },
 

@@ -81,6 +81,7 @@ COMMAND_GROUPS: "dict[str, tuple[str, ...]]" = {
         "pick", "faces", "edges", "validate", "suggest_orientation", "arrange",
         "fit", "measure", "mass_properties", "clearance", "diff_scene",
         "export_stl", "export_3mf", "export_step", "export_dxf", "export_svg",
+        "export_gltf", "export_glb", "export_obj", "export_ply",
         "render_offscreen", "compare_render", "set_calibration",
         "save_document", "open_document",
     ),
@@ -131,6 +132,12 @@ ALIASES = {
     "step": "export_step",
     "svg": "export_svg",
     "dxf": "export_dxf",
+    "gltf": "export_gltf",
+    "glb": "export_glb",
+    "obj": "export_obj",
+    "wavefront": "export_obj",
+    "ply": "export_ply",
+    "stanford": "export_ply",
     "clean": "repair_mesh",
     "repair": "repair_mesh",
     "fuse": "fuse_mesh",
@@ -171,7 +178,7 @@ The 90% path
 5. wright_scene{doc}                 to check ids, placement and bboxes
 6. wright_render{doc}                to SEE the result
 7. validate{doc}                     to prove watertight/printable
-8. export_stl / export_3mf / save_document
+8. export_stl / export_3mf / export_glb / export_obj / export_ply / save_document
 
 MCP: one wright_execute batch, then look and check
 {"commands":[
@@ -402,12 +409,19 @@ Preflight actions:
   list_materials{}                  built-in presets
 
 Deliver: export_stl{doc,path,entities?,config?} (binary, world space),
-export_3mf{doc,path,entities?,config?} (one named, colored object per solid;
-prefer it for multi-part/colored builds), export_step{doc,path} (faceted B-rep
-for other CAD; STL/3MF/STEP default to visible solids and skip hidden consumed
-boolean sources and construction sketches), export_drawing{doc,path,format?,views?,dimensions?,balloons?,
+export_3mf{doc,path,entities?,config?} (named, colored/material objects with
+assembly components and instance build transforms), export_step{doc,path}
+(faceted B-rep with assembly product structure, occurrence placements and
+colors), export_gltf / export_glb{doc,path,entities?,config?} (glTF 2.0 scene
+graph with names, materials and instance hierarchy; .gltf embeds its buffer,
+.glb is binary; Y-up), export_obj{doc,path} (OBJ + companion .mtl; Y-up),
+export_ply{doc,path} (ASCII PLY with normals and per-vertex color; Y-up), and
+export_drawing{doc,path,format?,views?,dimensions?,balloons?,
 bom?,title?,revisions?,sheets?} (engineering sheet: SVG/DXF/PDF, orthographic,
-section, detail and auxiliary views). Paths are on the server: absolute locally,
+section, detail and auxiliary views). Mesh exports default to visible solids
+and skip hidden consumed boolean sources and construction sketches. STL/3MF/
+STEP stay canonical Z-up millimeters; glTF/GLB, OBJ and PLY rotate to Y-up for
+their viewers. Paths are on the server: absolute locally,
 relative to `workspace_root` in a hosted workspace (which rejects absolute
 paths and `..`). wright_render also mirrors a relative path into the local
 shell workspace (`local_saved_to`) and accepts `local_path` for an explicit

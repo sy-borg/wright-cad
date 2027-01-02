@@ -15,11 +15,12 @@ The architecture inverts the usual GUI-first design: the headless core and its
 command bus are the product; the human-facing viewer is just another client — as
 is the Python client an agent drives. Mesh import turns an STL, OBJ or 3MF into
 an ordinary editable solid, so an agent handed an existing part can participate
-instead of starting over. DXF/SVG export closes the drawing loop, STEP export
-hands the solids to another CAD kernel as an explicit faceted B-rep, and
-assemblies add reusable parts, solvable mate systems with DOF/conflict reports,
-interference and mass-properties checks, exploded views and dimensioned
-multi-sheet drawing sets (SVG, DXF and PDF).
+instead of starting over. DXF/SVG export closes the drawing loop, STL/3MF/
+STEP/glTF/GLB/OBJ/PLY export hands the solids to a slicer, renderer or another
+CAD kernel (STEP as an explicit faceted B-rep with assembly structure and
+colors), and assemblies add reusable parts, solvable mate systems with
+DOF/conflict reports, interference and mass-properties checks, exploded views
+and dimensioned multi-sheet drawing sets (SVG, DXF and PDF).
 
 ```
 ┌───────────────┐   JSON-RPC (stdio/TCP)   ┌───────────────┐   ┌──────────────────┐
@@ -71,7 +72,7 @@ and `compare.png`. `.venv/bin/python examples/cross_block.py` regenerates them.
 | Path | What it is |
 |---|---|
 | `crates/protocol` | Wire types: commands, results, meshes (serde/JSON) |
-| `crates/core` | Headless engine: documents, parameters, sketches, booleans, fillets, persistence, assemblies, DXF/SVG/STEP drawings and sheets, deterministic rendering |
+| `crates/core` | Headless engine: documents, parameters, sketches, booleans, fillets, persistence, assemblies, DXF/SVG/STEP drawings and sheets, STL/3MF/STEP/glTF/GLB/OBJ/PLY interchange, deterministic rendering |
 | `crates/server` | `wright` binary — line-delimited JSON-RPC on stdio or TCP |
 | `crates/viewer` | `wright-view` — wgpu renderer, talks only the bus |
 | `python/wright` | Dependency-free sync Python client (the agent API) and MCP server |
@@ -132,15 +133,17 @@ Commands, grouped by intent:
   `trim_sketch`, `extend_sketch`, `offset_sketch`, `sketch_fillet`,
   `sketch_chamfer`, `sketch_pattern`, `sketch_boolean`, `extrude`, `revolve`
 - **Interoperability**: `import_mesh` (STL/OBJ/3MF → solid), `add_mesh` (raw
-  triangles; the baked program step import records)
+  triangles; the baked program step import records); `export_gltf`/`export_glb`
+  (glTF 2.0 scene graph), `export_obj` (+ `.mtl`), `export_ply`, multi-object
+  3MF and assembly STEP
 - **Import → parametric**: `import_dxf`/`import_svg` (2D drawing → sketch),
   `add_sketch_curves` (baked sketch step), `section`/`project` (solid → sketch
   geometry), `primitives` (planar faces, cylinders, holes), `repair_mesh`
 - **Queries and I/O**: `get_scene`, `get_program`, `pick`, `faces`, `edges`,
   `validate`, `suggest_orientation`, `arrange`, `fit`, `measure`,
   `mass_properties`, `clearance`, `list_materials`, `diff_scene`, `export_stl`,
-  `export_3mf`, `export_step`,
-  `export_dxf`, `export_svg`, `export_drawing`, `render_offscreen`,
+  `export_3mf`, `export_step`, `export_gltf`, `export_glb`, `export_obj`,
+  `export_ply`, `export_dxf`, `export_svg`, `export_drawing`, `render_offscreen`,
   `compare_render`, `set_calibration`, `save_document`, `open_document`
 - **History**: `undo`, `redo`
 
@@ -359,17 +362,49 @@ millimeter viewBox. Construction geometry is exported but never part of a
 profile. Both are session commands, never program entries, and byte-identical
 for identical drawings.
 
-`export_step{doc,path,entities?}` writes the selected solids (default: every
-visible solid; hidden consumed boolean sources are skipped) as STEP ISO
-10303-21 AP214 (`AUTOMOTIVE_DESIGN`) in world space. wright
-is a tessellation kernel, so it writes a **faceted B-rep**: every triangle is a
-planar `FACE_SURFACE` over welded `POLY_LOOP`s, and each connected,
-edge-manifold, consistently wound piece becomes a `FACETED_BREP` in a
-`CLOSED_SHELL`. Open or non-manifold pieces become `OPEN_SHELL`s in a
-`SHELL_BASED_SURFACE_MODEL`. Names ride on the `FACETED_BREP`s, colors are not
-written, and the header timestamp is fixed, so repeated exports are
-byte-identical. STEP **import** is deliberately absent: real STEP files are
-mostly trimmed analytic surfaces, a different kernel problem.
+`export_gltf{doc,path,entities?}` and `export_glb{doc,path,entities?}` write a
+glTF 2.0 scene graph: named nodes, colors and print materials (as PBR
+`baseColorFactor` plus material extras), and assembly instance hierarchy (an
+instance node carries the placement matrix and its solid member meshes are
+children). Geometry is embedded — `.gltf` uses a base64 data URI and `.glb` is
+the binary JSON + BIN container; a `.glb` path through `export_gltf` selects
+binary too. Repeated exports are byte-identical. `export_obj{doc,path,
+entities?}` writes Wavefront OBJ with one named `o` object per solid, `v//vn`
+faces, `usemtl` per color/material and a companion `.mtl` library beside the
+file (result `materials_path`). `export_ply{doc,path,entities?}` writes ASCII
+Stanford PLY with positions, normals, per-vertex RGBA and triangle faces,
+keeping object names as `comment object` lines. These new mesh exporters share
+the same selection rules as STL: default to visible solids, skip hidden
+consumed boolean sources and construction sketches, and accept `entities` and
+`config`.
+
+**Axes:** wright's canonical frame is Z-up millimeters. Print/CAD formats
+(STL, 3MF, STEP) keep that canonical Z-up frame. The viewer-oriented formats
+follow their conventions and are rotated to **right-handed Y-up**:
+glTF/GLB per the glTF 2.0 spec, and OBJ/PLY for common DCC/3D viewers; the
+export applies `(x, y, z) → (x, z, -y)` to vertices, normals and node
+matrices, and records `up_axis: "Y"` (OBJ/PLY header comments, glTF asset
+extras). Units remain millimeters in all formats.
+
+`export_3mf` writes the same named, millimeter package, now with
+`set_material` names in `basematerials` and true instance structure: each part
+member mesh is a shared resource object, a placed instance becomes a
+`<components>` object named after the instance, and the build `<item>` carries
+the placement transform. `export_step{doc,path,entities?}` writes the selected
+solids (default: every visible solid; hidden consumed boolean sources are
+skipped) as STEP ISO 10303-21 AP214 (`AUTOMOTIVE_DESIGN`) in world space.
+wright is a tessellation kernel, so it writes a **faceted B-rep**: every
+triangle is a planar `FACE_SURFACE` over welded `POLY_LOOP`s, and each
+connected, edge-manifold, consistently wound piece becomes a `FACETED_BREP` in
+a `CLOSED_SHELL`. Open or non-manifold pieces become `OPEN_SHELL`s in a
+`SHELL_BASED_SURFACE_MODEL`. Assembly instances produce one shared `PRODUCT`
+per distinct part geometry/appearance with
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` placements under the root assembly product,
+and display colors are written as `COLOUR_RGB` / `STYLED_ITEM` presentation
+styles. Names ride on the `FACETED_BREP`s, the header timestamp is fixed, and
+repeated exports are byte-identical. STEP **import** is deliberately absent:
+real STEP files are mostly trimmed analytic surfaces, a different kernel
+problem.
 
 Conventions: canonical millimeters, degrees, RGBA floats; a document may
 choose a display length unit (`set_units`, display-only). Z is up — primitives
@@ -1690,14 +1725,22 @@ editing is deliberately not a goal: replay is deterministic and
       the snapshot (omitted at mm for byte-stable default saves), and reported
       by document/scene/program queries.
 
+- [x] **M30 — Interoperability breadth**: `export_gltf`/`export_glb` write a
+      glTF 2.0 scene graph (named nodes, PBR colors/material names, embedded
+      buffers and assembly instance children); `export_obj` writes world-space
+      OBJ plus a companion `.mtl` library; `export_ply` writes ASCII PLY with
+      normals and per-vertex color. 3MF carries `set_material` assignments and
+      real instance structure (shared member mesh objects, components objects
+      and transformed build items); STEP gains an assembly product tree with
+      `NEXT_ASSEMBLY_USAGE_OCCURRENCE` placements and `COLOUR_RGB` /
+      `STYLED_ITEM` colors while staying a faceted B-rep. The import side stays
+      on mesh formats (STL/OBJ/3MF) plus the DXF/SVG sketch path; STL/3MF/STEP
+      stay Z-up while glTF/GLB, OBJ and PLY export in right-handed Y-up.
+
 ### Next
 
 The remaining milestones, in dependency order:
 
-- [ ] **M30 — Interoperability breadth**: glTF/GLB, OBJ and PLY output;
-      3MF with material assignments and instance structure; STEP with assembly
-      structure and colors (still faceted); the import side stays on meshes plus
-      the new DXF/SVG sketch path.
 - [ ] **M31 — Runtime & scene scaling**: revisioned `get_scene{since}` deltas
       instead of refetching every mesh, entity visibility/layers/tags for large
       assemblies and export filters, and job ids with progress and cancellation
@@ -1715,22 +1758,28 @@ The remaining milestones, in dependency order:
 
 ## Status
 
-Milestone 33 is complete: documents have a configurable display length unit
-(`mm`, `cm`, `m`, `in`/`inch`, `ft`) while the program, parameters, geometry
-and `.wcad` stay in canonical millimetres. Reports carry `units` and convert
-for display, drawing dimension/hole/tolerance/title-block text converts,
-viewer pick coordinates and labels convert, and the choice is undoable and
-persisted without changing replay or default save bytes. That builds on the
-M29 drawing deliverable: section, detail and auxiliary views with hatching,
-per-feature dimensions and hole callouts (`Ø… THRU`/`DEPTH`), tolerances and
-GD&T frames, revision tables, and multi-sheet SVG/DXF/PDF output from the
-engine's own deterministic vector writer. The suite is **497 tests** (443 core
-+ 14 protocol + 20 server + 20 viewer), covering the solver and
+Milestone 30 is complete: glTF/GLB, OBJ (+ MTL) and PLY exports join the
+interchange surface, while 3MF now preserves material assignments and assembly
+instance structure (shared member meshes, component objects and transformed
+build items) and STEP writes an assembly product tree with occurrence
+placements and colors — still a faceted B-rep. That sits beside Milestone 33:
+documents have a configurable display length unit (`mm`, `cm`, `m`,
+`in`/`inch`, `ft`) while the program, parameters, geometry and `.wcad` stay in
+canonical millimetres. Reports carry `units` and convert for display, drawing
+dimension/hole/tolerance/title-block text converts, viewer pick coordinates and
+labels convert, and the choice is undoable and persisted without changing
+replay or default save bytes. That builds on the M29 drawing deliverable:
+section, detail and auxiliary views with hatching, per-feature dimensions and
+hole callouts (`Ø… THRU`/`DEPTH`), tolerances and GD&T frames, revision tables,
+and multi-sheet SVG/DXF/PDF output from the engine's own deterministic vector
+writer. The suite is **505 tests** (451 core + 14 protocol + 20 server + 20
+viewer), covering the solver and
 sketches, solids/booleans/edges, persistence and export, picking and
 script-as-source, display-unit conversion and persistence,
 validation and scene diffs, stable face/edge references, incremental rebuilds,
 program patching and suppression, parametric pattern counts, shape leverage,
-interoperability (STL/OBJ/3MF, DXF/SVG import and export, STEP), import →
+interoperability (STL/OBJ/3MF, glTF/GLB/OBJ/PLY, DXF/SVG import and export,
+STEP assembly structure and colors), import →
 parametric (DXF/SVG sketches with inferred constraints, sections,
 projections, primitive discovery and mesh repair), assemblies and drawing
 sheets (section/detail/auxiliary views, hatching, feature dimensions and hole
@@ -1759,7 +1808,7 @@ End-to-end printable examples: `examples/printable_bracket.py`,
 `incremental_rebuild.py`, `import_mesh.py`,
 `import_parametric.py`, `export_2d.py`, `step_export.py`,
 `assembly_drawing.py`, `variants.py`, `m27_sketch.py`, `m27_solids.py`,
-`m28_assembly.py`, `m29_drawings.py`, and
+`m28_assembly.py`, `m29_drawings.py`, `m30_interop.py`, and
 `visual_verify.py`. Each runs profile → solid → validate → render → export; `cross_block.py` is the picture-to-part loop above,
 and `visual_verify.py` turns that loop into a score. `differential.py` is an
 assembly demo: an open car differential with visible bevel side/spider gears,
@@ -1781,6 +1830,9 @@ hole callouts, a tolerance/GD&T note, revisions, a
 [dimensioned SVG sheet](examples/m29_drawings/m29_drawings.svg), a
 [two-sheet PDF](examples/m29_drawings/m29_drawings.pdf) and its
 [self-contained `.wcad`](examples/m29_drawings/m29_drawings.wcad).
+`m30_interop.py` exports one two-instance assembly as glTF, GLB, OBJ + MTL,
+PLY, 3MF and STEP and round-trips the 3MF through `import_mesh`; its artifacts
+live in `examples/m30_interop/`.
 
 ## What agents say
 

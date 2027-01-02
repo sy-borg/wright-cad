@@ -1,0 +1,15 @@
+# wright material library
+newmtl petg
+Ka 0 0 0
+Kd 0.2 0.4 0.6
+Ks 0 0 0
+d 1
+illum 1
+# print material petg (density 1.27 g/cm^3, 24 USD/kg)
+newmtl petg_2
+Ka 0 0 0
+Kd 0.8 0.35 0.15
+Ks 0 0 0
+d 1
+illum 1
+# print material petg (density 1.27 g/cm^3, 24 USD/kg)

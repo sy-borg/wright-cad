@@ -188,11 +188,15 @@ struct Prepared {
 
 impl Prepared {
     fn new(part: &Part<'_>) -> Self {
+        Self::from_mesh(part.mesh, &part.transform)
+    }
+
+    fn from_mesh(mesh: &Mesh, transform: &Mat4) -> Self {
         let mut ids: BTreeMap<[u32; 3], u32> = BTreeMap::new();
         let mut points = Vec::new();
-        let mut remap = Vec::with_capacity(part.mesh.positions.len());
-        for &p in &part.mesh.positions {
-            let world = mat4::transform_point(&part.transform, p);
+        let mut remap = Vec::with_capacity(mesh.positions.len());
+        for &p in &mesh.positions {
+            let world = mat4::transform_point(transform, p);
             let key = [world[0].to_bits(), world[1].to_bits(), world[2].to_bits()];
             let id = match ids.get(&key) {
                 Some(&id) => id,
@@ -205,8 +209,8 @@ impl Prepared {
             };
             remap.push(id);
         }
-        let mut triangles = Vec::with_capacity(part.mesh.indices.len() / 3);
-        for tri in part.mesh.indices.chunks_exact(3) {
+        let mut triangles = Vec::with_capacity(mesh.indices.len() / 3);
+        for tri in mesh.indices.chunks_exact(3) {
             let t = [
                 remap[tri[0] as usize],
                 remap[tri[1] as usize],
@@ -281,11 +285,19 @@ fn is_closed_manifold(triangles: &[[u32; 3]], group: &[usize]) -> bool {
 
 // --- writing -----------------------------------------------------------------
 
+struct ProductIds {
+    definition: usize,
+    product_shape: usize,
+}
+
 struct Writer {
     out: String,
     next: usize,
     context: usize,
     product_shape: usize,
+    app: usize,
+    product_context: usize,
+    definition_context: usize,
     points: BTreeMap<[u32; 3], usize>,
     directions: BTreeMap<[u32; 3], usize>,
 }
@@ -297,6 +309,9 @@ impl Writer {
             next: 1,
             context: 0,
             product_shape: 0,
+            app: 0,
+            product_context: 0,
+            definition_context: 0,
             points: BTreeMap::new(),
             directions: BTreeMap::new(),
         }
@@ -310,6 +325,20 @@ impl Writer {
     }
 
     fn header(&mut self, title: &str) {
+        let name = if title.trim().is_empty() {
+            "wright part"
+        } else {
+            title
+        };
+        self.header_base(&name);
+        let ids = self.add_product(&name);
+        self.product_shape = ids.product_shape;
+    }
+
+    /// Write the ISO header and the shared application/unit/context entities
+    /// without creating the root product yet (scene exports need several
+    /// products for an assembly).
+    fn header_base(&mut self, title: &str) {
         let name = if title.trim().is_empty() {
             "wright part"
         } else {
@@ -329,23 +358,17 @@ impl Writer {
             .push_str("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\n");
         self.out.push_str("ENDSEC;\nDATA;\n");
 
-        let app = self.add("APPLICATION_CONTEXT('automotive design')".into());
+        self.app = self.add("APPLICATION_CONTEXT('automotive design')".into());
         self.add(format!(
-            "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{app})"
+            "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{})",
+            self.app
         ));
-        let product_context = self.add(format!("PRODUCT_CONTEXT('',#{app},'mechanical')"));
-        let definition_context = self.add(format!(
-            "PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')"
+        self.product_context =
+            self.add(format!("PRODUCT_CONTEXT('',#{},'mechanical')", self.app));
+        self.definition_context = self.add(format!(
+            "PRODUCT_DEFINITION_CONTEXT('part definition',#{},'design')",
+            self.app
         ));
-        let product = self.add(format!(
-            "PRODUCT({name},{name},'',(#{product_context}))",
-            name = quote(&name.to_string())
-        ));
-        let formation = self.add(format!("PRODUCT_DEFINITION_FORMATION('','',#{product})"));
-        let definition = self.add(format!(
-            "PRODUCT_DEFINITION('design','',#{formation},#{definition_context})"
-        ));
-        self.product_shape = self.add(format!("PRODUCT_DEFINITION_SHAPE('','',#{definition})"));
 
         let length = self.add("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))".into());
         let angle = self.add("(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))".into());
@@ -359,6 +382,48 @@ impl Writer {
              GLOBAL_UNIT_ASSIGNED_CONTEXT((#{length},#{angle},#{solid_angle})) \
              REPRESENTATION_CONTEXT('','3D'))"
         ));
+    }
+
+    fn add_product(&mut self, name: &str) -> ProductIds {
+        let name = if name.trim().is_empty() { "wright part" } else { name };
+        let quoted = quote(name);
+        let product = self.add(format!(
+            "PRODUCT({quoted},{quoted},'',(#{}))",
+            self.product_context
+        ));
+        let formation = self.add(format!("PRODUCT_DEFINITION_FORMATION('','',#{product})"));
+        let definition = self.add(format!(
+            "PRODUCT_DEFINITION('design','',#{formation},#{})",
+            self.definition_context
+        ));
+        let product_shape =
+            self.add(format!("PRODUCT_DEFINITION_SHAPE('','',#{definition})"));
+        let _ = (product, formation);
+        ProductIds { definition, product_shape }
+    }
+
+    /// An `AXIS2_PLACEMENT_3D` for an affine column-major transform's
+    /// rotation + translation (scale is baked into geometry by the caller).
+    fn placement_axis(&mut self, m: &Mat4) -> usize {
+        let origin = self.point([m[3][0], m[3][1], m[3][2]]);
+        let col = |c: usize| [m[c][0] as f64, m[c][1] as f64, m[c][2] as f64];
+        let unit = |v: [f64; 3]| try_normalize(v, 1e-12).unwrap_or([0.0, 0.0, 1.0]);
+        let z = unit(col(2));
+        let mut x = unit(col(0));
+        // Make the reference direction perpendicular to Z, as STEP expects.
+        let along = dot(x, z);
+        x = [x[0] - along * z[0], x[1] - along * z[1], x[2] - along * z[2]];
+        let x = unit(x);
+        let z_id = self.direction([z[0] as f32, z[1] as f32, z[2] as f32]);
+        let x_id = self.direction([x[0] as f32, x[1] as f32, x[2] as f32]);
+        self.add(format!("AXIS2_PLACEMENT_3D('',#{origin},#{z_id},#{x_id})"))
+    }
+
+    fn identity_axis(&mut self) -> usize {
+        let origin = self.point([0.0, 0.0, 0.0]);
+        let z = self.direction([0.0, 0.0, 1.0]);
+        let x = self.direction([1.0, 0.0, 0.0]);
+        self.add(format!("AXIS2_PLACEMENT_3D('',#{origin},#{z},#{x})"))
     }
 
     fn footer(&mut self) {
@@ -407,6 +472,439 @@ impl Writer {
         let bound = self.add(format!("FACE_OUTER_BOUND('',#{loop_id},.T.)"));
         self.add(format!("FACE_SURFACE('',(#{bound}),#{plane},.T.)"))
     }
+}
+
+// --- scene-aware STEP export (M30) -------------------------------------------
+
+/// Counts and byte size of a scene-aware STEP export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneExport {
+    pub solids: usize,
+    pub surfaces: usize,
+    pub faces: usize,
+    /// Product definitions in the assembly tree (root + part products).
+    pub products: usize,
+    /// Assembly usage occurrences / placements.
+    pub instances: usize,
+    /// Distinct colors styled in the file.
+    pub colors: usize,
+    pub bytes: usize,
+}
+
+#[derive(Default)]
+struct GeometryCounts {
+    solids: usize,
+    surfaces: usize,
+    faces: usize,
+}
+
+#[derive(Clone)]
+struct PartProduct {
+    definition: usize,
+    reps: Vec<usize>,
+}
+
+fn write_node_geometry(
+    w: &mut Writer,
+    name: &str,
+    node: &crate::interchange::ExportNode<'_>,
+    transform: &Mat4,
+    color_items: &mut Vec<(usize, wright_protocol::Rgba)>,
+    counts: &mut GeometryCounts,
+) -> (Vec<usize>, Vec<usize>) {
+    let mut breps = Vec::new();
+    let mut surfaces = Vec::new();
+    let prepared = Prepared::from_mesh(node.mesh, transform);
+    if prepared.triangles.is_empty() {
+        return (breps, surfaces);
+    }
+    let components = connected_components(&prepared.triangles);
+    let point_ids = prepared
+        .points
+        .iter()
+        .map(|&p| w.point(p))
+        .collect::<Vec<_>>();
+    let has_multiple = components.len() > 1;
+    for (index, group) in components.iter().enumerate() {
+        let piece_name = if has_multiple {
+            format!("{name} {}", index + 1)
+        } else {
+            name.to_string()
+        };
+        let closed = is_closed_manifold(&prepared.triangles, group);
+        let mut shell_faces = Vec::with_capacity(group.len());
+        for &tri_index in group {
+            let tri = prepared.triangles[tri_index];
+            shell_faces.push(w.face(&prepared.points, &point_ids, tri));
+            counts.faces += 1;
+        }
+        let shell = w.add(if closed {
+            format!("CLOSED_SHELL('',({}))", ids(&shell_faces))
+        } else {
+            format!("OPEN_SHELL('',({}))", ids(&shell_faces))
+        });
+        let item = if closed {
+            counts.solids += 1;
+            let id = w.add(format!("FACETED_BREP({},#{shell})", quote(&piece_name)));
+            breps.push(id);
+            id
+        } else {
+            counts.surfaces += 1;
+            let id = w.add(format!(
+                "SHELL_BASED_SURFACE_MODEL({},(#{shell}))",
+                quote(&piece_name)
+            ));
+            surfaces.push(id);
+            id
+        };
+        color_items.push((item, node.color));
+    }
+    (breps, surfaces)
+}
+
+fn add_product_reps(
+    w: &mut Writer,
+    ids: &ProductIds,
+    name: &str,
+    breps: &[usize],
+    surfaces: &[usize],
+) -> Vec<usize> {
+    let mut reps = Vec::new();
+    if !breps.is_empty() {
+        let rep = w.add(format!(
+            "FACETED_BREP_SHAPE_REPRESENTATION({},({}),#{})",
+            quote(name),
+            ids_str(breps),
+            w.context
+        ));
+        w.add(format!(
+            "SHAPE_DEFINITION_REPRESENTATION(#{},#{rep})",
+            ids.product_shape
+        ));
+        reps.push(rep);
+    }
+    if !surfaces.is_empty() {
+        let rep = w.add(format!(
+            "MANIFOLD_SURFACE_SHAPE_REPRESENTATION({},({}),#{})",
+            quote(&format!("{name} surfaces")),
+            ids_str(surfaces),
+            w.context
+        ));
+        w.add(format!(
+            "SHAPE_DEFINITION_REPRESENTATION(#{},#{rep})",
+            ids.product_shape
+        ));
+        reps.push(rep);
+    }
+    reps
+}
+
+fn ids_str(values: &[usize]) -> String {
+    ids(values)
+}
+
+fn clean_color(c: wright_protocol::Rgba) -> [f32; 4] {
+    [
+        c[0].clamp(0.0, 1.0),
+        c[1].clamp(0.0, 1.0),
+        c[2].clamp(0.0, 1.0),
+        c[3].clamp(0.0, 1.0),
+    ]
+}
+
+fn write_styles(
+    w: &mut Writer,
+    color_items: &[(usize, wright_protocol::Rgba)],
+) -> usize {
+    use std::collections::BTreeMap;
+    let mut chains: BTreeMap<[u8; 4], usize> = BTreeMap::new();
+    let mut styled = Vec::with_capacity(color_items.len());
+    for &(item, color) in color_items {
+        let c = clean_color(color);
+        let bytes = crate::interchange::rgba_bytes(color);
+        let chain = match chains.get(&bytes) {
+            Some(&id) => id,
+            None => {
+                let rgb = w.add(format!(
+                    "COLOUR_RGB('',{},{},{})",
+                    real(c[0]),
+                    real(c[1]),
+                    real(c[2])
+                ));
+                let fill_colour = w.add(format!("FILL_AREA_STYLE_COLOUR('',#{rgb})"));
+                let fill = w.add(format!("FILL_AREA_STYLE('',(#{fill_colour}))"));
+                let surface_fill = w.add(format!("SURFACE_STYLE_FILL_AREA(#{fill})"));
+                let side = w.add(format!("SURFACE_SIDE_STYLE('',(#{surface_fill}))"));
+                let usage = w.add(format!("SURFACE_STYLE_USAGE(.BOTH.,#{side})"));
+                let assignment =
+                    w.add(format!("PRESENTATION_STYLE_ASSIGNMENT((#{usage}))"));
+                chains.insert(bytes, assignment);
+                assignment
+            },
+        };
+        styled.push(w.add(format!("STYLED_ITEM('color',(#{chain}),#{item})")));
+    }
+    if !styled.is_empty() {
+        w.add(format!(
+            "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',({}),#{})",
+            ids(&styled),
+            w.context
+        ));
+    }
+    chains.len()
+}
+
+/// Serialize an [`ExportScene`] as an AP214 faceted B-rep with assembly
+/// product structure and color styling. Loose-only scenes keep one root
+/// product and world-baked faceted breps (matching the legacy writer); an
+/// assembly writes one part product per distinct part geometry and appearance
+/// plus `NEXT_ASSEMBLY_USAGE_OCCURRENCE` placements for every instance.
+pub fn scene_step_bytes(
+    scene: &crate::interchange::ExportScene<'_>,
+    title: &str,
+) -> (Vec<u8>, SceneExport) {
+    use std::collections::BTreeMap;
+    use crate::interchange::ExportGroup;
+
+    let display_title = if title.trim().is_empty() { "wright part" } else { title };
+    let mut w = Writer::new();
+    w.header_base(display_title);
+    let mut counts = GeometryCounts::default();
+    let mut color_items: Vec<(usize, wright_protocol::Rgba)> = Vec::new();
+    let mut products = 0usize;
+    let mut instances = 0usize;
+    let assembly = scene
+        .groups
+        .iter()
+        .any(|g| matches!(g, ExportGroup::Instance(_)));
+
+    if !assembly {
+        let root = w.add_product(display_title);
+        w.product_shape = root.product_shape;
+        let mut breps = Vec::new();
+        let mut surfaces = Vec::new();
+        for group in &scene.groups {
+            if let ExportGroup::Loose(node) = group {
+                let (b, s) = write_node_geometry(
+                    &mut w,
+                    node.name,
+                    node,
+                    &node.world,
+                    &mut color_items,
+                    &mut counts,
+                );
+                breps.extend(b);
+                surfaces.extend(s);
+            }
+        }
+        let _reps = add_product_reps(&mut w, &root, display_title, &breps, &surfaces);
+        let colors = write_styles(&mut w, &color_items);
+        w.footer();
+        let bytes = w.out.into_bytes();
+        let export = SceneExport {
+            solids: counts.solids,
+            surfaces: counts.surfaces,
+            faces: counts.faces,
+            products: 1,
+            instances: 0,
+            colors,
+            bytes: bytes.len(),
+        };
+        return (bytes, export);
+    }
+
+    // --- assembly tree -------------------------------------------------------
+    let root = w.add_product(display_title);
+    let root_axis = w.identity_axis();
+    let root_rep = w.add(format!(
+        "SHAPE_REPRESENTATION({},(#{root_axis}),#{})",
+        quote(display_title),
+        w.context
+    ));
+    w.add(format!(
+        "SHAPE_DEFINITION_REPRESENTATION(#{},#{root_rep})",
+        root.product_shape
+    ));
+    products += 1;
+    let identity_axis = w.identity_axis();
+
+    let mut part_products: BTreeMap<String, PartProduct> = BTreeMap::new();
+    let mut part_name_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut occ_index = 0usize;
+
+    let placement_scale = |m: &Mat4| -> f64 {
+        let c = m[0];
+        let s = ((c[0] as f64).powi(2) + (c[1] as f64).powi(2) + (c[2] as f64).powi(2)).sqrt();
+        if s.is_finite() && s > 1e-12 { s } else { 1.0 }
+    };
+    let without_scale = |m: &Mat4, s: f64| -> Mat4 {
+        let mut out = *m;
+        let inv = 1.0 / s as f32;
+        for col in 0..3 {
+            for row in 0..3 {
+                out[col][row] *= inv;
+            }
+        }
+        out
+    };
+
+    let add_occurrence = |w: &mut Writer,
+                          name: &str,
+                          child: &PartProduct,
+                          placement: &Mat4,
+                          root_def: usize,
+                          root_rep_id: usize,
+                          occ_index: &mut usize| {
+        *occ_index += 1;
+        let nauo = w.add(format!(
+            "NEXT_ASSEMBLY_USAGE_OCCURRENCE('{}',{},'',#{root_def},#{},$)",
+            *occ_index,
+            quote(name),
+            child.definition
+        ));
+        w.add(format!("PRODUCT_DEFINITION_SHAPE('','',#{nauo})"));
+        let placement_axis = w.placement_axis(placement);
+        let transform = w.add(format!(
+            "ITEM_DEFINED_TRANSFORMATION('','',#{identity_axis},#{placement_axis})"
+        ));
+        for &child_rep in &child.reps {
+            w.add(format!(
+                "(REPRESENTATION_RELATIONSHIP('','',#{child_rep},#{root_rep_id}) \
+                 REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{transform}) \
+                 SHAPE_REPRESENTATION_RELATIONSHIP())"
+            ));
+        }
+    };
+
+    for group in &scene.groups {
+        match group {
+            ExportGroup::Instance(inst) => {
+                let s = placement_scale(&inst.placement);
+                let mut key_hasher = crate::hash::Fnv::new();
+                key_hasher.str(inst.part);
+                key_hasher.f64(s);
+                let prefix = format!("{}.", inst.name);
+                let mut prepared_members: Vec<(String, Mat4, &crate::interchange::ExportNode<'_>)> =
+                    Vec::new();
+                let scale_mat = mat4::scale([s, s, s]);
+                for member in &inst.members {
+                    let local_name = member.name.strip_prefix(&prefix).unwrap_or(member.name);
+                    let baked = mat4::mul(&scale_mat, &member.local);
+                    key_hasher.str(local_name);
+                    key_hasher.str(&crate::interchange::mesh_appearance_key(
+                        member.mesh,
+                        member.color,
+                        member.material,
+                    ));
+                    for col in &baked {
+                        for v in col {
+                            key_hasher.f32(*v);
+                        }
+                    }
+                    prepared_members.push((local_name.to_string(), baked, member));
+                }
+                let key = key_hasher.finish();
+                let product = if let Some(existing) = part_products.get(&key) {
+                    existing.clone()
+                } else {
+                    let count = part_name_counts.entry(inst.part.to_string()).or_insert(0);
+                    *count += 1;
+                    let product_name = if *count == 1 {
+                        inst.part.to_string()
+                    } else {
+                        format!("{} #{}", inst.part, *count)
+                    };
+                    let ids = w.add_product(&product_name);
+                    let mut breps = Vec::new();
+                    let mut surfaces = Vec::new();
+                    for (local_name, baked, member) in &prepared_members {
+                        let (b, s) = write_node_geometry(
+                            &mut w,
+                            local_name,
+                            member,
+                            baked,
+                            &mut color_items,
+                            &mut counts,
+                        );
+                        breps.extend(b);
+                        surfaces.extend(s);
+                    }
+                    let reps = add_product_reps(&mut w, &ids, &product_name, &breps, &surfaces);
+                    let pp = PartProduct { definition: ids.definition, reps };
+                    part_products.insert(key.clone(), pp.clone());
+                    products += 1;
+                    pp
+                };
+                let occurrence_placement = without_scale(&inst.placement, s);
+                add_occurrence(
+                    &mut w,
+                    inst.name,
+                    &product,
+                    &occurrence_placement,
+                    root.definition,
+                    root_rep,
+                    &mut occ_index,
+                );
+                instances += 1;
+            },
+            ExportGroup::Loose(node) => {
+                let name = if node.name.trim().is_empty() { "solid" } else { node.name };
+                let ids = w.add_product(name);
+                let (breps, surfaces) = write_node_geometry(
+                    &mut w,
+                    name,
+                    node,
+                    &node.world,
+                    &mut color_items,
+                    &mut counts,
+                );
+                let reps = add_product_reps(&mut w, &ids, name, &breps, &surfaces);
+                products += 1;
+                let pp = PartProduct { definition: ids.definition, reps };
+                add_occurrence(
+                    &mut w,
+                    name,
+                    &pp,
+                    &mat4::identity(),
+                    root.definition,
+                    root_rep,
+                    &mut occ_index,
+                );
+                instances += 1;
+            },
+        }
+    }
+
+    let colors = write_styles(&mut w, &color_items);
+    w.footer();
+    let bytes = w.out.into_bytes();
+    let export = SceneExport {
+        solids: counts.solids,
+        surfaces: counts.surfaces,
+        faces: counts.faces,
+        products,
+        instances,
+        colors,
+        bytes: bytes.len(),
+    };
+    (bytes, export)
+}
+
+/// Workspace-aware scene STEP writer used by the engine.
+pub fn write_scene_step_in(
+    workspace: &crate::Workspace,
+    path: &str,
+    scene: &crate::interchange::ExportScene<'_>,
+    title: &str,
+) -> Result<(String, SceneExport), Error> {
+    let (bytes, export) = scene_step_bytes(scene, title);
+    if export.faces == 0 || export.solids + export.surfaces == 0 {
+        return Err(Error::Invalid(
+            "STEP export produced no faces (hint: geometry was empty or collapsed)".into(),
+        ));
+    }
+    let resolved = workspace.write_bytes(path, &bytes)?;
+    Ok((resolved, export))
 }
 
 fn ids(values: &[usize]) -> String {

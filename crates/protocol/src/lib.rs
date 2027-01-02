@@ -1332,6 +1332,68 @@ pub enum Command {
         config: Option<String>,
     },
 
+    /// Write a glTF 2.0 (`.gltf`) asset of the selected solids' **world-space**
+    /// geometry (default: every visible solid; hidden consumed boolean sources
+    /// and construction sketches are skipped). Mesh data are embedded in a
+    /// base64 data URI, so the `.gltf` is self-contained. Nodes keep object
+    /// names, colors, print materials and assembly instance hierarchy; a path
+    /// ending in `.glb` writes the binary GLB container instead. A session
+    /// command, not part of the program — exporting changes no state.
+    #[serde(rename = "export_gltf")]
+    ExportGltf {
+        doc: DocId,
+        /// Filesystem path the *server* writes to; absolute paths avoid
+        /// surprises about the server's working directory.
+        path: String,
+        #[serde(default)]
+        entities: Option<Vec<EntityId>>,
+        /// Export a named configuration without changing the active one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<String>,
+    },
+
+    /// Write a binary glTF 2.0 (`.glb`) container of the selected solids'
+    /// **world-space** geometry. Same selection, materials and instance
+    /// hierarchy as [`Command::ExportGltf`], with the JSON and BIN chunks in
+    /// one file. A session command, not part of the program.
+    #[serde(rename = "export_glb")]
+    ExportGlb {
+        doc: DocId,
+        path: String,
+        #[serde(default)]
+        entities: Option<Vec<EntityId>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<String>,
+    },
+
+    /// Write a Wavefront OBJ of the selected solids' **world-space** geometry
+    /// (default: every visible solid; sketches skipped). Keeps object names,
+    /// flat/crease normals, material/color names and a companion `.mtl`
+    /// library beside the file. A session command, not part of the program.
+    #[serde(rename = "export_obj")]
+    ExportObj {
+        doc: DocId,
+        path: String,
+        #[serde(default)]
+        entities: Option<Vec<EntityId>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<String>,
+    },
+
+    /// Write an ASCII Stanford PLY of the selected solids' **world-space**
+    /// geometry (default: every visible solid; sketches skipped), carrying
+    /// positions, normals, per-vertex RGBA and triangle faces. A session
+    /// command, not part of the program.
+    #[serde(rename = "export_ply")]
+    ExportPly {
+        doc: DocId,
+        path: String,
+        #[serde(default)]
+        entities: Option<Vec<EntityId>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<String>,
+    },
+
     /// Write the document to a `.wcad` file: its program plus the current
     /// parameter values (see [`DocumentSnapshot`]). Geometry is not stored;
     /// opening replays the program. The file is pretty-printed and
@@ -2565,6 +2627,10 @@ impl Command {
             Command::ExportDxf { doc, .. } => CommandMeta::query("export_dxf", Some(*doc)),
             Command::ExportSvg { doc, .. } => CommandMeta::query("export_svg", Some(*doc)),
             Command::ExportStep { doc, .. } => CommandMeta::query("export_step", Some(*doc)),
+            Command::ExportGltf { doc, .. } => CommandMeta::query("export_gltf", Some(*doc)),
+            Command::ExportGlb { doc, .. } => CommandMeta::query("export_glb", Some(*doc)),
+            Command::ExportObj { doc, .. } => CommandMeta::query("export_obj", Some(*doc)),
+            Command::ExportPly { doc, .. } => CommandMeta::query("export_ply", Some(*doc)),
             Command::SaveDocument { doc, .. } => CommandMeta::query("save_document", Some(*doc)),
             Command::OpenDocument { .. } => CommandMeta::session("open_document", None),
             Command::GetProgram { doc } => CommandMeta::query("get_program", Some(*doc)),
@@ -2742,6 +2808,10 @@ impl Command {
             | Command::ExportDxf { doc: d, .. }
             | Command::ExportSvg { doc: d, .. }
             | Command::ExportStep { doc: d, .. }
+            | Command::ExportGltf { doc: d, .. }
+            | Command::ExportGlb { doc: d, .. }
+            | Command::ExportObj { doc: d, .. }
+            | Command::ExportPly { doc: d, .. }
             | Command::SaveDocument { doc: d, .. }
             | Command::GetProgram { doc: d }
             | Command::PatchProgram { doc: d, .. }
@@ -5422,6 +5492,12 @@ pub enum CommandResult {
         doc: DocId,
         path: String,
         objects: usize,
+        /// Placed assembly instances written as component objects + build items.
+        #[serde(default)]
+        instances: usize,
+        /// Distinct material/color bases in the package.
+        #[serde(default)]
+        materials: usize,
         tris: usize,
         bytes: usize,
     },
@@ -5452,6 +5528,61 @@ pub enum CommandResult {
         solids: usize,
         surfaces: usize,
         faces: usize,
+        /// Product definitions in the STEP assembly tree.
+        #[serde(default)]
+        products: usize,
+        /// `NEXT_ASSEMBLY_USAGE_OCCURRENCE` placements.
+        #[serde(default)]
+        instances: usize,
+        /// Distinct colors styled in the file.
+        #[serde(default)]
+        colors: usize,
+        bytes: usize,
+    },
+    /// A glTF or GLB file was written. `nodes`, `meshes` and `materials`
+    /// count the JSON asset entries; `tris` counts triangles in the placed
+    /// scene (instances expand); `format` is `gltf` or `glb`.
+    #[serde(rename = "gltf_exported")]
+    GltfExported {
+        doc: DocId,
+        path: String,
+        format: String,
+        nodes: usize,
+        meshes: usize,
+        materials: usize,
+        tris: usize,
+        bytes: usize,
+    },
+    /// A binary GLB file was written (same fields as [`Self::GltfExported`]).
+    #[serde(rename = "glb_exported")]
+    GlbExported {
+        doc: DocId,
+        path: String,
+        nodes: usize,
+        meshes: usize,
+        materials: usize,
+        tris: usize,
+        bytes: usize,
+    },
+    /// A Wavefront OBJ file was written. `materials_path` is the companion
+    /// `.mtl` library when one was written.
+    ObjExported {
+        doc: DocId,
+        path: String,
+        entities: usize,
+        vertices: usize,
+        tris: usize,
+        bytes: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        materials_path: Option<String>,
+    },
+    /// An ASCII PLY file was written.
+    PlyExported {
+        doc: DocId,
+        path: String,
+        entities: usize,
+        vertices: usize,
+        tris: usize,
         bytes: usize,
     },
     DocumentSaved {
