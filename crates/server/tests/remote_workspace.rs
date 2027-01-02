@@ -567,3 +567,39 @@ fn a_non_reading_tcp_client_cannot_exhaust_or_block_the_engine() {
     assert_eq!(scene["scene"]["entities"].as_array().unwrap().len(), 2);
     drop(slow);
 }
+
+#[test]
+fn scene_revisions_and_deltas_travel_over_the_wire() {
+    let engine = start("deltas");
+    let mut client = Client::connect(&engine);
+    ok(&client.call("create_document", json!({"name": "deltas"})));
+    ok(&client.call(
+        "add_box",
+        json!({"doc": 1, "name": "a", "center": [0, 0, 5], "size": [10, 10, 10]}),
+    ));
+    let full = client.call("get_scene", json!({"doc": 1}));
+    let scene = &ok(&full)["scene"];
+    let revision = scene["revision"].as_u64().expect("scene revision");
+    assert_eq!(revision, 1);
+    assert!(scene.get("delta").is_none());
+    assert!(scene.get("removed").is_none());
+    assert_eq!(scene["entities"].as_array().unwrap().len(), 1);
+
+    ok(&client.call(
+        "add_box",
+        json!({"doc": 1, "name": "b", "center": [20, 0, 5], "size": [10, 10, 10]}),
+    ));
+    let delta = client.call("get_scene", json!({"doc": 1, "since": revision}));
+    let scene = &ok(&delta)["scene"];
+    assert_eq!(scene["revision"], revision + 1);
+    assert_eq!(scene["delta"], true);
+    assert!(scene.get("removed").is_none());
+    let entities = scene["entities"].as_array().unwrap();
+    assert_eq!(entities.len(), 1, "only the added entity is transferred");
+    assert_eq!(entities[0]["name"], "b");
+
+    let stale = client.call("get_scene", json!({"doc": 1, "since": 9999}));
+    let scene = &ok(&stale)["scene"];
+    assert!(scene.get("delta").is_none(), "stale since falls back to full");
+    assert_eq!(scene["entities"].as_array().unwrap().len(), 2);
+}

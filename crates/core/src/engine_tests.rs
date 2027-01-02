@@ -65,7 +65,7 @@ fn vec3(v: f64) -> SVec3 {
 
 /// Mesh bounding-box extent along one axis.
 fn extent(e: &mut Engine, entity: EntityId, axis: usize) -> f64 {
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let mesh = entities.iter().find(|x| x.id == entity).unwrap().mesh.as_ref().unwrap();
             let values: Vec<f64> = mesh.positions.iter().map(|p| p[axis] as f64).collect();
@@ -215,7 +215,7 @@ fn ids_stable_across_parameter_changes() {
         derived: false,
     })
     .unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let ids: Vec<u64> = entities.iter().map(|x| x.id).collect();
             assert_eq!(ids, vec![a, b], "replay must reuse identical ids");
@@ -269,7 +269,7 @@ fn failed_commands_leave_no_trace() {
         derived: false,
     })
     .unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert_eq!(entities.len(), 1);
             assert_eq!(entities[0].id, id);
@@ -296,7 +296,7 @@ fn undo_restores_state() {
     };
     e.execute(Command::Delete { doc: 1, entity: id }).unwrap();
     e.execute(Command::Undo { doc: 1 }).unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert_eq!(entities.len(), 1);
             assert_eq!(entities[0].id, id);
@@ -304,7 +304,7 @@ fn undo_restores_state() {
         r => panic!("unexpected result {r:?}"),
     }
     e.execute(Command::Redo { doc: 1 }).unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert!(entities.is_empty()),
         r => panic!("unexpected result {r:?}"),
     }
@@ -336,7 +336,7 @@ fn transform_composes_correctly() {
     pivot: None,
     })
     .unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let m = entities[0].transform;
             assert_eq!(m[3], [1.0, 2.0, 3.0, 1.0]);
@@ -588,7 +588,7 @@ fn boolean_union_fuses_overlapping_solids() {
     let xext = xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min);
     assert!((xext - 15.0).abs() < 1e-4, "expected x extent 15, got {xext}");
     // Sources still exist.
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert_eq!(entities.len(), 3),
         r => panic!("unexpected result {r:?}"),
     }
@@ -674,7 +674,7 @@ fn boolean_replays_parametrically() {
         unit: None,
         derived: false,
     }).unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let ids: Vec<u64> = entities.iter().map(|x| x.id).collect();
             assert_eq!(ids, vec![a, b, uid], "replay must reuse identical ids through booleans");
@@ -709,7 +709,7 @@ fn undo_restores_boolean() {
         r => panic!("unexpected result {r:?}"),
     };
     e.execute(Command::Undo { doc: 1 }).unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert_eq!(entities.len(), 2, "undo must remove the boolean entity");
             assert!(entities.iter().all(|x| x.id != uid));
@@ -717,7 +717,7 @@ fn undo_restores_boolean() {
         r => panic!("unexpected result {r:?}"),
     }
     e.execute(Command::Redo { doc: 1 }).unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert_eq!(entities.len(), 3),
         r => panic!("unexpected result {r:?}"),
     }
@@ -2017,7 +2017,7 @@ fn two_d_export_is_a_session_command() {
         r => panic!("unexpected result {r:?}"),
     };
     assert_eq!(before, after, "export must not enter the program");
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert_eq!(entities.len(), 1),
         r => panic!("unexpected result {r:?}"),
     }
@@ -2222,7 +2222,7 @@ fn step_export_writes_a_world_space_faceted_brep() {
         std::fs::read(&first_path).unwrap(),
         std::fs::read(&second_path).unwrap()
     );
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert_eq!(entities.len(), 1),
         r => panic!("unexpected result {r:?}"),
     }
@@ -2321,7 +2321,7 @@ fn constrain(
 }
 
 fn sketch_snapshot(e: &mut Engine, sketch: EntityId) -> wright_protocol::SketchSnapshot {
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => entities
             .iter()
             .find(|x| x.id == sketch)
@@ -2413,7 +2413,7 @@ fn sketch_rectangle_via_commands() {
     assert!((line_len(a) - 40.0).abs() < 1e-5);
     assert!((line_len(b) - 30.0).abs() < 1e-5);
     // Sketches contribute display ribbons, never empty geometry.
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert!(!entities[0].mesh.as_ref().unwrap().positions.is_empty());
             assert!(entities[0].mesh.as_ref().unwrap().positions.iter().all(|p| p[2] == 0.0));
@@ -2485,7 +2485,7 @@ fn arc_spline_and_construction_extrude_through_the_bus() {
         r => panic!("unexpected result {r:?}"),
     };
     assert_eq!(new_doc, 2);
-    let scene = match reopened.execute(Command::GetScene { doc: new_doc, include_meshes: true, include_hidden: true }).unwrap() {
+    let scene = match reopened.execute(Command::GetScene { doc: new_doc, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => entities,
         r => panic!("unexpected result {r:?}"),
     };
@@ -2811,7 +2811,7 @@ fn extrude(e: &mut Engine, sketch: EntityId, distance: Scalar) -> (EntityId, f64
 }
 
 fn entity_snapshot(e: &mut Engine, id: EntityId) -> EntitySnapshot {
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => entities.into_iter().find(|x| x.id == id).unwrap(),
         r => panic!("unexpected result {r:?}"),
     }
@@ -2984,7 +2984,7 @@ fn deleting_a_sketch_cascades_to_its_solids() {
         },
         r => panic!("unexpected result {r:?}"),
     }
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert!(entities.is_empty(), "solid should cascade"),
         r => panic!("unexpected result {r:?}"),
     }
@@ -3109,7 +3109,7 @@ fn consumed_boolean_sources_are_hidden_from_queries_and_exports() {
     };
 
     // get_scene still lists everything, flagging consumed sources.
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             for entity in &entities {
                 let expected_hidden = entity.id != union;
@@ -3356,7 +3356,7 @@ fn undo_restores_extrude() {
     let (s, _) = rect_sketch(&mut e, 10.0, 10.0);
     let (id, volume, _) = extrude(&mut e, s, num(2.0));
     e.execute(Command::Undo { doc: 1 }).unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert_eq!(entities.len(), 1, "undo removes the solid");
             assert_eq!(entities[0].id, s);
@@ -3364,7 +3364,7 @@ fn undo_restores_extrude() {
         r => panic!("unexpected result {r:?}"),
     }
     e.execute(Command::Redo { doc: 1 }).unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let solid = entities.iter().find(|x| x.id == id).expect("solid restored");
             let zs: Vec<f64> = solid.mesh.as_ref().unwrap().positions.iter().map(|p| p[2] as f64).collect();
@@ -3853,7 +3853,7 @@ fn changing_a_parameter_keeps_its_description() {
 /// placement and mesh bits. Comparing the serialized snapshots catches
 /// any drift in replay.
 fn entities_json(e: &mut Engine, doc: DocId) -> String {
-    match e.execute(Command::GetScene { doc, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => serde_json::to_string(&entities).unwrap(),
         r => panic!("unexpected result {r:?}"),
     }
@@ -3862,7 +3862,7 @@ fn entities_json(e: &mut Engine, doc: DocId) -> String {
 /// Z extent of the whole scene (solids and sketch ribbons both sit at
 /// z = 0..height, so this measures the extrusion).
 fn scene_z_extent(e: &mut Engine, doc: DocId) -> f64 {
-    match e.execute(Command::GetScene { doc, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let zs: Vec<f64> = entities
                 .iter()
@@ -4519,7 +4519,7 @@ fn fillet_replays_with_the_parameters() {
     })
     .unwrap();
     assert!((volume_of(&mut e, id) - v2).abs() < 1e-6);
-    let ids: Vec<EntityId> = match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    let ids: Vec<EntityId> = match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => entities.iter().map(|x| x.id).collect(),
         r => panic!("unexpected result {r:?}"),
     };
@@ -5135,7 +5135,7 @@ fn validate_reports_a_printable_box() {
     assert_eq!(program_after, program_before);
     e.execute(Command::Undo { doc: 1 }).unwrap();
     assert!(matches!(
-        e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap(),
+        e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap(),
         CommandResult::Scene { entities, .. } if entities.is_empty()
     ));
 }
@@ -7216,7 +7216,7 @@ fn instance_override_change_matches_a_cold_replay() {
 // --- shape leverage (M16) -------------------------------------------------
 
 fn entity_translation(e: &mut Engine, id: EntityId) -> Vec3 {
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             entities.iter().find(|x| x.id == id).unwrap().translation
         },
@@ -7280,13 +7280,13 @@ fn patterns_and_mirror_create_the_expected_copies() {
     for (i, id) in copies.iter().enumerate() {
         assert!((entity_translation(&mut excluded, *id)[0] - (10.0 + 20.0 * i as f64)).abs() < 1e-6);
     }
-    match excluded.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match excluded.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert!(entities.iter().find(|x| x.id == seed).unwrap().hidden);
         },
         r => panic!("unexpected result {r:?}"),
     }
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert_eq!(entities.iter().find(|x| x.id == line[0]).unwrap().name, "box 1");
         },
@@ -7349,7 +7349,7 @@ fn patterns_and_mirror_create_the_expected_copies() {
             assert!((got[k] - want[k]).abs() < 1e-4, "{id}: {got:?} vs {want:?}");
         }
     }
-    match phased.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match phased.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert!(!entities.iter().find(|x| x.id == src).unwrap().hidden);
         },
@@ -7383,7 +7383,7 @@ fn patterns_and_mirror_create_the_expected_copies() {
             assert!((got[k] - want[k]).abs() < 1e-4, "{id}: {got:?} vs {want:?}");
         }
     }
-    match excluded.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match excluded.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert!(entities.iter().find(|x| x.id == seed).unwrap().hidden);
             for id in &copies {
@@ -7446,7 +7446,7 @@ fn patterns_replay_with_the_program_and_follow_the_source() {
     // A knob change replays the pattern; the copy at x = 20 grows with its
     // source, and the ids stay stable.
     set_param(&mut e, "w", 14.0);
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let ids: Vec<u64> = entities.iter().map(|x| x.id).collect();
             assert_eq!(ids, vec![1, 2, 3]);
@@ -7464,7 +7464,7 @@ fn patterns_replay_with_the_program_and_follow_the_source() {
     // Deleting the source takes its copies with it (no dangling refs on
     // replay).
     e.execute(Command::Delete { doc: 1, entity: source }).unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert!(entities.is_empty()),
         r => panic!("unexpected result {r:?}"),
     }
@@ -7499,7 +7499,7 @@ fn shell_and_hole_reshape_in_place_and_replay() {
     let expected = 40.0 * 30.0 * 20.0 - 36.0 * 26.0 * 18.0;
     assert!((shelled - expected).abs() / expected < 0.01, "volume {shelled} vs {expected}");
     // The entity keeps its id and gains a cavity, not a second entity.
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert_eq!(entities.len(), 1),
         r => panic!("unexpected result {r:?}"),
     }
@@ -7539,7 +7539,7 @@ fn shell_and_hole_reshape_in_place_and_replay() {
     set_param(&mut e, "wall", 3.0);
     let thicker = volume_of(&mut e, body);
     assert!(thicker > drilled, "a thicker wall leaves more material: {thicker} vs {drilled}");
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert_eq!(entities.len(), 1),
         r => panic!("unexpected result {r:?}"),
     }
@@ -7983,7 +7983,7 @@ fn import_mesh_is_a_self_contained_program_step() {
         r => panic!("unexpected result {r:?}"),
     }
 
-    let bbox = match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    let bbox = match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => entities[0].world_bbox,
         r => panic!("unexpected result {r:?}"),
     };
@@ -8046,7 +8046,7 @@ fn import_mesh_is_a_self_contained_program_step() {
     for _ in 0..3 {
         e.execute(Command::Undo { doc: 1 }).unwrap();
     }
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert!(entities.is_empty()),
         r => panic!("unexpected result {r:?}"),
     }
@@ -8428,7 +8428,7 @@ fn import_mesh_applies_scale_and_rejects_bad_meshes() {
         color: None,
     })
     .unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             assert_eq!(entities[0].name, "scaled");
             assert_eq!(entities[0].world_bbox.min, [-12.5, -12.5, -12.5]);
@@ -8452,7 +8452,7 @@ fn import_mesh_applies_scale_and_rejects_bad_meshes() {
         color: None,
     })
     .unwrap();
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let ent = entities.iter().find(|x| x.name == "offset").unwrap();
             assert_eq!(ent.translation, [100.0, 20.0, 5.0]);
@@ -9130,7 +9130,7 @@ fn program_of(e: &mut Engine) -> (Vec<Command>, Vec<usize>) {
 }
 
 fn entity_ids(e: &mut Engine) -> Vec<EntityId> {
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => entities.into_iter().map(|x| x.id).collect(),
         r => panic!("unexpected result {r:?}"),
     }
@@ -10208,7 +10208,7 @@ fn configurations_apply_overrides_and_switch_without_compounding() {
     e.execute(Command::ApplyConfig { doc: 1, name: Some("large".into()) }).unwrap();
     assert_eq!(param_value(&mut e, "w"), 20.0);
     assert_eq!(param_value(&mut e, "area"), 160.0);
-    let bbox = match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    let bbox = match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => entities
             .iter()
             .find(|s| s.id == part)
@@ -10409,7 +10409,7 @@ fn named_datums_place_sketches_and_follow_parameters() {
         CommandResult::SolidCreated { entity, .. } => entity,
         r => panic!("unexpected result {r:?}"),
     };
-    let bbox = |e: &mut Engine| match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    let bbox = |e: &mut Engine| match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             entities.iter().find(|s| s.id == solid).unwrap().world_bbox
         },
@@ -10427,7 +10427,7 @@ fn named_datums_place_sketches_and_follow_parameters() {
         .unwrap();
     let mut b = Engine::new();
     b.execute(Command::OpenDocument { path: wcad, name: None }).unwrap();
-    let bbox = match b.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    let bbox = match b.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             entities.iter().find(|s| s.id == solid).unwrap().world_bbox
         },
@@ -10646,7 +10646,7 @@ fn sketch_pattern_repeats_elements_and_their_constraints() {
         CommandResult::SketchEdited { created, .. } => assert_eq!(created.len(), 2),
         r => panic!("unexpected result {r:?}"),
     }
-    let snap = match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    let snap = match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { mut entities, .. } => entities.remove(0),
         r => panic!("unexpected result {r:?}"),
     };
@@ -11288,7 +11288,7 @@ fn updating_or_removing_a_named_datum_replays_dependents() {
         CommandResult::SolidCreated { entity, .. } => entity,
         r => panic!("unexpected result {r:?}"),
     };
-    let bbox_z = |e: &mut Engine| match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    let bbox_z = |e: &mut Engine| match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let b = entities.iter().find(|x| x.id == solid).unwrap().world_bbox;
             (b.min[2], b.max[2])
@@ -11422,7 +11422,7 @@ fn non_finite_scalars_and_expressions_are_rejected() {
         })
         .unwrap_err();
     assert!(err.to_string().contains("32-bit float"), "{err}");
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => assert!(entities.is_empty()),
         r => panic!("unexpected result {r:?}"),
     }
@@ -11461,7 +11461,7 @@ fn non_finite_scalars_and_expressions_are_rejected() {
             "{expr}: {err}"
         );
     }
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let e = entities.iter().find(|x| x.id == id).unwrap();
             assert_eq!(e.scale, [1.0, 1.0, 1.0], "failed transforms must not stick");
@@ -11689,7 +11689,7 @@ fn default_solid_and_sketch_colors_are_consistent_across_paths() {
         r => panic!("unexpected result {r:?}"),
     };
 
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => {
             let color_of = |id: EntityId| {
                 entities.iter().find(|x| x.id == id).expect("entity in scene").color
@@ -11723,7 +11723,7 @@ fn display_units_convert_reports_but_not_geometry_or_program() {
         r => panic!("unexpected result {r:?}"),
     }
 
-    let before = match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    let before = match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { entities, .. } => serde_json::to_string(&entities).unwrap(),
         r => panic!("unexpected result {r:?}"),
     };
@@ -11739,7 +11739,7 @@ fn display_units_convert_reports_but_not_geometry_or_program() {
         CommandResult::Units { units, .. } => assert_eq!(units, LengthUnit::Inch),
         r => panic!("unexpected result {r:?}"),
     }
-    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }).unwrap() {
+    match e.execute(Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }).unwrap() {
         CommandResult::Scene { units, entities, .. } => {
             assert_eq!(units, LengthUnit::Inch);
             assert_eq!(
@@ -11985,6 +11985,7 @@ fn get_scene_summary_projection_matches_full_scene_metadata() {
             doc: 1,
             include_meshes: true,
             include_hidden: true,
+            since: None,
         })
         .unwrap()
     {
@@ -11996,6 +11997,7 @@ fn get_scene_summary_projection_matches_full_scene_metadata() {
             doc: 1,
             include_meshes: false,
             include_hidden: true,
+            since: None,
         })
         .unwrap()
     {
@@ -12064,6 +12066,7 @@ fn get_scene_hidden_filtering_uses_derived_hidden_entities() {
             doc: 1,
             include_meshes: true,
             include_hidden: true,
+            since: None,
         })
         .unwrap()
     {
@@ -12080,6 +12083,7 @@ fn get_scene_hidden_filtering_uses_derived_hidden_entities() {
             doc: 1,
             include_meshes: true,
             include_hidden: false,
+            since: None,
         })
         .unwrap()
     {
@@ -12096,6 +12100,7 @@ fn get_scene_hidden_filtering_uses_derived_hidden_entities() {
             doc: 1,
             include_meshes: false,
             include_hidden: false,
+            since: None,
         })
         .unwrap()
     {
@@ -12131,6 +12136,7 @@ fn get_scene_default_projection_is_still_the_full_scene() {
             doc: 1,
             include_meshes: true,
             include_hidden: true,
+            since: None,
         })
         .unwrap()
     {
@@ -12146,6 +12152,147 @@ fn get_scene_default_projection_is_still_the_full_scene() {
         assert!(json.get("mesh").is_some());
         assert!(json.get("mesh_stats").is_none());
     }
+}
+
+// --- M31 scene revisions and deltas -----------------------------------------
+
+fn scene_delta(
+    e: &mut Engine,
+    since: Option<u64>,
+    include_hidden: bool,
+) -> (Vec<EntitySnapshot>, u64, bool, Vec<EntityId>) {
+    match e
+        .execute(Command::GetScene {
+            doc: 1,
+            include_meshes: true,
+            include_hidden,
+            since,
+        })
+        .unwrap()
+    {
+        CommandResult::Scene { entities, revision, delta, removed, .. } => (
+            entities,
+            revision.expect("new engines always report a revision"),
+            delta,
+            removed,
+        ),
+        r => panic!("unexpected result {r:?}"),
+    }
+}
+
+#[test]
+fn scene_delta_reports_added_changed_and_removed_entities() {
+    let mut e = engine();
+    let (entities, rev, delta, removed) = scene_delta(&mut e, None, true);
+    assert_eq!(rev, 0);
+    assert!(!delta);
+    assert!(entities.is_empty());
+    assert!(removed.is_empty());
+
+    let a = add_box(&mut e, [0.0, 0.0, 5.0], [10.0, 10.0, 10.0]);
+    let (entities, rev, delta, removed) = scene_delta(&mut e, None, true);
+    assert_eq!(rev, 1);
+    assert!(!delta, "omitting since is always a full snapshot");
+    assert_eq!(entities.iter().map(|x| x.id).collect::<Vec<_>>(), vec![a]);
+    assert!(removed.is_empty());
+
+    // A baseline at the same revision has nothing to report.
+    let (entities, rev, delta, removed) = scene_delta(&mut e, Some(rev), true);
+    assert_eq!(rev, 1);
+    assert!(delta);
+    assert!(entities.is_empty());
+    assert!(removed.is_empty());
+
+    // Adding an entity yields only that entity.
+    let b = add_box(&mut e, [20.0, 0.0, 5.0], [10.0, 10.0, 10.0]);
+    let (entities, rev, delta, removed) = scene_delta(&mut e, Some(1), true);
+    assert_eq!(rev, 2);
+    assert!(delta);
+    assert_eq!(entities.iter().map(|x| x.id).collect::<Vec<_>>(), vec![b]);
+    assert!(removed.is_empty());
+
+    // Changing a property resends that entity without touching the other.
+    e.execute(Command::SetColor {
+        doc: 1,
+        entity: a,
+        color: [1.0, 0.0, 0.0, 1.0],
+    })
+    .unwrap();
+    let (entities, rev, delta, removed) = scene_delta(&mut e, Some(2), true);
+    assert_eq!(rev, 3);
+    assert!(delta);
+    assert_eq!(entities.iter().map(|x| x.id).collect::<Vec<_>>(), vec![a]);
+    assert_eq!(entities[0].color, [1.0, 0.0, 0.0, 1.0]);
+    assert!(removed.is_empty());
+
+    // Deleting reports the id in removed and omits it from entities.
+    e.execute(Command::Delete { doc: 1, entity: b }).unwrap();
+    let (entities, rev, delta, removed) = scene_delta(&mut e, Some(3), true);
+    assert_eq!(rev, 4);
+    assert!(delta);
+    assert!(entities.is_empty());
+    assert_eq!(removed, vec![b]);
+
+    // A failed mutation does not advance the revision.
+    assert!(e.execute(Command::Delete { doc: 1, entity: 999 }).is_err());
+    let (_, rev_after_error, _, _) = scene_delta(&mut e, Some(4), true);
+    assert_eq!(rev_after_error, 4);
+}
+
+#[test]
+fn scene_delta_tracks_hidden_projection_changes() {
+    let mut e = engine();
+    let a = add_box(&mut e, [0.0, 0.0, 5.0], [10.0, 10.0, 10.0]);
+    let b = add_box(&mut e, [5.0, 0.0, 5.0], [10.0, 10.0, 10.0]);
+    // Baseline with hidden entities hidden (the renderer's default view).
+    let (entities, rev, delta, _) = scene_delta(&mut e, None, false);
+    assert!(!delta);
+    assert_eq!(entities.len(), 2);
+
+    let fused = union(&mut e, &[a, b]);
+    // Asking from that baseline removes the newly hidden operands and adds
+    // the boolean result.
+    let (entities, rev2, delta, removed) = scene_delta(&mut e, Some(rev), false);
+    assert!(rev2 > rev);
+    assert!(delta);
+    assert_eq!(entities.iter().map(|x| x.id).collect::<Vec<_>>(), vec![fused]);
+    assert_eq!(removed, vec![a, b]);
+
+    // A baseline served with a different include_hidden projection is not
+    // mixed with this one: the engine falls back to a full snapshot.
+    let (entities, rev3, delta, removed) = scene_delta(&mut e, Some(rev2), true);
+    assert_eq!(rev3, rev2);
+    assert!(!delta);
+    assert_eq!(entities.len(), 3);
+    assert!(removed.is_empty());
+    assert!(entities.iter().filter(|x| x.id != fused).all(|x| x.hidden));
+}
+
+#[test]
+fn scene_delta_falls_back_to_full_for_unknown_or_evicted_revisions() {
+    let mut e = engine();
+    let a = add_box(&mut e, [0.0, 0.0, 5.0], [10.0, 10.0, 10.0]);
+    let (_, rev, _, _) = scene_delta(&mut e, None, true);
+    let (entities, rev2, delta, removed) = scene_delta(&mut e, Some(rev + 1000), true);
+    assert_eq!(rev2, rev);
+    assert!(!delta, "unknown baseline must return a full snapshot");
+    assert_eq!(entities.iter().map(|x| x.id).collect::<Vec<_>>(), vec![a]);
+    assert!(removed.is_empty());
+
+    // Serve enough revisions to evict the original baseline; the old `since`
+    // must then fall back to full instead of guessing a partial diff.
+    for i in 0..crate::document::SCENE_HISTORY_LIMIT + 2 {
+        e.execute(Command::SetColor {
+            doc: 1,
+            entity: a,
+            color: [(i % 2) as f32, 0.5, 0.5, 1.0],
+        })
+        .unwrap();
+        let _ = scene_delta(&mut e, None, true);
+    }
+    let (entities, _, delta, _) = scene_delta(&mut e, Some(rev), true);
+    assert!(!delta);
+    assert_eq!(entities.len(), 1);
 }
 
 // --- M30 interoperability breadth -------------------------------------------
@@ -12462,7 +12609,7 @@ fn m30_assembly_instances_survive_3mf_step_and_gltf() {
         r => panic!("unexpected result {r:?}"),
     }
     match e
-        .execute(Command::GetScene { doc: 2, include_meshes: true, include_hidden: true })
+        .execute(Command::GetScene { doc: 2, include_meshes: true, include_hidden: true, since: None })
         .unwrap()
     {
         CommandResult::Scene { entities, .. } => {

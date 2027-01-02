@@ -14,7 +14,11 @@ use wright_protocol::{
 pub struct FetchedScene {
     pub docs: Vec<DocInfo>,
     pub doc: Option<DocId>,
+    /// Full scene, or only added/changed entities when `delta` is true.
     pub entities: Vec<EntitySnapshot>,
+    pub revision: Option<u64>,
+    pub delta: bool,
+    pub removed: Vec<wright_protocol::EntityId>,
 }
 
 /// Resolve a viewer's preferred document against the live document list.
@@ -25,7 +29,12 @@ pub fn select_document(docs: &[DocInfo], want: Option<DocId>) -> Option<DocId> {
         .or_else(|| docs.first().map(|d| d.doc))
 }
 
-pub fn fetch_scene(host: &str, port: u16, want: Option<DocId>) -> Result<FetchedScene, String> {
+pub fn fetch_scene(
+    host: &str,
+    port: u16,
+    want: Option<DocId>,
+    since: Option<(DocId, u64)>,
+) -> Result<FetchedScene, String> {
     let mut conn = Connection::open(host, port)?;
 
     let docs = match conn.call("list_documents", "{}")? {
@@ -34,14 +43,28 @@ pub fn fetch_scene(host: &str, port: u16, want: Option<DocId>) -> Result<Fetched
     };
     let doc = select_document(&docs, want);
 
-    let entities = match doc {
-        Some(doc) => match conn.call("get_scene", &format!(r#"{{"doc":{doc}}}"#))? {
-            CommandResult::Scene { entities, .. } => entities,
+    let mut entities = Vec::new();
+    let mut revision = None;
+    let mut delta = false;
+    let mut removed = Vec::new();
+    if let Some(doc) = doc {
+        let params = match since {
+            Some((at_doc, rev)) if at_doc == doc => {
+                format!(r#"{{"doc":{doc},"since":{rev}}}"#)
+            },
+            _ => format!(r#"{{"doc":{doc}}}"#),
+        };
+        match conn.call("get_scene", &params)? {
+            CommandResult::Scene { entities: found, revision: rev, delta: is_delta, removed: gone, .. } => {
+                entities = found;
+                revision = rev;
+                delta = is_delta;
+                removed = gone;
+            },
             other => return Err(format!("unexpected result: {other:?}")),
-        },
-        None => Vec::new(),
-    };
-    Ok(FetchedScene { docs, doc, entities })
+        }
+    }
+    Ok(FetchedScene { docs, doc, entities, revision, delta, removed })
 }
 
 /// Ask the engine what is under a world-space ray. A miss is `Ok(None)`;

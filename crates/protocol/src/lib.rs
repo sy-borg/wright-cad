@@ -857,6 +857,14 @@ pub enum Command {
         /// true preserves the existing scene contents.
         #[serde(default = "default_true")]
         include_hidden: bool,
+        /// Scene revision the caller already holds (from an earlier `scene`
+        /// result). When present and still known to the engine, the result is
+        /// an incremental delta from that revision: `entities` carries only
+        /// added/changed entities, `removed` lists ids no longer in the
+        /// projection, and `delta` is true. Omit it (or pass a stale
+        /// revision) for a full snapshot.
+        #[serde(default)]
+        since: Option<u64>,
     },
 
     /// Read a part document and make it available to `add_instance` under
@@ -5333,12 +5341,29 @@ pub enum CommandResult {
     Redone { doc: DocId },
     Scene {
         doc: DocId,
+        /// For a full result every entity in the requested projection; for a
+        /// delta result only entities added or changed since `since`.
         entities: Vec<EntitySnapshot>,
         /// The document's display unit. Scene geometry (meshes, transforms,
         /// bboxes) always stays in canonical millimeters so rendering and
         /// picking share one frame; this is metadata for labels/overlays.
         #[serde(default)]
         units: LengthUnit,
+        /// Monotonic runtime scene revision. Pass it back as `since` to get
+        /// an incremental delta. Runtime state (not saved in `.wcad`); it
+        /// restarts when a document is reopened. `None` only when reading a
+        /// response from an older engine that predates scene revisions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u64>,
+        /// True when `entities`/`removed` are a delta relative to the
+        /// caller's `since` revision. False for a full snapshot; the field is
+        /// omitted when false so older scene payloads keep their shape.
+        #[serde(default, skip_serializing_if = "is_false")]
+        delta: bool,
+        /// Entity ids that left the requested projection since `since`
+        /// (delta results only).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        removed: Vec<EntityId>,
     },
     /// A ray query (see [`Command::Pick`]). `hit` is `None` when the ray
     /// missed every solid; that is a valid answer, not an error.
@@ -6656,7 +6681,7 @@ mod tests {
             commands: vec![
                 Command::Initialize,
                 add_box(9),
-                Command::GetScene { doc: 9, include_meshes: true, include_hidden: true },
+                Command::GetScene { doc: 9, include_meshes: true, include_hidden: true, since: None },
             ],
             atomic: false,
         };
@@ -6671,7 +6696,7 @@ mod tests {
             commands: vec![
                 add_box(1),
                 Command::Batch {
-                    commands: vec![Command::GetScene { doc: 1, include_meshes: true, include_hidden: true }],
+                    commands: vec![Command::GetScene { doc: 1, include_meshes: true, include_hidden: true, since: None }],
                     atomic: true,
                 },
             ],
@@ -6944,10 +6969,11 @@ mod tests {
         let legacy: Command =
             serde_json::from_str(r#"{"method":"get_scene","doc":1}"#).expect("legacy parses");
         match legacy {
-            Command::GetScene { doc, include_meshes, include_hidden } => {
+            Command::GetScene { doc, include_meshes, include_hidden, since } => {
                 assert_eq!(doc, 1);
                 assert!(include_meshes);
                 assert!(include_hidden);
+                assert!(since.is_none());
             },
             other => panic!("unexpected command {other:?}"),
         }
@@ -6957,12 +6983,66 @@ mod tests {
         )
         .expect("projected parses");
         match projected {
-            Command::GetScene { doc, include_meshes, include_hidden } => {
+            Command::GetScene { doc, include_meshes, include_hidden, since } => {
                 assert_eq!(doc, 2);
                 assert!(!include_meshes);
                 assert!(!include_hidden);
+                assert!(since.is_none());
             },
             other => panic!("unexpected command {other:?}"),
+        }
+
+        let delta: Command = serde_json::from_str(
+            r#"{"method":"get_scene","doc":3,"since":17}"#,
+        )
+        .expect("delta parses");
+        match delta {
+            Command::GetScene { doc, since, .. } => {
+                assert_eq!(doc, 3);
+                assert_eq!(since, Some(17));
+            },
+            other => panic!("unexpected command {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scene_delta_fields_are_additive_and_old_payloads_still_parse() {
+        let delta = CommandResult::Scene {
+            doc: 1,
+            entities: Vec::new(),
+            units: LengthUnit::Millimeter,
+            revision: Some(4),
+            delta: true,
+            removed: vec![2, 3],
+        };
+        let value = serde_json::to_value(&delta).unwrap();
+        assert_eq!(value["scene"]["revision"], 4);
+        assert_eq!(value["scene"]["delta"], true);
+        assert_eq!(value["scene"]["removed"], serde_json::json!([2, 3]));
+
+        let full = CommandResult::Scene {
+            doc: 1,
+            entities: Vec::new(),
+            units: LengthUnit::Millimeter,
+            revision: Some(0),
+            delta: false,
+            removed: Vec::new(),
+        };
+        let value = serde_json::to_value(&full).unwrap();
+        assert_eq!(value["scene"]["revision"], 0);
+        assert!(value["scene"].get("delta").is_none());
+        assert!(value["scene"].get("removed").is_none());
+
+        let old: CommandResult =
+            serde_json::from_value(serde_json::json!({"scene": {"doc": 1, "entities": []}}))
+                .expect("old scene parses");
+        match old {
+            CommandResult::Scene { revision, delta, removed, .. } => {
+                assert_eq!(revision, None);
+                assert!(!delta);
+                assert!(removed.is_empty());
+            },
+            other => panic!("unexpected result {other:?}"),
         }
     }
 

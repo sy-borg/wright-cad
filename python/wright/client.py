@@ -2604,6 +2604,7 @@ class Wright:
         doc: int,
         meshes: bool = True,
         include_hidden: bool = True,
+        since: int | None = None,
     ) -> dict[str, Any]:
         """Scene snapshot: entities with transforms, colors and meshes.
 
@@ -2611,6 +2612,12 @@ class Wright:
         (``verts``/``tris``/``local_bbox``) instead of the raw ``mesh`` arrays.
         With ``include_hidden=False`` derived-hidden boolean operands and
         construction sketches are omitted.
+
+        The result carries a runtime scene ``revision``. Pass the last
+        revision as ``since`` to get an incremental delta: ``delta`` is true,
+        ``entities`` contains only added/changed entities, and ``removed``
+        lists ids that left the projection. A stale/unknown ``since`` (or an
+        older engine) returns a full snapshot with ``delta`` false or absent.
 
         Each entity's ``mesh`` is entity-local (geometry is baked around the
         entity origin; boolean/import results are recentered on their bbox
@@ -2626,12 +2633,14 @@ class Wright:
         reports such as :meth:`measure`, :meth:`validate` and
         :meth:`bill_of_materials` convert their numeric fields to that unit.
         """
-        return self._request(
-            "get_scene",
-            doc=doc,
-            include_meshes=meshes,
-            include_hidden=include_hidden,
-        )
+        params: dict[str, Any] = {
+            "doc": doc,
+            "include_meshes": meshes,
+            "include_hidden": include_hidden,
+        }
+        if since is not None:
+            params["since"] = since
+        return self._request("get_scene", **params)
 
     # -- stable references ---------------------------------------------------
 

@@ -71,10 +71,23 @@ except the caller:
   the new id.
 - Ordering per connection is guaranteed: the caller's response is written
   before other connections see the notification.
-- There is no revision counter. A connection that stays open cannot miss an
-  update (TCP ordering); a reconnecting client must resynchronize with
+- `scene_changed` carries no revision. A connection that stays open cannot
+  miss an update (TCP ordering); a reconnecting client must resynchronize with
   `list_documents` + `get_scene`. A gateway that needs a monotonic version can
-  count its own forwarded notifications.
+  count its own forwarded notifications or read the per-document revision from
+  `get_scene`.
+- **Scene revisions (additive):** every `get_scene` result carries a runtime
+  per-document `revision` (monotonic, never persisted; it restarts when the
+  document is reopened or the engine restarts). Passing that value back as
+  `since` returns an incremental delta when the engine still remembers that
+  baseline: `delta: true`, `entities` with only added/changed entities, and
+  `removed` with entity ids that left the requested projection (including
+  derived-hidden changes). A baseline is keyed by `include_hidden`, so changing
+  that flag requires a full fetch. A stale/unknown `since` — or an engine that
+  predates revisions — returns a full snapshot with `delta` absent/false. The delta is
+  additive; old clients ignore the new fields and continue to receive full
+  scenes. Revisions are derived runtime state and never change replay,
+  `.wcad` bytes or export geometry.
 
 ## Lifecycle and health
 

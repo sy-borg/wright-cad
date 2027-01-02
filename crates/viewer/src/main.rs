@@ -30,7 +30,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use wright_protocol::{DocId, DocInfo, EntitySnapshot, LengthUnit, Mat4, Mesh, PickHit, Ray, Rgba};
+use wright_protocol::{DocId, DocInfo, EntityId, EntitySnapshot, LengthUnit, Mat4, Mesh, PickHit, Ray, Rgba};
 use font8x8::UnicodeFonts;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -1673,6 +1673,25 @@ fn follow_changed(selected: Option<DocId>, doc: DocId) -> Option<DocId> {
     if selected.is_none() { Some(doc) } else { None }
 }
 
+/// Merge an incremental `get_scene{since}` delta onto the retained entities:
+/// remove ids that left the projection, then add/replace the incoming ones.
+/// The result keeps the engine's id-sorted order.
+fn merge_scene_delta(
+    current: &[EntitySnapshot],
+    incoming: Vec<EntitySnapshot>,
+    removed: &[EntityId],
+) -> Vec<EntitySnapshot> {
+    let mut merged: BTreeMap<EntityId, EntitySnapshot> =
+        current.iter().map(|entity| (entity.id, entity.clone())).collect();
+    for id in removed {
+        merged.remove(id);
+    }
+    for entity in incoming {
+        merged.insert(entity.id, entity);
+    }
+    merged.into_values().collect()
+}
+
 /// View-only toggles, bound to the keys named in the HUD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ViewToggle {
@@ -1740,6 +1759,8 @@ struct App {
     state: Option<State>,
     /// Receives an event whenever the server broadcasts `scene_changed`.
     reload_rx: Option<mpsc::Receiver<SceneEvent>>,
+    /// Last scene revision applied for `doc`, for `get_scene{since}` deltas.
+    scene_revision: Option<u64>,
 }
 
 impl App {
@@ -1759,6 +1780,7 @@ impl App {
             window: None,
             state: None,
             reload_rx: None,
+            scene_revision: None,
         }
     }
 
@@ -1832,7 +1854,8 @@ impl App {
             return;
         }
         let want = self.selected_doc.or(self.follow_doc);
-        match net::fetch_scene(&self.host, self.port, want) {
+        let since = self.doc.and_then(|doc| self.scene_revision.map(|rev| (doc, rev)));
+        match net::fetch_scene(&self.host, self.port, want, since) {
             Ok(fetched) => {
                 // A selected (or followed) document that has been closed
                 // falls back to "follow the first document" instead of
@@ -1843,7 +1866,32 @@ impl App {
                 if self.follow_doc.is_some() && fetched.doc != self.follow_doc {
                     self.follow_doc = None;
                 }
+                let doc_changed = self.doc != fetched.doc;
                 self.doc = fetched.doc;
+                if doc_changed {
+                    self.scene_revision = None;
+                }
+                // Apply a delta onto the last snapshot, or replace it with a
+                // full scene (first fetch, document switch, stale baseline or
+                // older engine). Keeping entity ids as keys preserves the
+                // engine's id-sorted scene order.
+                let mut entities = fetched.entities;
+                if fetched.delta {
+                    if let Some(state) = self.state.as_ref() {
+                        entities = merge_scene_delta(
+                            &state.entities,
+                            entities,
+                            &fetched.removed,
+                        );
+                    }
+                }
+                if fetched.delta && fetched.revision.is_none() {
+                    // A delta must always carry its new revision; ignore a
+                    // malformed response rather than reusing a stale one.
+                    self.scene_revision = None;
+                } else {
+                    self.scene_revision = fetched.revision;
+                }
                 let label = match fetched
                     .doc
                     .and_then(|id| fetched.docs.iter().find(|d| d.doc == id))
@@ -1853,7 +1901,7 @@ impl App {
                 };
                 eprintln!(
                     "scene: {label}, {} entities (live; Tab/[ ] switches, R = refresh)",
-                    fetched.entities.len()
+                    entities.len()
                 );
                 self.set_window_title(fetched.doc, &fetched.docs);
                 let Some(state) = self.state.as_mut() else { return };
@@ -1861,17 +1909,18 @@ impl App {
                 // marker, but keep the HUD text — the selector may still be
                 // what the human is about to hand to the agent.
                 if let PickState::Hit(hit) = &state.pick
-                    && !fetched.entities.iter().any(|e| e.id == hit.entity)
+                    && !entities.iter().any(|e| e.id == hit.entity)
                 {
                     state.pick = PickState::None;
                 }
                 state.set_documents(fetched.docs, fetched.doc);
-                state.set_scene(fetched.entities);
+                state.set_scene(entities);
             },
             Err(err) => {
                 eprintln!("scene fetch failed: {err}");
                 eprintln!("tip: start a server (`wright --tcp {0}`) and create a document via the Python client, then press R", self.port);
                 self.doc = None;
+                self.scene_revision = None;
                 self.set_window_title(None, &[]);
                 if let Some(state) = self.state.as_mut() {
                     state.set_documents(Vec::new(), None);
@@ -2178,10 +2227,18 @@ impl ApplicationHandler for App {
         // to the document on screen (or the empty-list case) matter, so a
         // busy neighbour document does not make this viewer re-fetch.
         let mut reload = false;
+        let mut reset_revision = false;
         if let Some(rx) = &self.reload_rx {
             while let Ok(event) = rx.try_recv() {
                 reload |= match event {
-                    SceneEvent::Refresh | SceneEvent::Changed(None) => true,
+                    SceneEvent::Refresh | SceneEvent::Changed(None) => {
+                        // A reconnect may have reached a restarted engine (or
+                        // a document-agnostic mutation); drop the old baseline
+                        // so the fetch is full instead of trusting a reused
+                        // runtime revision number.
+                        reset_revision = true;
+                        true
+                    },
                     SceneEvent::Changed(Some(doc)) => {
                         // Unpinned viewers follow the latest activity, so a
                         // script that creates or resets its own document
@@ -2198,6 +2255,9 @@ impl ApplicationHandler for App {
             }
         }
         if reload {
+            if reset_revision {
+                self.scene_revision = None;
+            }
             self.reload_scene();
         }
         if let Some(window) = &self.window {
@@ -2382,6 +2442,22 @@ mod tests {
         assert!(x > 0.2 && y > 0.0, "Y should point up-right, got {x},{y}");
         let (x, y, _) = project(&m, [0.0, 0.0, 1.0]);
         assert!(x.abs() < 1e-6 && y > 0.2, "Z should point up, got {x},{y}");
+    }
+
+    #[test]
+    fn scene_deltas_merge_added_changed_and_removed_entities() {
+        let mut changed = box_snapshot(1, "changed");
+        changed.translation = [9.0, 0.0, 0.0];
+        let added = box_snapshot(3, "added");
+        let merged = merge_scene_delta(
+            &[box_snapshot(1, "old"), box_snapshot(2, "gone")],
+            vec![changed, added],
+            &[2],
+        );
+        let ids: Vec<_> = merged.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![1, 3]);
+        assert_eq!(merged[0].name, "changed");
+        assert_eq!(merged[0].translation, [9.0, 0.0, 0.0]);
     }
 
     fn box_snapshot(id: u64, name: &str) -> EntitySnapshot {

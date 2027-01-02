@@ -429,6 +429,44 @@ pub(crate) fn world_bbox(mesh: &Mesh, transform: &Mat4) -> Bbox {
     Bbox { min: lo, max: hi }
 }
 
+/// A compact per-entity fingerprint used to compute incremental scene deltas.
+#[derive(Debug, Clone)]
+pub(crate) struct SceneEntry {
+    pub(crate) signature: String,
+    pub(crate) hidden: bool,
+}
+
+/// How many recent scene revisions keep their fingerprints for `since`
+/// deltas. Older baselines get a full snapshot instead.
+pub(crate) const SCENE_HISTORY_LIMIT: usize = 32;
+
+/// Fingerprint everything an `EntitySnapshot` can expose, including the
+/// derived `hidden` flag and part/sketch metadata that the plain geometry
+/// signature leaves out. Two equal fingerprints produce identical snapshots
+/// in both mesh projections.
+pub(crate) fn scene_entity_signature(entity: &Entity, hidden: bool) -> String {
+    let base = crate::validate::entity_signature(entity);
+    let mut h = crate::hash::Fnv::new();
+    h.str("wright/scene-entity/1");
+    h.str(&base);
+    h.u64(u64::from(hidden));
+    match &entity.shape {
+        Shape::Sketch { over_constrained, diagnostics, .. } => {
+            h.u64(u64::from(*over_constrained));
+            h.u64(diagnostics.len() as u64);
+            for diagnostic in diagnostics {
+                h.str(diagnostic);
+            }
+        },
+        Shape::PartMember { instance, part } => {
+            h.u64(*instance);
+            h.str(part);
+        },
+        _ => {},
+    }
+    h.finish()
+}
+
 #[derive(Debug, Clone)]
 pub struct Document {
     pub id: DocId,
@@ -449,6 +487,15 @@ pub struct Document {
     pub(crate) cache: rebuild::GeometryCache,
     pub(crate) undo_stack: Vec<DocState>,
     pub(crate) redo_stack: Vec<DocState>,
+    /// Runtime scene revision for `get_scene{since}` deltas. Incremented
+    /// after every successful mutating command; not saved and not part of
+    /// undo snapshots (a document reopened from disk starts at 0).
+    pub(crate) scene_revision: u64,
+    /// Entity fingerprints remembered for recent scene revisions and
+    /// `include_hidden` projections, so a client can ask for changes since the
+    /// scene it last saw. Derived runtime state, bounded to
+    /// [`SCENE_HISTORY_LIMIT`] entries.
+    pub(crate) scene_history: BTreeMap<(u64, bool), BTreeMap<EntityId, SceneEntry>>,
 }
 
 impl Document {
@@ -462,6 +509,56 @@ impl Document {
             cache: rebuild::GeometryCache::default(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            scene_revision: 0,
+            scene_history: BTreeMap::new(),
+        }
+    }
+
+    /// Current runtime scene revision.
+    pub(crate) fn scene_revision(&self) -> u64 {
+        self.scene_revision
+    }
+
+    /// Advance the scene revision after a successful mutating command.
+    pub(crate) fn bump_scene_revision(&mut self) {
+        self.scene_revision = self.scene_revision.saturating_add(1);
+    }
+
+    /// Fingerprint every entity (including hidden ones, tagged with their
+    /// display state) at the current state.
+    pub(crate) fn scene_fingerprints(
+        &self,
+        hidden: &BTreeSet<EntityId>,
+    ) -> BTreeMap<EntityId, SceneEntry> {
+        self.state
+            .entities
+            .values()
+            .map(|entity| {
+                let is_hidden = hidden.contains(&entity.id);
+                (
+                    entity.id,
+                    SceneEntry {
+                        signature: scene_entity_signature(entity, is_hidden),
+                        hidden: is_hidden,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Remember the fingerprints for revision `revision` and the requested
+    /// hidden projection, evicting the oldest baselines beyond the history
+    /// window.
+    pub(crate) fn remember_scene(
+        &mut self,
+        revision: u64,
+        include_hidden: bool,
+        entries: BTreeMap<EntityId, SceneEntry>,
+    ) {
+        self.scene_history.insert((revision, include_hidden), entries);
+        while self.scene_history.len() > SCENE_HISTORY_LIMIT {
+            let Some(oldest) = self.scene_history.keys().next().copied() else { break };
+            self.scene_history.remove(&oldest);
         }
     }
 

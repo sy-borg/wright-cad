@@ -699,9 +699,10 @@ world_bbox already includes translation/rotation/scale), vertex/triangle
 counts, and for sketches a compact solver + resolved plane summary (origin,
 outward normal, in-plane X) — no raw meshes: the engine returns mesh_stats via
 get_scene{include_meshes:false} rather than transferring and discarding mesh
-arrays. Raw get_scene inside wright_execute also accepts include_meshes:false
-and include_hidden:false (omit derived-hidden boolean operands and construction
-sketches). For booleans/imports the local
+arrays. Raw get_scene inside wright_execute also accepts include_meshes:false,
+include_hidden:false (omit derived-hidden boolean operands and construction
+sketches), and since:<revision> for incremental scene deltas (changed entities
+plus a removed-id list instead of the whole scene). For booleans/imports the local
 mesh is recentered on its own bbox center (so local_bbox is centered near the
 origin) and that world center is stored in translation; world_bbox is the
 final axis-aligned box after the full transform. Part members also carry their

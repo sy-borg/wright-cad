@@ -41,6 +41,21 @@ class SceneClientTests(unittest.TestCase):
             {"doc": 2, "include_meshes": True, "include_hidden": True},
         )
 
+    def test_get_scene_forwards_since_for_deltas(self) -> None:
+        transport = _RecordingTransport()
+        cad = Wright(transport)
+        cad.get_scene(1, since=7)
+        request = json.loads(transport.sent[-1])
+        self.assertEqual(
+            request["params"],
+            {
+                "doc": 1,
+                "include_meshes": True,
+                "include_hidden": True,
+                "since": 7,
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

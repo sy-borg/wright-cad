@@ -1550,7 +1550,7 @@ mod tests {
     }
 
     fn scene(e: &mut Engine, doc: DocId) -> Vec<EntitySnapshot> {
-        match e.execute(Command::GetScene { doc, include_meshes: true, include_hidden: true }).unwrap() {
+        match e.execute(Command::GetScene { doc, include_meshes: true, include_hidden: true, since: None }).unwrap() {
             CommandResult::Scene { entities, .. } => entities,
             r => panic!("unexpected {r:?}"),
         }

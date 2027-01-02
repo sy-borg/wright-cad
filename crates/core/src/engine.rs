@@ -101,7 +101,19 @@ impl Engine {
     /// remain canonical millimeters.
     pub fn execute(&mut self, command: Command) -> Result<CommandResult> {
         let doc = command.doc();
+        // `batch` expands into nested commands that bump their own target
+        // documents; bumping again for the wrapper would create empty
+        // revisions.
+        let bump_revision =
+            command.is_mutating() && !matches!(command, Command::Batch { .. });
         let mut result = self.execute_command(command)?;
+        if bump_revision {
+            if let Some(doc) = doc {
+                if let Some(d) = self.docs.get_mut(&doc) {
+                    d.bump_scene_revision();
+                }
+            }
+        }
         if let Some(doc) = doc {
             if let Some(d) = self.docs.get(&doc) {
                 crate::display::convert_result(&mut result, d.units());
@@ -850,21 +862,72 @@ impl Engine {
                 Ok(CommandResult::Redone { doc: *doc })
             },
 
-            Command::GetScene { doc, include_meshes, include_hidden } => {
+            Command::GetScene { doc, include_meshes, include_hidden, since } => {
                 let d = self.doc(*doc)?;
                 let hidden = d.hidden_entities();
+                let revision = d.scene_revision();
+                let current = d.scene_fingerprints(&hidden);
+                let previous = since.and_then(|at| {
+                    d.scene_history.get(&(at, *include_hidden)).cloned()
+                });
+                let mut removed = Vec::new();
+                let mut entities = Vec::new();
+                let delta = previous.is_some();
+                match previous {
+                    Some(previous) => {
+                        for (id, entry) in &current {
+                            let projected = *include_hidden || !entry.hidden;
+                            if !projected {
+                                continue;
+                            }
+                            let changed = previous.get(id).is_none_or(|old| {
+                                old.hidden != entry.hidden
+                                    || old.signature != entry.signature
+                            });
+                            if changed {
+                                let entity = &d.state.entities[id];
+                                entities.push(entity.snapshot_projected(
+                                    hidden.contains(id),
+                                    *include_meshes,
+                                ));
+                            }
+                        }
+                        for id in previous.keys() {
+                            let still_projected = current
+                                .get(id)
+                                .is_some_and(|entry| *include_hidden || !entry.hidden);
+                            if !still_projected {
+                                removed.push(*id);
+                            }
+                        }
+                        removed.sort_unstable();
+                    },
+                    None => {
+                        entities = d
+                            .state
+                            .entities
+                            .values()
+                            .filter(|e| *include_hidden || !hidden.contains(&e.id))
+                            .map(|e| {
+                                e.snapshot_projected(hidden.contains(&e.id), *include_meshes)
+                            })
+                            .collect();
+                    },
+                }
+                let units = d.units();
+                let remembered: BTreeMap<EntityId, crate::document::SceneEntry> = current
+                    .into_iter()
+                    .filter(|(_, entry)| *include_hidden || !entry.hidden)
+                    .collect();
+                let d = self.doc_mut(*doc)?;
+                d.remember_scene(revision, *include_hidden, remembered);
                 Ok(CommandResult::Scene {
                     doc: *doc,
-                    units: d.units(),
-                    entities: d
-                        .state
-                        .entities
-                        .values()
-                        .filter(|e| *include_hidden || !hidden.contains(&e.id))
-                        .map(|e| {
-                            e.snapshot_projected(hidden.contains(&e.id), *include_meshes)
-                        })
-                        .collect(),
+                    entities,
+                    units,
+                    revision: Some(revision),
+                    delta,
+                    removed,
                 })
             },
 

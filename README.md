@@ -180,19 +180,37 @@ drawings and default STL/3MF/STEP/DXF/SVG exports skip them. Explicit
 stored, so replay and `.wcad` bytes are unchanged; deleting the Boolean result
 unhides its sources.
 
-`get_scene{doc, include_meshes?, include_hidden?}` projects the scene for the
-caller without changing the document. Both flags default to `true`, so
-`get_scene{doc}` returns the full existing scene (all entities, all raw
-`mesh` arrays, same JSON shape). `include_meshes:false` replaces each
-entity's `mesh` with `mesh_stats` (`verts`, `tris`, `local_bbox`) and omits
-the raw arrays — intended for inspection/agents and large documents.
-`include_hidden:false` omits derived-hidden consumed boolean sources,
-excluded pattern sources and construction sketches entirely (the filtering is
-the same derived hidden set used everywhere else). Neither flag changes
-replay, exports or saved `.wcad`, and scene geometry/statistics stay canonical
-millimetres. `wright_scene` uses the summary projection (`include_meshes:false`)
-so raw mesh arrays are never sent to the MCP process; it also tolerates older
-engines that ignore the flag and return `mesh`.
+`get_scene{doc, include_meshes?, include_hidden?, since?}` projects the scene
+for the caller without changing the document. Both flags default to `true`, so
+`get_scene{doc}` returns the full existing scene (all entities, all raw `mesh`
+arrays, same JSON shape). `include_meshes:false` replaces each entity's `mesh`
+with `mesh_stats` (`verts`, `tris`, `local_bbox`) and omits the raw arrays —
+intended for inspection/agents and large documents. `include_hidden:false`
+omits derived-hidden consumed boolean sources, excluded pattern sources and
+construction sketches entirely (the filtering is the same derived hidden set
+used everywhere else). Neither flag changes replay, exports or saved `.wcad`,
+and scene geometry/statistics stay canonical millimetres. `wright_scene` uses
+the summary projection (`include_meshes:false`) so raw mesh arrays are never
+sent to the MCP process; it also tolerates older engines that ignore the flag
+and return `mesh`.
+
+Every scene result carries a runtime `revision` (monotonic per document, not
+saved in `.wcad`, reset when reopened/restarted). Passing that revision back as
+`since` requests an incremental delta: `delta` is `true`, `entities` contains
+only entities added or changed since that revision (including ones whose
+derived `hidden` state changed), and `removed` lists ids that left the requested
+projection. Unchanged entities are omitted, so a client keeps them and replaces
+or removes only the listed ids. The baseline is keyed by `include_hidden`:
+keep that flag unchanged between a scene and a delta that passes its revision
+(a different projection falls back to a full snapshot). If `since` is stale,
+unknown or from an older engine, the result is a full snapshot (`delta`
+false/absent). `include_meshes:false` only controls changed entities in a
+delta — omit `since` when switching from summary to raw meshes if you need
+meshes for every entity. A full snapshot at the current revision is what seeds
+the first `since` baseline; the engine keeps fingerprints for the last 32
+served revision/projection pairs per document. Revisions and deltas are
+read-only derived state: they never enter the program, undo snapshots or
+exported geometry.
 
 `render_offscreen` also takes `entities:[ids]` to draw only a subset and
 `poses:{id:{translation?,rotation_deg?,scale?}}` for render-time pose
@@ -1724,7 +1742,6 @@ editing is deliberately not a goal: replay is deterministic and
       for rendering and command input. The choice is undoable, persisted in
       the snapshot (omitted at mm for byte-stable default saves), and reported
       by document/scene/program queries.
-
 - [x] **M30 — Interoperability breadth**: `export_gltf`/`export_glb` write a
       glTF 2.0 scene graph (named nodes, PBR colors/material names, embedded
       buffers and assembly instance children); `export_obj` writes world-space
@@ -1736,16 +1753,16 @@ editing is deliberately not a goal: replay is deterministic and
       `STYLED_ITEM` colors while staying a faceted B-rep. The import side stays
       on mesh formats (STL/OBJ/3MF) plus the DXF/SVG sketch path; STL/3MF/STEP
       stay Z-up while glTF/GLB, OBJ and PLY export in right-handed Y-up.
+- [x] **M31 — Scene revisions and deltas**: revisioned `get_scene{since}`
+      deltas so clients keep unchanged entities and receive only added/changed
+      entities plus removed ids instead of refetching every mesh. Runtime
+      per-document revisions, full fallback when `since` is stale or an engine
+      is older, and additive wire fields keep existing clients working.
 
 ### Next
 
 The remaining milestones, in dependency order:
 
-- [ ] **M31 — Runtime & scene scaling**: revisioned `get_scene{since}` deltas
-      instead of refetching every mesh, entity visibility/layers/tags for large
-      assemblies and export filters, and job ids with progress and cancellation
-      for long fillets, booleans, renders and drawings. Keeps the bus responsive
-      and the MCP payload small as documents grow.
 - [ ] **M32 — Hosted transport**: a standard-library remote transport for the
       Python client so one script targets a hosted Wright CAD Cloud project
       instead of a local engine. It authenticates to the cloud gateway's
@@ -1754,29 +1771,39 @@ The remaining milestones, in dependency order:
       The cloud side (plan entitlement, one engine connection per client) is
       tracked in the `wright-cloud` roadmap; the wire contract stays
       [`docs/protocol.md`](docs/protocol.md).
+- [ ] **Later / Runtime & scene scaling (after M32)**: entity visibility,
+      layers and tags for large assemblies and export filters; job ids with
+      progress and cancellation for long fillets, booleans, renders and
+      drawings. Keeps the bus responsive during long operations as documents
+      grow.
 - [ ] **Later / UI polish**: a Rust MCP server and PyO3 bindings.
 
 ## Status
 
-Milestone 30 is complete: glTF/GLB, OBJ (+ MTL) and PLY exports join the
-interchange surface, while 3MF now preserves material assignments and assembly
-instance structure (shared member meshes, component objects and transformed
-build items) and STEP writes an assembly product tree with occurrence
-placements and colors — still a faceted B-rep. That sits beside Milestone 33:
-documents have a configurable display length unit (`mm`, `cm`, `m`,
-`in`/`inch`, `ft`) while the program, parameters, geometry and `.wcad` stay in
-canonical millimetres. Reports carry `units` and convert for display, drawing
-dimension/hole/tolerance/title-block text converts, viewer pick coordinates and
-labels convert, and the choice is undoable and persisted without changing
-replay or default save bytes. That builds on the M29 drawing deliverable:
+Milestone 31 is complete: `get_scene` carries a runtime per-document scene
+revision and accepts `since` for incremental deltas, so clients keep unchanged
+entities and receive only added/changed entities plus removed ids, with a full
+fallback for stale baselines and older engines. That sits beside Milestone 30:
+glTF/GLB, OBJ (+ MTL) and PLY exports join the interchange surface, while 3MF
+now preserves material assignments and assembly instance structure (shared
+member meshes, component objects and transformed build items) and STEP writes
+an assembly product tree with occurrence placements and colors — still a faceted
+B-rep. Milestone 33 also landed: documents have a configurable display length
+unit (`mm`, `cm`, `m`, `in`/`inch`, `ft`) while the program, parameters,
+geometry and `.wcad` stay in canonical millimetres. Reports carry `units` and
+convert for display, drawing dimension/hole/tolerance/title-block text
+converts, viewer pick coordinates and labels convert, and the choice is
+undoable and persisted without changing replay or default save bytes. That
+builds on the M29 drawing deliverable:
 section, detail and auxiliary views with hatching, per-feature dimensions and
 hole callouts (`Ø… THRU`/`DEPTH`), tolerances and GD&T frames, revision tables,
 and multi-sheet SVG/DXF/PDF output from the engine's own deterministic vector
-writer. The suite is **505 tests** (451 core + 14 protocol + 20 server + 20
+writer. The suite is **511 tests** (454 core + 15 protocol + 21 server + 21
 viewer), covering the solver and
 sketches, solids/booleans/edges, persistence and export, picking and
 script-as-source, display-unit conversion and persistence,
-validation and scene diffs, stable face/edge references, incremental rebuilds,
+validation and scene diffs, scene revisions and deltas, stable face/edge
+references, incremental rebuilds,
 program patching and suppression, parametric pattern counts, shape leverage,
 interoperability (STL/OBJ/3MF, glTF/GLB/OBJ/PLY, DXF/SVG import and export,
 STEP assembly structure and colors), import →
